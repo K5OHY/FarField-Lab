@@ -382,13 +382,15 @@ def _found(call, skimmers):
     """One callsign's lookup (lat, lon, grid, source), from the disk cache when an exact answer was saved, else asked of the
     FCC and HamDB. Only exact answers are saved on disk: a guess at the country's centre should be asked again next time. Whatever was
     answered, a miss included, is remembered in memory for an hour, so the lookups started in the background are not repeated."""
+    recent = _RECENT.get(call)                       # memory first: reading a small file from disk for each of several hundred stations took about a second a band
+    if recent and time.time() - recent[1] < RECENT_SECONDS:
+        return recent[0]
     hit = disk_cache.get_frame("callloc", call)
     if hit and len(hit[0]):
         row = hit[0].iloc[0]
-        return float(row["lat"]), float(row["lon"]), None if pd.isna(row["grid"]) else row["grid"], str(row["source"])
-    recent = _RECENT.get(call)
-    if recent and time.time() - recent[1] < RECENT_SECONDS:
-        return recent[0]
+        found = float(row["lat"]), float(row["lon"]), None if pd.isna(row["grid"]) else row["grid"], str(row["source"])
+        _RECENT[call] = (found, time.time())
+        return found
     with _ASKING_LOCK:                     # the map and the background lookups often want the same station at the same moment: it is asked once
         asking = _ASKING.get(call)
         mine = asking is None

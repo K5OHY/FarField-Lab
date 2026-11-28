@@ -6,6 +6,27 @@ import numpy as np
 import pandas as pd
 from functools import lru_cache
 
+# The map library (folium, on branca) compiles a fresh copy of the same small page template for every popup, icon and tooltip it makes. The text of
+# each template is fixed (what changes between markers is filled in when the map is drawn), so each one is compiled once and reused: on a log with a few
+# hundred stations that took about a second off every band's map. A template is only read when drawing, so sharing it is safe.
+import branca.element as _branca_element
+from functools import lru_cache as _lru_cache
+
+_JinjaTemplate = _branca_element.Template
+
+
+@_lru_cache(maxsize=512)
+def _compiled(source):
+    return _JinjaTemplate(source)
+
+
+def _template(source, *args, **kwargs):
+    return _compiled(source) if not args and not kwargs and isinstance(source, str) else _JinjaTemplate(source, *args, **kwargs)
+
+
+_branca_element.Template = _template
+
+
 from geographiclib.geodesic import Geodesic
 
 import cw_speed
@@ -464,39 +485,49 @@ def build_map(spots, skimmers, home, home_label, callsign, show_all, tiles, unit
 CONTACT_SCALE = (3, 9)  # the S digit of the report they gave you, from S3 (weak) to S9 (strong), on the same colours as the SNR dots
 
 
-def _contact_popup(call, g, km, units):
-    rows = "".join(f'<tr><td style="padding-right:8px">{esc(r.band)}</td><td style="padding-right:8px">{r.time:%H:%M}Z</td>'
-                   f'<td style="padding-right:8px">{esc(r.rst_rcvd or "-")}</td><td>{esc(r.rst_sent or "-")}</td></tr>'
-                   for r in g.sort_values("time").itertuples())
+def _contact_popup(call, rows, km, units):
+    """The popup of one station you worked: `rows` are its contacts (dicts with band, time, rst_rcvd, rst_sent and place), shown in time order."""
+    lines = "".join(f'<tr><td style="padding-right:8px">{esc(r["band"])}</td><td style="padding-right:8px">{r["time"]:%H:%M}Z</td>'
+                    f'<td style="padding-right:8px">{esc(r["rst_rcvd"] or "-")}</td><td>{esc(r["rst_sent"] or "-")}</td></tr>'
+                    for r in sorted(rows, key=lambda r: r["time"]))
     return (f'<div style="font:12px/1.4 system-ui,sans-serif"><b>{esc(call)}</b> &middot; {km:,.0f} {esc(units)}'
             f'<table style="margin-top:4px;border-collapse:collapse"><tr style="opacity:.65"><td>Band</td><td>Time</td><td>They gave</td>'
-            f'<td>You gave</td></tr>{rows}</table><div style="opacity:.6;margin-top:4px">Shown at the {esc(g["place"].iloc[0])}</div></div>')
+            f'<td>You gave</td></tr>{lines}</table><div style="opacity:.6;margin-top:4px">Shown at the {esc(rows[0]["place"])}</div></div>')
 
 
 def _contacts_layer(m, contacts, home, k, units, paths=True):
     """The stations you worked: a dotted path for each band, and one diamond for each station (not each contact), coloured by the best
-    report they gave you. Returns the points to fit the view to."""
+    report they gave you. Returns the points to fit the view to. The contacts are gone through as plain records, grouped in the order they
+    first appear: a table operation for each of several hundred stations was most of the time a band's map took."""
     lines = folium.FeatureGroup(name="Paths to stations you worked", show=True)
     marks = folium.FeatureGroup(name="Stations you worked (coloured by the report they gave you)", show=True)
     bounds = []
-    for (call, band), g in contacts.groupby(["call", "band"], sort=False):
-        path = great_circle(home, (float(g["lat"].iloc[0]), float(g["lon"].iloc[0])))
+    has_bands = "bands_worked" in contacts
+    by_path, by_call = {}, {}
+    for r in contacts.to_dict("records"):
+        by_path.setdefault((r["call"], r["band"]), r)
+        by_call.setdefault(r["call"], []).append(r)
+    for (call, band), r in by_path.items():
+        path = great_circle(home, (float(r["lat"]), float(r["lon"])))
         bounds.extend([path[0], path[-1]])
         if paths:
             folium.PolyLine(path, color=BAND_COLORS.get(band, "#3388ff"), weight=1.8, opacity=0.85, dash_array="2 6").add_to(lines)
-    for call, g in contacts.groupby("call", sort=False):
-        loc = (float(g["lat"].iloc[0]), float(g["lon"].iloc[0]))
+    for call, rows in by_call.items():
+        first = rows[0]
+        loc = (float(first["lat"]), float(first["lon"]))
         end = great_circle(home, loc)[-1]
-        best = g["s"].max()
+        reports = [r["s"] for r in rows if r["s"] == r["s"]]                       # a report missing from the log is not a report
+        best = max(reports) if reports else float("nan")
         colour = snr_color(best, CONTACT_SCALE) if best == best else "#8a8f98"        # the report they gave you; grey when the log has none
-        ring = "bands_worked" in g and int(g["bands_worked"].iloc[0]) >= 2           # a black ring: worked on more than one band
+        worked_on = int(first["bands_worked"]) if has_bands else 0
+        ring = has_bands and worked_on >= 2                                          # a black ring: worked on more than one band
         icon = folium.DivIcon(html=f'<div style="width:13px;height:13px;background:{colour};border:2px solid #fff;'
                                    f'box-shadow:{"0 0 0 2.5px #111," if ring else ""}0 0 3px rgba(0,0,0,.7);transform:rotate(45deg)"></div>',
                               icon_size=(13, 13), icon_anchor=(7, 7))
-        n = len(g)
-        on = f" \u00b7 worked on {int(g['bands_worked'].iloc[0])} band{'s' if int(g['bands_worked'].iloc[0]) != 1 else ''}" if "bands_worked" in g else ""
+        n = len(rows)
+        on = f" \u00b7 worked on {worked_on} band{'s' if worked_on != 1 else ''}" if has_bands else ""
         folium.Marker(end, icon=icon, tooltip=f"{esc(call)} \u00b7 {n} contact{'s' if n != 1 else ''}{on}",
-                      popup=folium.Popup(_contact_popup(call, g, distance_km(home, loc) / k, units), max_width=280)).add_to(marks)
+                      popup=folium.Popup(_contact_popup(call, rows, distance_km(home, loc) / k, units), max_width=280)).add_to(marks)
     lines.add_to(m)
     marks.add_to(m)
     return bounds

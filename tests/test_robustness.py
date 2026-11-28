@@ -532,6 +532,35 @@ class BandConditionsHeatMap(unittest.TestCase):
         self.assertTrue(cond.heat_points(res["receivers"].iloc[0:0], home).empty)
 
 
+class LogMapsQuicker(unittest.TestCase):
+    def test_a_template_is_compiled_once_and_maps_still_differ_by_their_content(self):
+        import folium
+        import maps  # noqa: F401  (installs the shared templates)
+        import branca.element as be
+        self.assertIs(be.Template("<b>{{ this.x }}</b>"), be.Template("<b>{{ this.x }}</b>"))
+        a, b = folium.Map(), folium.Map()
+        folium.Marker((10, 10), popup=folium.Popup("<b>first</b>")).add_to(a)
+        folium.Marker((20, 20), popup=folium.Popup("<b>second</b>")).add_to(b)
+        ha, hb = a.get_root().render(), b.get_root().render()
+        self.assertIn("first", ha)
+        self.assertNotIn("second", ha)
+        self.assertIn("second", hb)
+
+    def test_the_worked_map_groups_stations_and_their_contacts(self):
+        import pandas as pd
+        import maps
+        rows = pd.DataFrame({"call": ["W1AW", "K2XX", "W1AW"], "band": ["20m", "20m", "40m"], "lat": [41.7, 40.7, 41.7], "lon": [-72.7, -74.0, -72.7],
+                             "time": pd.to_datetime(["2026-11-12 18:05", "2026-11-12 18:01", "2026-11-12 17:59"]), "rst_rcvd": ["579", "", "599"],
+                             "rst_sent": ["599", "559", ""], "place": "centre of its grid square", "s": [7.0, float("nan"), 9.0], "bands_worked": [2, 1, 2]})
+        html = maps.build_map(pd.DataFrame({"spotter": [], "band": [], "snr": [], "time": pd.to_datetime([])}), {}, (31.5, -100.5), "DM91", "K5OHY", False,
+                              "Street", "mi", None, contacts=rows, show_spots=False, contact_paths=False, show_legend=False).get_root().render()
+        self.assertIn("W1AW · 2 contacts · worked on 2 bands", html)
+        self.assertIn("K2XX · 1 contact · worked on 1 band", html)
+        w1aw = html[html.index("<b>W1AW</b>"):]
+        self.assertLess(w1aw.index("17:59Z"), w1aw.index("18:05Z"))                       # a station's contacts in time order
+        self.assertIn("0 0 0 2.5px #111", html)                                           # the ring for a station worked on two bands
+
+
 class NasaKeyCheck(unittest.TestCase):
     def test_a_failed_connection_never_shows_the_key(self):
         key = "TESTKEY1234567890abcdef"
