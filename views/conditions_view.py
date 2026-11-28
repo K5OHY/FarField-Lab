@@ -230,7 +230,7 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
             "Every WSPR report says: this station, at this power, was heard at this SNR. SNR moves dB for dB with power, so the "
             "report can be restated for your power: run 10 dB more and you would be 10 dB stronger there. Each mode needs a "
             "minimum SNR, and the gap between the two is the margin.\n\n"
-            f"- **It is a guide, good to about {cond.SIGMA_DB:g} dB.** Checked against RBN readings from two stations' activations, "
+            f"- **It is a guide, good to about {cond.SIGMA_DB:g} dB.** Checked against RBN readings from four stations' CW activations over a week, "
             "predictions were off by about 6 dB within 1,000 miles and about 9 dB at 1,000 to 2,000 miles. I had no DX paths in "
             "that check, so DX is the least tested part. The chance figures allow for that error.\n"
             "- **It only counts receivers that heard the nearby WSPR stations.** With more power than they used, you would be "

@@ -187,8 +187,8 @@ GUIDES = {
                "not the antennas' own patterns. It also cannot see how your two antennas affect each other: one that is connected but not in use, "
                "for example grounded by the switch, can interfere with the other, skew its radiation pattern or even act like a parasitic element."),
     "conditions": dict(
-        purpose="Which bands look open from here right now? It takes the WSPR stations transmitting near you in the last half hour and "
-                "restates their reports for your power and mode.",
+        purpose="Which bands are open near me right now, and where would my signal be heard? It takes the WSPR stations transmitting near you in the last half hour and "
+                "restates their reports for your power and mode. You can also point it at your own WSPR transmitter.",
         steps=["Enter your callsign or grid square in the sidebar (the one you are operating from, if you are portable), or use **My location**.",
                "Set your power and mode.",
                "Read the band tiles and highlights, then pick a band or two under them to look closer."],
