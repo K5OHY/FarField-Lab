@@ -155,6 +155,103 @@ class MySpotsMapIsKept(unittest.TestCase):
             self.assertEqual(len(spots_view.st.session_state["spots_map_cache"]), spots_view.MAPS_KEPT)
 
 
+DAY_CSV = ("callsign,de_pfx,de_cont,freq,band,dx,dx_pfx,dx_cont,cqz,mode,db,date,speed,tx_mode\n"
+           "K1AAA-2,K,NA,14050.0,20m,N0TEST,K,NA,5,CQ,10,2026-11-18 20:05:00,20,CW\n"
+           "K1AAA-2,K,NA,14050.0,20m,W9XYZ,K,NA,5,CQ,10,2026-11-18 20:10:00,20,CW\n"
+           "K2BBB,K,NA,7050.0,40m,W9XYZ,K,NA,5,CQ,10,2026-11-18 20:20:00,20,CW\n"
+           "K3CCC,K,NA,14050.0,20m,N0TEST,K,NA,5,CQ,12,2026-11-18 23:50:00,20,CW\n")
+
+
+def day_zip():
+    import io
+    import zipfile
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        z.writestr("20261118.csv", DAY_CSV)
+    return buffer.getvalue()
+
+
+class RbnDayReadOnce(unittest.TestCase):
+    """A real log's first visit read each RBN day file twice (once for your spots, once for who was listening). It is read once now, and the listening table is kept."""
+
+    def setUp(self):
+        self.cache = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {"RBN_CACHE_DIR": self.cache.name})
+        self.env.start()
+        ds._download_rbn_day.clear()
+        ds.load_rbn_listening.clear()
+
+    def tearDown(self):
+        ds._download_rbn_day.clear()
+        ds.load_rbn_listening.clear()
+        self.env.stop()
+        self.cache.cleanup()
+
+    def test_the_day_is_read_once_for_your_spots_and_who_was_listening(self):
+        import pandas as pd
+        with mock.patch.object(ds, "rbn_day_zip", return_value=day_zip()) as fetched, mock.patch.object(ds, "listening_day", wraps=ds.listening_day) as second_read:
+            spots = ds._download_rbn_day("20261118", "N0TEST")
+            listening = ds.load_rbn_listening(("20261118",), pd.Timestamp("2026-11-18 20:00"), pd.Timestamp("2026-11-18 21:00"))
+        self.assertEqual(len(spots), 2)
+        self.assertEqual(fetched.call_count, 1)                                           # the file is opened once
+        self.assertEqual(second_read.call_count, 0)                                       # the listening came from that same reading
+        self.assertEqual(sorted(zip(listening["band"], listening["b"])), [("20m", "K1AAA"), ("40m", "K2BBB")])   # the -2 is dropped, 23:50 is outside
+
+    def test_a_day_file_with_no_band_column_takes_the_band_from_the_frequency(self):
+        import io
+        import zipfile
+        import pandas as pd
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as z:
+            z.writestr("day.csv", "callsign,dx,db,freq,date\nW1AW-1,N0TEST,12,14050.0,2026-11-18 20:05:00\nK2BBB,W9XYZ,8,7020.0,2026-11-18 20:20:00\n")
+        with mock.patch.object(ds, "rbn_day_zip", return_value=buffer.getvalue()):
+            spots = ds._download_rbn_day("20261118", "N0TEST")
+            listening = ds.load_rbn_listening(("20261118",), pd.Timestamp("2026-11-18 20:00"), pd.Timestamp("2026-11-18 21:00"))
+        self.assertEqual(list(spots["band"]), ["20m"])
+        self.assertEqual(sorted(zip(listening["band"], listening["b"])), [("20m", "W1AW"), ("40m", "K2BBB")])
+
+    def test_the_listening_table_matches_the_old_reading_away_from_the_ends(self):
+        import pandas as pd
+        raw = day_zip()
+        start, end = pd.Timestamp("2026-11-18 20:00"), pd.Timestamp("2026-11-18 21:00")
+        old = lc.listening_from_zip(raw, start, end)
+        with mock.patch.object(ds, "rbn_day_zip", return_value=raw):
+            new = ds.load_rbn_listening(("20261118",), start, end)                        # nothing kept yet: the day is read for the listening alone
+        key = lambda d: sorted(zip(d["band"], pd.to_datetime(d["slot"]), d["b"]))
+        self.assertEqual(key(new), key(old))
+
+
+class LogPageRedraws(unittest.TestCase):
+    def test_the_share_picture_and_log_facts_are_made_once(self):
+        import share_card
+        at = page("log_page")
+        at.run()
+        {b.key: b for b in at.main.button}["open_example_storm-kp9"].click()
+        with mock.patch.object(share_card, "share_png", wraps=share_card.share_png) as drawn, mock.patch.object(lc, "worked_summary", wraps=lc.worked_summary) as worked:
+            at.run()
+            at.run()
+            at.run()
+        self.assertEqual(errors(at), [])
+        self.assertEqual(drawn.call_count, 1)                                             # the share picture is drawn once, not at every click
+        self.assertEqual(worked.call_count, 1)
+
+    def test_attached_places_are_not_copied_at_every_step(self):
+        import copy
+        import log_foundations as lf
+        import pandas as pd
+        log = pd.DataFrame({"call": ["W1AW"]})
+        places = lf.shared({"W1AW": {"lat": 41.7}})
+        log.attrs["call_places"] = places
+        receivers = lf.shared(pd.DataFrame({"rx": ["K1AAA"], "band": ["20m"]}))
+        log.attrs["receivers"] = receivers
+        later = log.assign(x=1)[["call", "x"]]
+        self.assertIs(later.attrs["call_places"], places)                                 # the same one, not a copy
+        self.assertIs(later.attrs["receivers"], receivers)
+        self.assertEqual(later.attrs["call_places"]["W1AW"]["lat"], 41.7)
+        self.assertEqual(type(receivers[receivers["band"] == "20m"]), pd.DataFrame)       # anything worked out from it is an ordinary table
+        self.assertIs(copy.deepcopy(places), places)
+
+
 class NasaKeyCheck(unittest.TestCase):
     def test_a_failed_connection_never_shows_the_key(self):
         key = "TESTKEY1234567890abcdef"

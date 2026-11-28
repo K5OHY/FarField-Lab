@@ -13,7 +13,7 @@ import disk_cache
 import example_data
 import frozen_data
 from conditions import fetch_nearby
-from log_check import _NORTH_AMERICA, finish_place, listening_from_zip
+from log_check import LISTENING_SLOT, _NORTH_AMERICA, finish_place, listening_day, listening_from_zip, listening_rows, listening_table
 from wspr_data import HEADERS
 from rbn_data import country_location, get_band, load_skimmers, lookup_callsign_location, maidenhead_to_latlon, refresh_skimmer_cache
 from wspr_data import clean_callsign, fetch_listening, fetch_wspr_spots, grid_from_spots, latest_tx_grid
@@ -45,15 +45,23 @@ def download_rbn_day(date, callsign):
 
 @st.cache_data(show_spinner=False, ttl=3600)
 def _download_rbn_day(date, callsign):
-    """Download one day of RBN history and keep only spots of `callsign` (streamed, never written to disk)."""
+    """Download one day of RBN history and keep only spots of `callsign` (streamed, never written to disk). The same reading of the file also makes the day's table
+    of which skimmers were listening (log_check.listening_day), which the Log page asks for next, and keeps it in the disk cache, so the large file is read once."""
     raw = rbn_day_zip(date)
+    listen = None if disk_cache.has_frame("rbnlisten", date) else []
 
     with zipfile.ZipFile(BytesIO(raw)) as z:
         name = next((n for n in z.namelist() if n.endswith(".csv")), None)
         if name is None:
             raise RuntimeError("No CSV file found in the RBN ZIP archive")
         with z.open(name) as f:
-            parts = [c[c["dx"] == callsign] for c in pd.read_csv(f, chunksize=500_000)]
+            parts = []
+            for c in pd.read_csv(f, chunksize=500_000):
+                parts.append(c[c["dx"] == callsign])
+                if listen is not None:
+                    listen.append(listening_rows(c))
+    if listen is not None:
+        disk_cache.put_frame("rbnlisten", date, listening_table(listen))
 
     df = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
     df = df.rename(columns={"callsign": "spotter", "db": "snr", "date": "time"})
@@ -195,8 +203,23 @@ def load_rbn_listening(days, start, end):
     saved = frozen_data.listening(days, start, end)                      # an example log's stretch, kept with the example
     if saved is not None:
         return saved
-    frames = [listening_from_zip(rbn_day_zip(d), start, end) for d in days]
-    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["band", "slot", "b"])
+    whole = listening_table([listening_for_day(d) for d in days])
+    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    keep = (whole["slot"] >= start.floor(LISTENING_SLOT)) & (whole["slot"] <= end)        # the slots that reach into the stretch, as the saved examples cut them
+    return whole[keep].reset_index(drop=True)[["band", "slot", "b"]]
+
+
+def listening_for_day(date):
+    """Which skimmers were listening on one day (YYYYMMDD), as (band, slot, base callsign): from the disk cache, where reading your spots for that day put it, or else
+    read from the day's file now and kept."""
+    hit = disk_cache.get_frame("rbnlisten", date)
+    if hit:
+        table = hit[0]
+        table["slot"] = pd.to_datetime(table["slot"])
+        return table
+    table = listening_day(rbn_day_zip(date))
+    disk_cache.put_frame("rbnlisten", date, table)
+    return table
 
 
 POTA_API = "https://api.pota.app"

@@ -59,6 +59,14 @@ def get_frame(kind, key):
         return None
 
 
+def has_frame(kind, key):
+    """True when a frame is saved under this kind and key (without reading it)."""
+    try:
+        return _name(kind, key, ".csv.gz").exists() and _name(kind, key, ".json").exists()
+    except Exception:
+        return False
+
+
 def put_frame(kind, key, frame, meta=None):
     """Saves a frame. Each file is written under a temporary name and then renamed, so another visitor reading at the same moment
     never sees half a file."""

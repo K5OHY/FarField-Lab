@@ -735,6 +735,46 @@ def listening_from_zip(raw, start, end):
     return pd.DataFrame(list(seen), columns=["band", "slot", "b"])
 
 
+LISTENING_SLOT = "15min"
+
+
+def listening_rows(chunk):
+    """The (band, slot of 15 minutes, skimmer callsign as sent) of one piece of an RBN day file, each once. The callsign is cut to its base later, on the much shorter
+    table that is left (listening_table)."""
+    if "callsign" not in chunk or "date" not in chunk:
+        return pd.DataFrame(columns=["band", "slot", "b"])
+    if "band" not in chunk:                       # a file with no band column (as data_sources reads it): the band from the frequency
+        chunk = chunk.assign(band=chunk["freq"].map(get_band) if "freq" in chunk else None)
+    c = chunk[["band", "date", "callsign"]].dropna()
+    c = c[c["band"] != "unknown"]
+    slot = pd.to_datetime(c["date"], format="ISO8601").dt.floor(LISTENING_SLOT)
+    return pd.DataFrame({"band": c["band"].to_numpy(), "slot": slot.to_numpy(), "b": c["callsign"].to_numpy()}).drop_duplicates()
+
+
+def listening_table(parts):
+    """The skimmers that spotted anyone, from the pieces listening_rows made: (band, slot, base callsign), each once."""
+    if not parts:
+        return pd.DataFrame({"band": pd.Series(dtype=object), "slot": pd.Series(dtype="datetime64[ns]"), "b": pd.Series(dtype=object)})
+    d = pd.concat(parts, ignore_index=True).drop_duplicates()
+    bases = {call: _base(call) for call in pd.unique(d["b"])}       # a few hundred skimmers, not millions of rows
+    return d.assign(b=d["b"].map(bases)).drop_duplicates().reset_index(drop=True)
+
+
+def listening_day(raw):
+    """Every skimmer that spotted anyone on one day (the day's RBN file, as bytes), as a table (band, slot of 15 minutes, base callsign): the whole day, read once,
+    so any stretch of it can be cut out afterwards without reading the file again (data_sources.load_rbn_listening). A skimmer that spotted somebody in a slot was on
+    the air and listening on that band then, whether or not it heard you."""
+    parts = []
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        name = next((n for n in z.namelist() if n.endswith(".csv")), None)
+        if name is None:
+            raise RuntimeError("No CSV file found in the RBN ZIP archive")
+        with z.open(name) as f:
+            for chunk in pd.read_csv(f, chunksize=500_000, usecols=lambda col: col in ("callsign", "band", "date", "freq")):
+                parts.append(listening_rows(chunk))
+    return listening_table(parts)
+
+
 # ------------------------------------------------------------------------------------------------------------- the comparison
 
 def _agg(cells):
@@ -1019,7 +1059,7 @@ def conditions_grid(log, wspr_for, home, power_w, mode=None, antenna_db=0.0, bin
     receivers["sector"] = receivers["bearing"].map(lf.sector_of)
     receivers["continent"] = receivers["region"].map(lf.continent_of_region)
     out.attrs["receivers"] = receivers          # one row for each receiver in each box and band: where it was, and whether it looked strong enough
-    return out
+    return lf.share_attrs(out)                  # attached once and read many times: pandas must not copy it at every step
 
 
 COVERAGE_COLUMNS = ["Band", "Box (UTC)", "WSPR window (UTC)", "Shared with the box before (min)", "Transmitters", "Receivers", "Receiving sites", "Reports",

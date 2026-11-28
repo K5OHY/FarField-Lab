@@ -288,6 +288,40 @@ def rbn_applicability(mode, running=None):
 
 # ------------------------------------------------------------------------------------------------------------------------ power that changed
 
+class SharedDict(dict):
+    """A dict attached to a table (in its .attrs) that pandas does not copy. pandas copies a table's .attrs, deeply, at every operation on it (every filter, every
+    new column), so a table carrying a few hundred looked-up places, or a table of receivers, made every step of the Log page several times slower. What is attached
+    is only ever read, so one copy shared by every table made from it is enough."""
+
+    def __deepcopy__(self, memo=None):
+        return self
+
+
+class SharedFrame(pd.DataFrame):
+    """A table attached to another table's .attrs that pandas does not copy (see SharedDict). Anything worked out from it is an ordinary table."""
+
+    def __deepcopy__(self, memo=None):
+        return self
+
+
+def shared(value):
+    """`value` as something pandas will not copy when it is attached to a table: a dict or a table is wrapped, anything else (a number, a short tuple) is left as it is."""
+    if isinstance(value, pd.DataFrame) and not isinstance(value, SharedFrame):
+        return SharedFrame(value)
+    if isinstance(value, dict) and not isinstance(value, SharedDict):
+        return SharedDict(value)
+    return value
+
+
+def share_attrs(frame):
+    """Makes everything attached to `frame` (its .attrs) shared, so pandas stops copying it at every step; returns the same frame (None stays None). Used on tables saved
+    before this existed, too."""
+    if frame is not None:
+        for key, value in list(frame.attrs.items()):
+            frame.attrs[key] = shared(value)
+    return frame
+
+
 class PowerPlan(float):
     """A power that changed during the log, such as 75 W on a beam until 17:00 UTC and then 5 W on a doublet. As a number it is the first power, so code that wants one
     number still has one; `power_at(plan, time)` is the power at a moment and `{plan:g} W` is written out in words ("75 W until 17:00 UTC, then 5 W"). `steps` is

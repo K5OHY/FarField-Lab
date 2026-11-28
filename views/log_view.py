@@ -38,6 +38,21 @@ MAPS_HEADING_NO_CW = "Stations you worked"                 # a log with no CW co
 HEARD_TITLE, WORKED_TITLE = "Where RBN heard you on {band}", "Stations you worked on {band}"
 
 
+def _kept(digest, name, make):
+    """What `make()` gives, worked out once for this log and kept for the visit. Everything the page works out from the log alone (the highlights, the rate, who worked
+    you on several bands, the countries, the session chart for the same spots) stays the same when you click something else on the page, so it is not worked out again
+    at every click. `name` says what it is (with whatever else it depends on, such as where you were); a new log starts afresh. A table is handed out as a copy, so the
+    page cannot change what is kept."""
+    held = st.session_state.get("log_kept")
+    if not held or held.get("_digest") != digest:
+        held = {"_digest": digest}
+        st.session_state["log_kept"] = held
+    if name not in held:
+        held[name] = make()
+    value = held[name]
+    return value.copy() if isinstance(value, pd.DataFrame) else value
+
+
 def _power_key(power):
     """The power as a key for what was calculated from it: a plan is told from a plain power of the same first value."""
     return repr(power) if isinstance(power, lf.PowerPlan) else float(power)
@@ -252,6 +267,12 @@ def _visitor_timezone():
         return None
 
 
+def _session_chart(digest, log, spots):
+    """The session chart (your contacts band by band, with the RBN spots when they have been read), drawn once for the same log and spots."""
+    seen = (len(spots), str(spots["time"].min()), str(spots["time"].max())) if len(spots) else (0,)
+    return _kept(digest, ("session_chart", seen), lambda: lh.CSS + lh.with_id(lh.afternoon_html(log, spots), "sec-session"))
+
+
 def _rbn_spots(raw_key, call, days):
     """Your RBN spots for the log's days, kept for this log and callsign. Returns (spots, the days RBN has no file for, the days whose file could not be read just now
     as (day, what went wrong)). A day that could not be read (RBN's site down or slow, or a reply that is not its file) is not a day with no file: it is said apart,
@@ -332,7 +353,7 @@ def _conditions(log, home, power, label, digest, radius_km=lf.DEFAULT_RADIUS_KM)
     held = st.session_state.get("log_conditions")
     if held and held["key"] == key:
         return held["grid"]
-    saved = frozen_data.result("conditions_grid", key[1], key[2], key[3], key[4])                       # an example: made once and saved with it
+    saved = lf.share_attrs(frozen_data.result("conditions_grid", key[1], key[2], key[3], key[4]))      # an example: made once and saved with it (before its attachments were shared)
     if saved is not None:
         st.session_state["log_conditions"] = {"key": key, "grid": saved}
         return saved
@@ -497,7 +518,7 @@ def _openings_section(grid, log, home, power, mode, zone, radius_km, skimmers, d
     are followed by 'look at one box', which shows the evidence behind a bar or box. It is a fragment, so choosing a destination, a band or a time redraws only this section and
     not the whole page; it is drawn once, with the RBN spots when they have been read (`spots`, `rbn_ok`). The sentence for the row of findings is left in session_state
     for the page to read on its next full run."""
-    places = lc.contact_places(log, home)
+    places = _kept(digest, ("places", tuple(home)), lambda: lc.contact_places(log, home))
     names_shown = list(lh.DX_VIEWS.values())
     show = st.segmented_control("Nearby WSPR shows", names_shown, default=names_shown[0], key="log_dx_view",
                                 help="What WSPR showed: the stations that decoded WSPR transmitters near you, with nothing assumed about your station. "
@@ -911,13 +932,13 @@ def log_page():
     digest = hashlib.sha1(raw).hexdigest()
     contacted_parks, contacted_summits = lc.contact_references(log)
     if contacted_parks or contacted_summits:      # a contact with another park or summit is placed at that park or summit, not at its state's centre
-        log.attrs["ref_places"] = _reference_places(tuple(sorted(contacted_parks)), tuple(sorted(contacted_summits)))
+        log.attrs["ref_places"] = lf.shared(_reference_places(tuple(sorted(contacted_parks)), tuple(sorted(contacted_summits))))     # shared: pandas must not copy it at every step
     dx_calls = lc.contact_dx_calls(log)
     if dx_calls:                                  # a station outside North America with no grid is placed by its call area (or its HamQTH home), not at its country's centre
-        log.attrs["call_places"] = _dx_places(tuple(dx_calls))
+        log.attrs["call_places"] = lf.shared(_dx_places(tuple(dx_calls)))
     read_slot = st.container()
     cw = log[log["mode"] == "CW"]
-    summary, rep = lc.summary(log), lc.repeat_stations(log)
+    summary, rep = _kept(digest, "summary", lambda: lc.summary(log)), _kept(digest, "repeats", lambda: lc.repeat_stations(log))
     call0, grid0 = lc.log_origin(log)
 
     _mixed_log_warning(log)
@@ -949,7 +970,7 @@ def log_page():
     _prefetch_places(log, skimmers, digest)
 
     tiles_slot = st.empty()
-    worked = lc.worked_summary(log)
+    worked = _kept(digest, "worked", lambda: lc.worked_summary(log))
     summary = dict(summary, states=len(worked["states"]) + len(worked["provinces"]))      # US states and Canadian provinces only, not a foreign station's region codes
     tiles_slot.html(lh.CSS + lh.tiles_html(summary, len(rep)) + lh.worked_tiles_html(worked))
     # The page is laid out in this order whatever order the work finishes in: who followed you, the session chart, the maps, the band
@@ -975,29 +996,31 @@ def log_page():
     if not cw.empty and st.session_state.get("log_maps_seen") != digest:        # only the first time: afterwards the maps stay on the page while it works
         maps_hold.caption("The maps appear here when the RBN spots have been read.")
     with followers_slot:
-        st.html(lh.CSS + lh.with_id(lh.followers_html(log, summary), "sec-hunters"))
+        st.html(_kept(digest, "followers", lambda: lh.CSS + lh.with_id(lh.followers_html(log, summary), "sec-hunters")))
         if len(rep) > lh.LADDER_ROWS:
             rest_k = rep["k"].iloc[lh.LADDER_ROWS:]
             lo_k, hi_k = int(rest_k.min()), int(rest_k.max())
             with st.expander(f"Show the other {len(rest_k)} station{'s' if len(rest_k) != 1 else ''} "
                              f"(worked on {lo_k}{'' if lo_k == hi_k else f' to {hi_k}'} bands)"):
-                st.html(lh.CSS + lh.ladder_rest_html(log))
+                st.html(_kept(digest, "ladder_rest", lambda: lh.CSS + lh.ladder_rest_html(log)))
     with ref_slot:
         st.html(lh.CSS + lh.section_heading_html("sec-reference", "Reference", "The long lists, folded away."))
         shown_bands = lc.bands_top_down(log)
         with st.expander("What you worked, and what is still to work: countries, continents, states, provinces and zones"):
-            st.html(lh.CSS + lh.worked_html(worked, shown_bands, rows=worked["n_entities"]))
-            still = lh.still_to_work_html(worked)
+            st.html(_kept(digest, "worked_html", lambda: lh.CSS + lh.worked_html(worked, shown_bands, rows=worked["n_entities"])))
+            still = _kept(digest, "still_to_work", lambda: lh.still_to_work_html(worked))
             if still:
                 st.html(lh.CSS + still)
     with highlights_slot:
-        hl_places = lc.contact_places(log, home)
-        hl_first, hl_far = hl.first_by_continent(hl_places, home_cont), hl.farthest_by_band(hl_places)
-        dated = log["time"].dt.date.nunique() > 1                 # a log over more than one UTC day: a time of day comes twice, so it carries its date
-        hl_html = lh.highlights_html(hl_first, hl_far, hl.highlight_lines(hl_first, hl_far, hl.repeat_contacts(log), dated), dated)
+        def highlights():
+            hl_places = _kept(digest, ("places", tuple(home)), lambda: lc.contact_places(log, home))
+            hl_first, hl_far = hl.first_by_continent(hl_places, home_cont), hl.farthest_by_band(hl_places)
+            dated = log["time"].dt.date.nunique() > 1                 # a log over more than one UTC day: a time of day comes twice, so it carries its date
+            return lh.highlights_html(hl_first, hl_far, hl.highlight_lines(hl_first, hl_far, hl.repeat_contacts(log), dated), dated)
+        hl_html = _kept(digest, ("highlights", tuple(home), home_cont), highlights)
         if hl_html:
             st.html(lh.CSS + hl_html)
-        rate = hl.rate_charts(log, BAND_COLORS)
+        rate = _kept(digest, "rate_charts", lambda: hl.rate_charts(log, BAND_COLORS))
         if rate is not None:
             st.markdown("#### How fast the contacts came in")
             st.caption("Above, each bar is ten minutes and is as tall as the contacts you made in them, stacked by band; a triangle marks the first contact on each band. Below, the line is "
@@ -1008,14 +1031,16 @@ def log_page():
                 with rate_column:
                     st.altair_chart(pair["top"], width="stretch")
                     st.altair_chart(pair["bottom"], width="stretch")
-            for line in hl.rate_lines(log):
+            for line in _kept(digest, "rate_lines", lambda: hl.rate_lines(log)):
                 st.caption(line)
-            if len(hl.stretches(log)) > 1:
+            if _kept(digest, "stretches", lambda: len(hl.stretches(log))) > 1:
                 st.caption("The log has long pauses, so each stretch of activity has its own chart and its own date, as on the session chart; the pauses are not drawn.")
     days = sorted({f"{d:%Y%m%d}" for d in log["time"].dt.date})
     no_spots = pd.DataFrame({"spotter": [], "band": [], "snr": [], "time": pd.to_datetime([])})
     chart = chart_slot.empty()
-    chart.html(lh.CSS + lh.with_id(lh.afternoon_html(log, no_spots), "sec-session"))
+    held_spots = st.session_state.get("log_spots")             # the spots read on an earlier click: the chart is drawn with them at once, and only once
+    early = held_spots["spots"] if held_spots and held_spots["key"] == (digest, call) and not cw.empty else no_spots
+    chart.html(_session_chart(digest, log, early))
     speed_hold = chart_slot.empty()        # one line on how fast you sent, under the session chart, once the RBN spots have been read
     with pota_slot:         # a POTA log opens with how its park compares; the card is laid out above the rest and filled once the session chart is drawn
         park_cards = _pota_cards(log, call)
@@ -1024,7 +1049,7 @@ def log_page():
             made = st.session_state.get("log_share")
             share_key = (digest, call, round(home[0], 3), round(home[1], 3), bool(park_cards))
             if not made or made["key"] != share_key:       # the picture and the text are made once for a log, not at every redraw
-                facts = sc.share_facts(log, summary, worked, call, park_cards, rep, lc.contact_places(log, home), home)
+                facts = sc.share_facts(log, summary, worked, call, park_cards, rep, _kept(digest, ("places", tuple(home)), lambda: lc.contact_places(log, home)), home)
                 made = {"key": share_key, "facts": facts, "png": {}}
                 st.session_state["log_share"] = made
             facts = made["facts"]
@@ -1034,7 +1059,9 @@ def log_page():
                                               "portrait (4:5) for an Instagram or Facebook post; story (9:16) for an Instagram or TikTok story, with the text kept clear of "
                                               "the top and bottom where those apps put their buttons.") or sc.DEFAULT_FORMAT
             spec = sc.FORMATS[shape]
-            picture = made["png"].setdefault(shape, sc.share_png(facts, shape))        # each shape is drawn once, the first time it is asked for
+            if shape not in made["png"]:                    # each shape is drawn once, the first time it is asked for, and not again at every click
+                made["png"][shape] = sc.share_png(facts, shape)
+            picture = made["png"][shape]
             st.image(picture, width="stretch" if shape == sc.DEFAULT_FORMAT else 480)
             pixels = f"{round(spec['size'][0] * sc.DPI)} \u00d7 {round(spec['size'][1] * sc.DPI)}"
             st.caption(f"{spec['label']}, {pixels}: for {spec['where']}.")
@@ -1055,7 +1082,7 @@ def log_page():
             openings_note = st.empty()
             openings_note.caption("How you used the openings is drawn once the RBN spots have been read (the first time a day can take a minute).")
     with reports_slot:      # who hears whom comes from the log alone, so it is drawn at once
-        balance = lh.balance_html(lc.reports_balance(log))
+        balance = _kept(digest, "balance", lambda: lh.balance_html(lc.reports_balance(log)))
         if balance:
             st.html(lh.CSS + balance)
     with space_slot:
@@ -1082,8 +1109,8 @@ def log_page():
             st.warning(f"RBN's file for {names_failed} could not be read just now ({', '.join(sorted({why for _, why in failed}))}), so the parts of this page that "
                        "need it leave that day out. The facts from your log are above. Reload the page in a few minutes to try again.")
     unread = missing + [d for d, _ in failed]         # the days with no RBN spots to compare, for whatever reason
-    if len(spots):
-        chart.html(lh.CSS + lh.with_id(lh.afternoon_html(log, spots), "sec-session"))
+    if len(spots) and spots is not early:
+        chart.html(_session_chart(digest, log, spots))
         speed = lh.speed_line(log, spots)
         if speed:
             speed_hold.markdown(f":material/speed: {speed}")
