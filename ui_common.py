@@ -1,4 +1,5 @@
 """Settings, colours, constants and small helpers shared by every page."""
+from functools import lru_cache
 import html
 import json
 import re
@@ -62,7 +63,13 @@ def snr_strength(snr, scale=RBN_SNR_SCALE):
 
 
 def snr_color(snr, scale=RBN_SNR_SCALE):
-    return mcolors.to_hex(SNR_CMAP(snr_strength(snr, scale)))
+    return _strength_hex(snr_strength(snr, scale))
+
+
+@lru_cache(maxsize=4096)
+def _strength_hex(strength):
+    """The map's colour for a strength from 0 to 1, remembered: every dot and every point of every popup asks for one, and the same few values come up again and again."""
+    return mcolors.to_hex(SNR_CMAP(strength))
 
 
 def snr_radius(snr, scale=RBN_SNR_SCALE):

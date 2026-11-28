@@ -1,4 +1,7 @@
 """Comparing two antennas: separating the A and B sides, setting up the test, and showing the summary and its evidence."""
+import hashlib
+import io
+import pickle
 import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -82,6 +85,31 @@ from ui_common import KM_PER_MILE, SPLIT_FREQ, _pretty_date, _views, clean_name,
 from views import test_link
 from world_map import MAX_KM, MIN_CELL, azimuth_map_figure, fit_radius_km
 from wspr_data import WsprError
+
+
+CHARTS_KEPT = 40           # the chart pictures remembered for one visitor: a whole result page twice over, few enough not to fill the server's memory
+_PICTURE = {"bbox_inches": "tight", "dpi": 200, "format": "png"}      # what st.pyplot uses, so a kept picture looks exactly as before
+
+
+def _chart(where, make, *args, **kwargs):
+    """Shows the chart make(*args, **kwargs) in `where`, as st.pyplot would. Turning a chart into a picture was nearly half the time every click on this page took, and
+    most clicks change nothing a chart shows, so the picture is kept for the same inputs and shown again as it is. Anything that changes the chart (other spots,
+    names, a setting) is different inputs and makes a new picture."""
+    try:
+        key = (make.__module__, make.__qualname__, hashlib.sha1(pickle.dumps((args, kwargs), protocol=5)).hexdigest())
+    except Exception:                                    # inputs that cannot be fingerprinted: drawn as before
+        where.pyplot(make(*args, **kwargs), width="stretch")
+        return
+    kept = st.session_state.setdefault("compare_charts", {})
+    png = kept.pop(key, None)                            # taken out and put back last, so the oldest is the one let go
+    if png is None:
+        buffer = io.BytesIO()
+        make(*args, **kwargs).savefig(buffer, **_PICTURE)
+        png = buffer.getvalue()
+    kept[key] = png
+    while len(kept) > CHARTS_KEPT:
+        kept.pop(next(iter(kept)))
+    where.image(png, width="stretch")
 
 
 def frequency_groups(spots, gap_khz):
@@ -576,9 +604,8 @@ def _azimuth_map_section(points, an, names, noun, units, home, callsign, scale):
     choice = st.radio("How much of the world", list(views), index=0, horizontal=True, key="azmap_view")
     radius = views[choice]
     map_col, info_col = st.columns([3, 2])
-    map_col.pyplot(azimuth_map_figure(home[0], home[1], points, names, callsign, units, radius, layer, show_dots, scale,
-                                    label_min=3 if noun == "skimmer" else 5),
-                   width="stretch")
+    _chart(map_col, azimuth_map_figure, home[0], home[1], points, names, callsign, units, radius, layer, show_dots, scale,
+           label_min=3 if noun == "skimmer" else 5)
     outside = int((points["km"] > radius).sum())
     counts = points["group"].value_counts()
     info_col.markdown(
@@ -754,9 +781,9 @@ def _linear_average_view(spots_a, spots_b, an, names, noun, locs, home, kind, ca
     shared_scale = max(4.0, float(np.ceil(max(tops) / 2) * 2)) if tops else 4.0
     left, right = st.columns(2)
     left.markdown("**SNR average**")
-    left.pyplot(direction_advantage_chart(adv_default, names, width, callsign, scale=shared_scale), width="stretch")
+    _chart(left, direction_advantage_chart, adv_default, names, width, callsign, scale=shared_scale)
     right.markdown("**Linear average**")
-    right.pyplot(direction_advantage_chart(adv_linear, names, width, callsign, scale=shared_scale), width="stretch")
+    _chart(right, direction_advantage_chart, adv_linear, names, width, callsign, scale=shared_scale)
     both = adv_default.assign(linear=adv_linear["delta"], n_linear=adv_linear["n"])
     both = both[(both["n"] > 0) | (both["n_linear"] > 0)]
     st.dataframe(pd.DataFrame({
@@ -1266,7 +1293,7 @@ def _dashboard(every, reference, noun, pairwise=None, trend=None, chosen=None, o
                            f"The slider opens at {opened} here, because no setting settled with at least {SETTLED_MIN_RECEIVERS} "
                            f"{noun}s left. ")
                         + "Keep at least 5 to 10 whatever you pick."))
-                    st.pyplot(slider_trend_chart(shown, chosen, opened), width="stretch")
+                    _chart(st, slider_trend_chart, shown, chosen, opened)
                     if chosen is not None:
                         st.caption(f"The summary and all the tabs use {chosen} or more reports ({len(every)} {noun}s). Turn that off with "
                                    "\"Use these settings for the summary and the other tabs too\" above."
@@ -1592,7 +1619,7 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
             st.markdown(_shared_counts_note(an, noun))
 
             st.subheader("Timeline")
-            st.pyplot(timeline_chart(map_a, map_b, names), width="stretch")
+            _chart(st, timeline_chart, map_a, map_b, names)
             st.caption("Each faint dot is one spot; the solid dots are the median of each transmission, placed in the "
                        "order they happened (a dotted line marks a long pause). If one colour sits above the other "
                        "throughout, that's a real difference; if they swap places, propagation moved around more than "
@@ -1624,8 +1651,7 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                                   help="Outlines that direction on the chart and gives its numbers.")
                 picked = picked if picked in options else "All"
                 chart_col, table_col = st.columns([1, 1])
-                chart_col.pyplot(direction_advantage_chart(adv, names, width, callsign, None if picked == "All" else picked),
-                                 width="stretch")
+                _chart(chart_col, direction_advantage_chart, adv, names, width, callsign, None if picked == "All" else picked)
                 if picked != "All":
                     table_col.markdown(_sector_detail(an["shared"], adv, picked, width, names, noun))
                 table_col.dataframe(pd.DataFrame({
@@ -1645,7 +1671,7 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                     means_a, means_b = sector_means(ta_all, min_dir), sector_means(tb_all, min_dir)
                     pdf_ctx["means_a"], pdf_ctx["means_b"] = means_a, means_b
                 chart_col, table_col = st.columns([1, 1])
-                chart_col.pyplot(direction_chart(means_a, means_b, names["A"], names["B"]), width="stretch")
+                _chart(chart_col, direction_chart, means_a, means_b, names["A"], names["B"])
                 table_col.dataframe(breakdown_table(an["direction"], names, "Direction", noun), width="stretch", hide_index=True,
                                     height=35 * (len(an["direction"]) + 1) + 3)
                 table_col.caption("Distance from the centre in the chart is the average SNR toward that direction. In the "
@@ -1654,7 +1680,7 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
             if len(an["distance"]) and an["distance"][["a", "b"]].to_numpy().sum():
                 st.subheader("Distance")
                 chart_col, table_col = st.columns([1, 1])
-                chart_col.pyplot(distance_chart(an["distance"], names), width="stretch")
+                _chart(chart_col, distance_chart, an["distance"], names)
                 table_col.dataframe(breakdown_table(an["distance"], names, "Distance", noun), width="stretch", hide_index=True,
                                     height=35 * (len(an["distance"]) + 1) + 3)
                 table_col.caption("Bars show how much stronger one side was at the stations that heard both; a faded bar "
@@ -1773,7 +1799,7 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                                           + (f"; only {noun}s with at least {min_reports} reports on each antenna are included." if min_reports > 1
                                              else "."))
                     chart_col, table_col = st.columns([1, 1])
-                    chart_col.pyplot(paired_scatter(scatter_src, names), width="stretch")
+                    _chart(chart_col, paired_scatter, scatter_src, names)
                     if plain:
                         table_col.caption(f"{s_['n']} {noun}s heard both. \U0001F535 A was stronger at {s_['wins_a']}, "
                                           f"\U0001F7E0 B at {s_['wins_b']}, tied at {s_['ties']}. Each SNR is the median of that "
@@ -1798,8 +1824,8 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                                "with each other. This holds when both antennas used the same power and receiver and have "
                                "similar patterns.")
                     gain_dir, gain_dist = st.columns(2)
-                    gain_dir.pyplot(relative_gain_chart(every, names, units, "direction"), width="stretch")
-                    gain_dist.pyplot(relative_gain_chart(every, names, units, "distance"), width="stretch")
+                    _chart(gain_dir, relative_gain_chart, every, names, units, "direction")
+                    _chart(gain_dist, relative_gain_chart, every, names, units, "distance")
 
                     st.markdown("##### Average relative gain by direction and distance")
                     c_groups, c_short, c_medium = st.columns([2, 1, 1])
@@ -1848,8 +1874,7 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                                                f"{COMPASS_16[int(((every.at[r, 'bearing_a'] + 11.25) % 360) // 22.5)]} \u00b7 "
                                                f"{reports_a.get(r, 0)} on A, {reports_b.get(r, 0)} on B"))
                     offset = an["power"]["offset"]
-                    st.pyplot(receiver_time_chart(fa, fb, pick, names, offset, linear=method_label == "Linear power"),
-                              width="stretch")
+                    _chart(st, receiver_time_chart, fa, fb, pick, names, offset, linear=method_label == "Linear power")
                     one_a = fa[fa["spotter"] == pick]["snr"].to_numpy(float)
                     one_b = fb[fb["spotter"] == pick]["snr"].to_numpy(float) + offset
                     linear = method_label == "Linear power"
@@ -1900,7 +1925,7 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                         if over_time["n"].sum() == 0:
                             st.caption("No window has enough reports at that minimum. Lower it.")
                         else:
-                            st.pyplot(gain_over_time_chart(over_time, names, pick), width="stretch")
+                            _chart(st, gain_over_time_chart, over_time, names, pick)
                             st.dataframe(pd.DataFrame({
                                 "Window (UTC)": [f"{s:%H:%M}\u2013{e:%H:%M}" for s, e in zip(over_time["start"], over_time["end"])],
                                 f"{noun.capitalize()}s": over_time["n"],

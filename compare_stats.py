@@ -83,12 +83,22 @@ def receiver_table(spots, locs, home, method="snr"):
     """One row per located receiver: its SNR, spot count, distance (km) and bearing from `home`. The SNR is the median of the receiver's
     reports (method 'snr'), or, for a long test with many reports per receiver, their average power turned back into dB ('linear')."""
     rows = []
+    if method != "linear":                       # the middle report of every receiver at once: going receiver by receiver was most of the time a click on Compare took
+        snr = spots.groupby("spotter")["snr"]
+        middle = snr.median()
+        for spotter, level, n in zip(middle.index, middle.to_numpy(), snr.size().to_numpy()):
+            loc = locate(spotter, locs)
+            if loc is None:
+                continue
+            km, bearing = _inverse(float(home[0]), float(home[1]), float(loc[0]), float(loc[1]))
+            rows.append((spotter, level, int(n), km, bearing))
+        return pd.DataFrame(rows, columns=["skimmer", "snr", "spots", "km", "bearing"]).set_index("skimmer")
     for spotter, g in spots.groupby("spotter"):
         loc = locate(spotter, locs)
         if loc is None:
             continue
         km, bearing = _inverse(float(home[0]), float(home[1]), float(loc[0]), float(loc[1]))
-        level = 10 * np.log10(np.mean(10 ** (g["snr"].to_numpy(float) / 10))) if method == "linear" else g["snr"].median()
+        level = 10 * np.log10(np.mean(10 ** (g["snr"].to_numpy(float) / 10)))
         rows.append((spotter, level, len(g), km, bearing))
     return pd.DataFrame(rows, columns=["skimmer", "snr", "spots", "km", "bearing"]).set_index("skimmer")
 

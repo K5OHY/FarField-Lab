@@ -329,6 +329,54 @@ class EmptyLogPage(unittest.TestCase):
         self.assertFalse(any("Upload an ADIF log" in str(getattr(t, "body", getattr(t, "value", ""))) for t in tops))
 
 
+class ComparePageClicks(unittest.TestCase):
+    def test_a_chart_is_drawn_once_for_the_same_inputs(self):
+        from test_app import page_after_example
+        from matplotlib.figure import Figure
+        at = page_after_example("compare_page", "quick")
+        real = Figure.savefig
+        made = []
+
+        def counted(fig, *a, **k):
+            made.append(fig)
+            return real(fig, *a, **k)
+        with mock.patch.object(Figure, "savefig", counted):
+            at.run()
+            first = len(made)
+            at.run()
+            at.run()
+        self.assertEqual(errors(at), [])
+        self.assertGreater(first, 5)                                                      # the charts are drawn the first time
+        self.assertEqual(len(made), first)                                                # and shown again as they were at the next clicks
+
+    def test_only_a_few_chart_pictures_are_kept(self):
+        from views import compare_view
+        from matplotlib.figure import Figure
+
+        def tiny(n):
+            fig = Figure(figsize=(1, 1))
+            fig.add_subplot().plot([0, n])
+            return fig
+        where = mock.Mock()
+        with mock.patch.object(compare_view.st, "session_state", {}):
+            for n in range(compare_view.CHARTS_KEPT + 5):
+                compare_view._chart(where, tiny, n)
+            self.assertEqual(len(compare_view.st.session_state["compare_charts"]), compare_view.CHARTS_KEPT)
+        self.assertTrue(where.image.call_args[0][0].startswith(b"\x89PNG"))
+
+    def test_the_receiver_table_is_the_middle_report_of_each_receiver(self):
+        import pandas as pd
+        import compare_stats as cs
+        spots = pd.DataFrame({"spotter": ["K1AAA", "K1AAA", "K1AAA", "W6BBB-2", "W6BBB-2", "NOWHERE"], "snr": [10.0, 4.0, 7.0, -3.0, 1.0, 5.0]})
+        locs = {"K1AAA": (41.0, -72.0), "W6BBB": (34.0, -118.0)}
+        table = cs.receiver_table(spots, locs, (31.5, -100.5))
+        self.assertEqual(list(table.index), ["K1AAA", "W6BBB-2"])                             # a receiver with no place is left out
+        self.assertEqual(list(table["snr"]), [7.0, -1.0])
+        self.assertEqual(list(table["spots"]), [3, 2])
+        self.assertAlmostEqual(table.at["K1AAA", "km"], cs._inverse(31.5, -100.5, 41.0, -72.0)[0])
+        self.assertTrue(cs.receiver_table(spots.iloc[0:0], locs, (31.5, -100.5)).empty)
+
+
 class NasaKeyCheck(unittest.TestCase):
     def test_a_failed_connection_never_shows_the_key(self):
         key = "TESTKEY1234567890abcdef"

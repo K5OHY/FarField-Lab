@@ -62,30 +62,31 @@ def spot_history_svg(g, gid_seed, w=240, h=100, scale=RBN_SNR_SCALE):
     elapsed time (not by count), so a gap in testing shows up as a gap, and a day change is labelled
     instead of silently folding into the same HH:MM axis as everything else."""
     g = g.sort_values("time").reset_index(drop=True)
+    times, snrs = list(g["time"]), list(g["snr"])         # plain lists: going row by row through the table was most of a popup's time (one is drawn for every skimmer)
     n = len(g)
     pad_l, pad_r, pad_t, pad_b = 8, 8, 22, 18
     plot_w, plot_h = w - pad_l - pad_r, h - pad_t - pad_b
     lo, hi = g["snr"].min(), g["snr"].max()
     span = max(hi - lo, 1)
-    span_s = (g["time"].iloc[-1] - g["time"].iloc[0]).total_seconds() or 1
-    multi_day = g["time"].dt.date.nunique() > 1
+    span_s = (times[-1] - times[0]).total_seconds() or 1
+    multi_day = len({t.date() for t in times}) > 1
     fmt = "%d %b %H:%M" if multi_day else "%H:%M"
 
     if n == 1:
         xs = [pad_l + plot_w / 2]
     else:
-        xs = [pad_l + ((row.time - g["time"].iloc[0]).total_seconds() / span_s) * plot_w for row in g.itertuples()]
-    ys = [pad_t + plot_h - ((row.snr - lo) / span) * plot_h * 0.82 - plot_h * 0.09 for row in g.itertuples()]
+        xs = [pad_l + ((t - times[0]).total_seconds() / span_s) * plot_w for t in times]
+    ys = [pad_t + plot_h - ((v - lo) / span) * plot_h * 0.82 - plot_h * 0.09 for v in snrs]
     peak_i = int(g["snr"].values.argmax())
     peak_color = snr_color(hi, scale)
 
     day_breaks = []
     if multi_day:
-        prev_date = g["time"].iloc[0].date()
-        for x, row in zip(xs, g.itertuples()):
-            if row.time.date() != prev_date:
-                day_breaks.append((x, row.time))
-                prev_date = row.time.date()
+        prev_date = times[0].date()
+        for x, t in zip(xs, times):
+            if t.date() != prev_date:
+                day_breaks.append((x, t))
+                prev_date = t.date()
 
     path_d = "M " + " L ".join(f"{x:.1f},{y:.1f}" for x, y in zip(xs, ys))
     area_d = f"{path_d} L {xs[-1]:.1f},{pad_t + plot_h:.1f} L {xs[0]:.1f},{pad_t + plot_h:.1f} Z"
@@ -106,22 +107,22 @@ def spot_history_svg(g, gid_seed, w=240, h=100, scale=RBN_SNR_SCALE):
         for x, t in day_breaks)
 
     points, labels = [], []
-    for i, (x, y, row) in enumerate(zip(xs, ys, g.itertuples())):
-        color, is_peak = snr_color(row.snr, scale), i == peak_i
+    for i, (x, y, when, snr) in enumerate(zip(xs, ys, times, snrs)):
+        color, is_peak = snr_color(snr, scale), i == peak_i
         r = 5.5 if is_peak else 3.4
         glow = f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r + 4}" fill="{color}" opacity="0.25"/>' if is_peak else ""
         points.append(f'{glow}<circle cx="{x:.1f}" cy="{y:.1f}" r="{r:.1f}" fill="{color}" stroke="#fff" '
                        f'stroke-opacity="{0.85 if is_peak else 0}" stroke-width="1.2">'
-                       f'<title>{row.time:{fmt}} UTC &middot; {row.snr:.0f} dB</title></circle>')
+                       f'<title>{when:{fmt}} UTC &middot; {snr:.0f} dB</title></circle>')
         if is_peak or i in (0, n - 1):
             labels.append(f'<text x="{x:.1f}" y="{y - (9 if is_peak else 8):.1f}" '
                            f'font-size="{9.5 if is_peak else 8.5}" font-weight="{700 if is_peak else 400}" '
                            f'text-anchor="middle" fill="{color if is_peak else "currentColor"}" '
-                           f'opacity="{1 if is_peak else 0.65}">{row.snr:.0f}</text>')
+                           f'opacity="{1 if is_peak else 0.65}">{snr:.0f}</text>')
     time_labels = (f'<text x="{xs[0]:.1f}" y="{h - 4}" font-size="8" fill="currentColor" opacity="0.5">'
-                   f'{g["time"].iloc[0]:{fmt}}</text>'
+                   f'{times[0]:{fmt}}</text>'
                    f'<text x="{xs[-1]:.1f}" y="{h - 4}" font-size="8" text-anchor="end" fill="currentColor" '
-                   f'opacity="0.5">{g["time"].iloc[-1]:{fmt}}</text>')
+                   f'opacity="0.5">{times[-1]:{fmt}}</text>')
     title = (f'<text x="{pad_l}" y="12" font-size="9.5" font-weight="600" fill="currentColor" '
              f'opacity="0.75">SNR over time</text>')
 
