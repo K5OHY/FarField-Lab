@@ -420,6 +420,80 @@ class BandConditionsClicks(unittest.TestCase):
         self.assertGreater(len(seen), 1)                                                  # more than one asked at a time
 
 
+class BandConditionsHeatMap(unittest.TestCase):
+    """The heat map on Band conditions, from a saved example's real WSPR spots moved to the last half hour, with every outside service switched off."""
+
+    def recent_spots(self):
+        import pandas as pd
+        from datetime import datetime, timezone
+        frame = pd.read_csv(fz.DIR / "bush-house-ocf_nearby.csv.gz", parse_dates=["time"])
+        frame = frame[frame["time"] >= frame["time"].max() - pd.Timedelta(minutes=30)].copy()
+        now = pd.Timestamp(datetime.now(timezone.utc).replace(tzinfo=None))
+        frame["time"] = frame["time"] + (now - pd.Timedelta(minutes=3) - frame["time"].max())
+        return frame.reset_index(drop=True)
+
+    def run_page(self, style=None, view=None):
+        from views import conditions_view as cv
+        spots = self.recent_spots()
+
+        def offline(session, method, url, **kwargs):
+            raise requests.ConnectionError("offline in this test")
+        at = page("conditions_page", call="K5OHY")
+        if style:
+            at.session_state["cond_map_style"] = style
+        if view:
+            at.session_state["cond_heat_view"] = view
+        with mock.patch.object(requests.sessions.Session, "request", offline), mock.patch.object(cv, "_nearby_spots", return_value=(spots, False)), \
+                mock.patch.object(cv, "_reported_grid", return_value="DM81wx"):
+            at.run()
+        return at
+
+    def test_the_page_opens_on_the_receivers_map_as_before(self):
+        at = self.run_page()
+        self.assertEqual(errors(at), [])
+        self.assertTrue(any("Map of receivers that would hear you" in h.proto.body for h in at.get("html")))
+        self.assertFalse(any("leaflet" in i.proto.srcdoc.lower() for i in at.get("iframe")))      # no heat map until it is chosen
+
+    def test_the_heat_map_shows_the_receivers_that_would_hear_you(self):
+        from views import conditions_view as cv
+        at = self.run_page(style=cv.MAP_STYLES[1])
+        self.assertEqual(errors(at), [])
+        maps = [i.proto.srcdoc for i in at.get("iframe") if "leaflet" in i.proto.srcdoc.lower()]
+        self.assertEqual(len(maps), 1)
+        self.assertIn("heatLayer", maps[0])
+        self.assertTrue(any("Heat map of the receivers near you" in h.proto.body for h in at.get("html")))
+        caption = " ".join(c.value for c in at.caption)
+        self.assertIn("would hear you, restated for your power and mode", caption)
+        self.assertIn("a place with no heat may simply have no receiver", caption)
+
+    def test_what_wspr_showed_counts_more_receivers_than_the_estimate(self):
+        import re
+        from views import conditions_view as cv
+        counts = {}
+        for view in cv.HEAT_VIEWS.values():
+            at = self.run_page(style=cv.MAP_STYLES[1], view=view)
+            self.assertEqual(errors(at), [])
+            found = re.search(r"Heat: the (\d+) receiver", " ".join(c.value for c in at.caption))
+            counts[view] = int(found.group(1))
+        self.assertGreater(counts[cv.HEAT_VIEWS["observed"]], counts[cv.HEAT_VIEWS["estimate"]])
+
+    def test_heat_points_land_on_the_receivers_own_places(self):
+        import pandas as pd
+        import conditions as cond
+        home = (31.98, -102.08)
+        spots = self.recent_spots()
+        from datetime import datetime, timezone
+        res = cond.analyze(spots, home, 100.0, "CW", datetime.now(timezone.utc).replace(tzinfo=None))
+        points = cond.heat_points(res["receivers"], home)
+        self.assertEqual(len(points), len(res["receivers"]))
+        self.assertTrue((points["windows"] == 1.0).all())                                    # each receiver and band counts once
+        first = spots.groupby("rx").head(1).set_index("rx")
+        for r in points.head(20).itertuples():
+            self.assertAlmostEqual(r.lat, float(first.at[r.rx, "rx_lat"]), places=4)
+            self.assertAlmostEqual(r.lon, float(first.at[r.rx, "rx_lon"]), places=4)
+        self.assertTrue(cond.heat_points(res["receivers"].iloc[0:0], home).empty)
+
+
 class NasaKeyCheck(unittest.TestCase):
     def test_a_failed_connection_never_shows_the_key(self):
         key = "TESTKEY1234567890abcdef"

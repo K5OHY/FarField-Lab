@@ -396,3 +396,17 @@ def analyze(spots, home, power_w, mode, end, window_min=60, antenna_db=0.0, marg
     dx = rec[rec["margin"] >= 0].sort_values("km", ascending=False).head(12)
     return {"receivers": rec, "bands": bands, "regions": regions, "regions_n": regions_n, "power_needed": power_needed,
             "dx": dx, "chance": chances, "regions_tx": regions_tx, "series": series, "n_spots": len(s), "n_tx": int(s["tx"].nunique())}
+
+
+HEAT_COLUMNS = ["rx", "band", "lat", "lon", "windows"]
+
+
+def heat_points(receivers, home):
+    """The receivers of an analysis (its 'receivers' table, or part of it) as points for a heat map: rx, band, lat, lon and `windows`, the weight of each point,
+    which is 1, so every receiver and band counts once and a busy receiver cannot outweigh the rest (the heat is how many receivers are in a place). The place is found
+    again from the distance and bearing the table keeps, which came from the receiver's own reported position."""
+    if receivers is None or len(receivers) == 0:
+        return pd.DataFrame(columns=HEAT_COLUMNS)
+    places = [Geodesic.WGS84.Direct(float(home[0]), float(home[1]), float(b), float(k) * 1000) for k, b in zip(receivers["km"], receivers["bearing"])]
+    return pd.DataFrame({"rx": receivers["rx"].to_numpy(), "band": receivers["band"].to_numpy(), "lat": [p["lat2"] for p in places],
+                         "lon": [p["lon2"] for p in places], "windows": 1.0})

@@ -11,6 +11,7 @@ import ionosphere as iono
 import space_weather as sw
 from data_sources import find_home, skimmer_data
 from ui_common import KM_PER_MILE, _views, brand_strip, kept_chart, load_settings, page_guide, preview
+from maps import reach_map
 from world_map import MAX_KM, azimuth_map_figure, fit_radius_km
 from wspr_data import WsprError, latest_tx_grid
 
@@ -114,6 +115,56 @@ def _dx_badge(result, units, k):
     return ("DX evidence good", "tg", f"{n} receivers outside the US and Canada heard these WSPR signals, and at least one region has enough of them for a solid reading.")
 
 
+MAP_STYLES = ["Receivers that would hear you", "Heat map"]
+HEAT_VIEWS = {"estimate": "Estimate for my station", "observed": "What WSPR showed"}      # the same two readings as the Log page's heat map
+HEAT_MAPS_KEPT = 6
+
+
+def _band_panels(result, focus, bands, units, k):
+    """Beside either map: a short summary of each band picked above (at most three), or a line saying a band can be picked."""
+    if not focus:
+        st.caption("Pick a band above to see only that band on the map, with a short summary of it here.")
+    for band in focus[:3]:
+        st.html(dash.band_panel_html(band, bands.loc[band], result["chance"].loc[band], result["regions_n"].loc[band],
+                                     result["power_needed"].loc[band], units, k))
+
+
+def _heat_map(result, focus, home, bands, units, k):
+    """The heat map of where the receivers near you are, on the bands picked above (all of them when none is): every receiver that heard the WSPR stations near you
+    (What WSPR showed) or only those that, restated for your power, would hear you (Estimate for my station). Each receiver and band counts once. The map is kept for the
+    same receivers, so a click elsewhere on the page does not draw it again (and it keeps your zoom)."""
+    choice = st.segmented_control("Nearby WSPR shows", list(HEAT_VIEWS.values()), default=HEAT_VIEWS["estimate"], key="cond_heat_view",
+                                  help="Estimate for my station: only the receivers whose reports, restated for your power and mode, look strong enough to hear you. "
+                                       "What WSPR showed: every receiver that decoded a WSPR station near you, with nothing assumed about your station.") or HEAT_VIEWS["estimate"]
+    rec = result["receivers"]
+    if choice == HEAT_VIEWS["estimate"]:
+        rec = rec[rec["margin"] >= 0]
+    if focus:
+        rec = rec[rec["band"].isin(focus)]
+    points = cond.heat_points(rec, home)
+    map_col, side_col = st.columns([3, 2])
+    with side_col:
+        _band_panels(result, focus, bands, units, k)
+    if points.empty:
+        map_col.caption("No receiver would hear you on the bands you picked right now." if choice == HEAT_VIEWS["estimate"]
+                        else "No receiver heard the WSPR stations near you on the bands you picked.")
+        return
+    key = (round(home[0], 3), round(home[1], 3), tuple(zip(points["rx"], points["band"])))
+    kept = st.session_state.setdefault("cond_heat_maps", {})
+    html = kept.pop(key, None)
+    if html is None:
+        html = reach_map(points, pd.DataFrame(columns=["call", "c_lat", "c_lon"]), home, "").get_root().render()
+    kept[key] = html
+    while len(kept) > HEAT_MAPS_KEPT:
+        kept.pop(next(iter(kept)))
+    map_col.iframe(html, height=470)
+    what = "would hear you, restated for your power and mode" if choice == HEAT_VIEWS["estimate"] else "heard the WSPR stations near you"
+    on = (" on " + ", ".join(focus)) if focus else ""
+    map_col.caption(f"Heat: the {len(points)} receiver and band pairs that {what}{on}, each counted once. The hotter a place, the "
+                    "more receivers there. The star is you. Heat follows where WSPR receivers are, so the busiest areas (Europe, the eastern US) tend to look hot, "
+                    "and a place with no heat may simply have no receiver.")
+
+
 def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, window=60, area=""):
     """The dashboard: the summary, a tile for each band, the sun and MUF, the regions, the map and the highlights,
     with the detailed tables in tabs underneath."""
@@ -130,7 +181,9 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
                           badge, badge_tone, badge_help))
     st.caption(":material/info: An estimate from the WSPR stations near you, restated for your power and mode. A band with no reports is not necessarily closed.")
     tiles_slot = st.container()  # the tiles and the table are drawn once the band buttons by the map have been read
-    st.html(dash.strip_html(sw.readings(data), est))
+    strip = dash.strip_html(sw.readings(data), est)
+    if strip:                    # NOAA and the MUF service both out of reach: nothing to show (an empty box would stop the whole page)
+        st.html(strip)
 
     left, right = st.columns([1.5, 1])
     grid_slot = left.container(border=True)
@@ -138,10 +191,19 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
         st.html(dash.highlights_html(cond.short_highlights(result, power, mode, margin_db, units, window)))
 
     good = result["receivers"][result["receivers"]["margin"] >= 0]
+    heat = st.session_state.get("cond_map_style") == MAP_STYLES[1]      # read before the switch is drawn, so the heading above it can follow it
     with st.container(border=True):
-        st.html('<div class="cd"><p class="cd-h">Map of receivers that would hear you</p>'
-                f'<p class="cd-sub">{len(good)} receiver and band pairs with a good signal. Pick bands to show only those; they '
-                'are outlined in the tiles and the table above.</p></div>')
+        if heat:
+            st.html('<div class="cd"><p class="cd-h">Heat map of the receivers near you</p>'
+                    '<p class="cd-sub">Where the WSPR receivers near you are: the hotter a place, the more receivers there. Choose below what to count. Pick bands to '
+                    'show only those; they are outlined in the tiles and the table above.</p></div>')
+        else:
+            st.html('<div class="cd"><p class="cd-h">Map of receivers that would hear you</p>'
+                    f'<p class="cd-sub">{len(good)} receiver and band pairs with a good signal. Pick bands to show only those; they '
+                    'are outlined in the tiles and the table above.</p></div>')
+        st.segmented_control("Map", MAP_STYLES, default=MAP_STYLES[0], key="cond_map_style", label_visibility="collapsed",
+                             help="Receivers that would hear you: each one a dot, at its true direction and distance from you. Heat map: a street map "
+                                  "that is hotter where more receivers are, the same kind as the one on the Log analysis page.")
         all_bands = list(bands.index)
         st.html(dash.band_buttons_css("cond_focus", all_bands))
         focus = st.pills("Look closer at a band", all_bands, selection_mode="multi", key="cond_focus",
@@ -151,7 +213,9 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
             st.html(dash.tiles_html(bands, result["series"], focus, units))
         with grid_slot:
             st.html(dash.grid_html(result["chance"], result["regions_n"], focus))
-        if len(good):
+        if heat:
+            _heat_map(result, focus, (lat, lon), bands, units, k)
+        elif len(good):
             views = _views(units)
             shown = good[good["band"].isin(focus)] if focus else good
             points = None
@@ -168,11 +232,7 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
                 night = st.checkbox("Day and night line", key="cond_map_night",
                                     help="Shades the night side and draws the line between day and night (the gray line), "
                                          "which is where the low bands tend to do best.")
-                if not focus:
-                    st.caption("Pick a band above to see only that band on the map, with a short summary of it here.")
-                for band in focus[:3]:
-                    st.html(dash.band_panel_html(band, bands.loc[band], result["chance"].loc[band], result["regions_n"].loc[band],
-                                                 result["power_needed"].loc[band], units, k))
+                _band_panels(result, focus, bands, units, k)
             if points is not None:
                 kept_chart(map_col, azimuth_map_figure, lat, lon, points, {"A": "", "B": ""}, who, units, views[view_choice], "dots", True,
                            (0, 20), size=MAP_INCHES, _store="cond_charts", _keep=12, _width="content",
