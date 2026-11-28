@@ -170,6 +170,22 @@ The first line has to be run in the same window as the second, every time you op
 - If the collector is down, the date goes back to ending at yesterday and Paste still works. Nothing breaks.
 - The key keeps strangers from using the service. It is not a strong secret, since the collector only holds spots that RBN publishes anyway.
 
+## Finished days (the archive)
+
+Besides today, the collector keeps the last month of finished days, so the app does not have to download RBN's whole daily file (20 to 60 MB) to
+find one callsign's spots, which was the slowest part of opening a log.
+
+- **Each night**, a few minutes after RBN publishes a UTC day's file, the collector downloads it once and sorts it: every spot by the callsign that
+  was spotted, and a table of which skimmers were listening when. The first time, it also fills in the 31 days before (this takes an hour or two in the
+  background; the live spots carry on as usual).
+- **The app asks it first** (`/archive/spots` and `/archive/listening`, with the same key) and gets a few kilobytes. A day the collector does not keep,
+  or a collector that is down, means the app downloads RBN's file as before. The answers are RBN's own lines, so the result is the same either way.
+- **Room:** about 18 MB a day, so a month is about 0.6 GB of the 30 GB disk. Days older than 31 days are deleted. Downloads into Google Cloud are free.
+- **To see what it holds:** the `archive` part of `curl -s http://127.0.0.1:8080/health` gives the number of days, the oldest and newest, and the
+  size. `sudo journalctl -u rbn-collector -n 50` shows a line for each day it adds.
+- **To keep a different number of days**, add `--keep-days 14` (or another number) to the `ExecStart` line of `/etc/systemd/system/rbn-collector.service`,
+  then `sudo systemctl daemon-reload` and `sudo systemctl restart rbn-collector`. `--keep-days 0` turns the archive off.
+
 ## Looking after it
 
 For Option A, everything is in the browser terminal (click **SSH** again). For a Pi, see the end of Option B.
@@ -190,6 +206,7 @@ into the app's secrets.
 - **Option A: one free machine only.** Do not make a second e2-micro in the account, or it is charged.
 - **1 GB a month of data out is free** (to anywhere in North America). Each answer is a few kilobytes, repeated requests are answered from a
   20-second memory, and each caller is limited to 120 requests a minute, so ordinary use stays far below that.
-- **It only has spots from when it started.** It is a stand-in for today, not an archive. The daily file remains the record.
+- **Today's spots start when it started.** For today it is a stand-in until RBN's daily file exists. Finished days come from RBN's own daily file (see
+  *Finished days* above), so they are the full record.
 - **It collects the CW and RTTY feed** (port 7000), which is almost all of RBN's daily file. FT8 and FT4, which RBN carries on another feed, are not collected.
 - **Privacy:** the callsigns people look up reach the collector. It does not store them; it only answers.

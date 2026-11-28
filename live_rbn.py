@@ -256,6 +256,25 @@ def fetch(call, day):
     return _frame(body), coverage_note(body, day)
 
 
+def archived(kind, day, call=None):
+    """CSV text from the collector's archive of finished days, or None when there is no collector, it does not keep that day, or it cannot be
+    reached (the app then reads RBN's own daily file, as it always did). `kind` is 'spots' (one callsign's spots, with the daily file's columns) or
+    'listening' (band, slot, b: which skimmers were listening that day); `day` is YYYYMMDD."""
+    url = base_url()
+    if not url:
+        return None
+    params = {"date": f"{day[:4]}-{day[4:6]}-{day[6:8]}"}
+    if call:
+        params["call"] = call
+    try:
+        r = requests.get(f"{url}/archive/{kind}", params=params, headers=_headers(), timeout=(5, 60))
+    except requests.RequestException:
+        return None
+    if r.status_code != 200 or not r.headers.get("Content-Type", "").startswith("text/csv"):
+        return None
+    return r.text
+
+
 def _hm(stamp):
     return stamp[11:16]
 

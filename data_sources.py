@@ -1,4 +1,5 @@
 """Getting spots and skimmer locations: the RBN daily download and pasted rows, WSPR from wspr.live, and the skimmer list."""
+import io
 import time
 import re
 import threading
@@ -44,10 +45,47 @@ def download_rbn_day(date, callsign):
     return saved if saved is not None else _download_rbn_day(date, callsign)
 
 
+TEXT_COLUMNS = ("callsign", "de_pfx", "de_cont", "dx", "dx_pfx", "dx_cont", "mode", "band", "date", "tx_mode")     # in RBN's daily file
+
+
+def _from_collector(date, callsign):
+    """`callsign`'s spots on a finished day from the collector's archive (a few kilobytes), read into the same table the daily file gives, or None when
+    there is no collector or it does not keep that day. The columns are given their types here, because a callsign's few lines alone would not show,
+    for example, that a column of whole numbers can also be empty."""
+    import live_rbn
+    text = live_rbn.archived("spots", date, callsign)
+    if text is None:
+        return None
+    try:
+        df = pd.read_csv(io.StringIO(text), dtype={c: "str" for c in TEXT_COLUMNS})
+    except (ValueError, pd.errors.ParserError):
+        return None
+    for c in ("db", "freq", "speed"):
+        if c in df:
+            df[c] = pd.to_numeric(df[c], errors="coerce").astype(float)
+    return df
+
+
+def _tidy_day(df):
+    """A callsign's spots from the daily file (or the collector's copy of it), with the names and types the rest of the app uses."""
+    df = df.rename(columns={"callsign": "spotter", "db": "snr", "date": "time"})
+    for c in ("snr", "freq", "speed"):           # always decimals, so a day read from RBN's file and the same day from the collector give the same table
+        if c in df:
+            df[c] = pd.to_numeric(df[c], errors="coerce").astype(float)
+    df["time"] = pd.to_datetime(df["time"])
+    if "band" not in df.columns:
+        df["band"] = df["freq"].apply(get_band)
+    return df
+
+
 @st.cache_data(show_spinner=False, ttl=3600)
 def _download_rbn_day(date, callsign):
-    """Download one day of RBN history and keep only spots of `callsign` (streamed, never written to disk). The same reading of the file also makes the day's table
-    of which skimmers were listening (log_check.listening_day), which the Log page asks for next, and keeps it in the disk cache, so the large file is read once."""
+    """One day of RBN history, only the spots of `callsign`: from the collector's archive when it keeps the day (a few kilobytes), otherwise downloaded from
+    RBN and searched (streamed, never written to disk). The same reading of the file also makes the day's table of which skimmers were listening
+    (log_check.listening_day), which the Log page asks for next, and keeps it in the disk cache, so the large file is read once."""
+    kept = _from_collector(date, callsign)
+    if kept is not None:
+        return _tidy_day(kept)
     raw = rbn_day_zip(date)
     listen = None if disk_cache.has_frame("rbnlisten", date) else []
 
@@ -65,13 +103,7 @@ def _download_rbn_day(date, callsign):
         disk_cache.put_frame("rbnlisten", date, listening_table(listen))
 
     df = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
-    df = df.rename(columns={"callsign": "spotter", "db": "snr", "date": "time"})
-    df["snr"] = pd.to_numeric(df["snr"], errors="coerce")
-    df["freq"] = pd.to_numeric(df["freq"], errors="coerce")
-    df["time"] = pd.to_datetime(df["time"])
-    if "band" not in df.columns:
-        df["band"] = df["freq"].apply(get_band)
-    return df
+    return _tidy_day(df)
 
 
 # A row copied from the RBN spots page:
@@ -226,7 +258,17 @@ def listening_for_day(date):
         table = hit[0]
         table["slot"] = pd.to_datetime(table["slot"])
         return table
-    table = listening_day(rbn_day_zip(date))
+    import live_rbn
+    text = live_rbn.archived("listening", date)              # the collector's copy, when it keeps the day: no 20 to 60 MB download
+    table = None
+    if text is not None:
+        try:
+            table = pd.read_csv(io.StringIO(text), dtype={"band": "str", "b": "str"})
+            table["slot"] = pd.to_datetime(table["slot"])
+        except (ValueError, KeyError, pd.errors.ParserError):
+            table = None
+    if table is None:
+        table = listening_day(rbn_day_zip(date))
     disk_cache.put_frame("rbnlisten", date, table)
     return table
 

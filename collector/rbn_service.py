@@ -9,11 +9,14 @@ collector/SETUP.md.
 
 The feed asks for a callsign when you connect, so --call is the callsign to log in with.
 
-Web addresses (JSON):
-    GET /health                           is it connected, the newest spot, how many spots are held
+Web addresses:
+    GET /health                           is it connected, the newest spot, how many spots are held, which finished days are archived (JSON)
     GET /spots?call=K5OHY&date=2026-11-22   the spots of that callsign on that UTC day (today or yesterday only), with which part of the
-                                          day was actually collected, so the app can say when spots may be missing
-If RBN_SERVICE_KEY is set, /spots needs the same value in an X-Api-Key header.
+                                          day was actually collected, so the app can say when spots may be missing (JSON)
+    GET /archive/spots?call=K5OHY&date=2026-11-12   that callsign's spots on a finished day, from RBN's own daily file, as CSV with the file's
+                                          columns (see rbn_archive.py; 404 when the day is not kept)
+    GET /archive/listening?date=2026-11-12  which skimmers were listening that day: band, 15-minute slot, callsign (CSV; 404 when not kept)
+If RBN_SERVICE_KEY is set, /spots and /archive/... need the same value in an X-Api-Key header.
 """
 import argparse
 import gzip
@@ -33,6 +36,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rbn_listen import HOST, PORTS, parse  # noqa: E402
+import rbn_archive  # noqa: E402
 
 COLUMNS = ["callsign", "freq", "band", "dx", "mode", "db", "date", "speed", "tx_mode"]     # the same names as RBN's daily file
 BANDS = [("160m", 1800, 2000), ("80m", 3500, 4000), ("60m", 5300, 5500), ("40m", 7000, 7300), ("30m", 10100, 10150), ("20m", 14000, 14350),
@@ -247,7 +251,7 @@ class RateLimit:
             return True
 
 
-def make_handler(store, collector, key, limiter):
+def make_handler(store, collector, key, limiter, archive=None, archiver=None):
     cache, cache_lock = {}, threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
@@ -279,13 +283,15 @@ def make_handler(store, collector, key, limiter):
             url = urlparse(self.path)
             if url.path == "/health":
                 return self.send(200, self.health())
-            if url.path != "/spots":
+            if url.path not in ("/spots", "/archive/spots", "/archive/listening"):
                 return self.send(404, {"error": "not found"})
             if key and self.headers.get("X-Api-Key", "") != key:
                 return self.send(401, {"error": "a key is needed"})
             if not limiter.allow(self.who()):
                 return self.send(429, {"error": "too many requests; wait a minute"})
             q = parse_qs(url.query)
+            if url.path.startswith("/archive/"):
+                return self.archived(url.path, q)
             call = (q.get("call", [""])[0]).strip().upper()
             if not call or not CALL_RE.match(call) or len(call) > 14:
                 return self.send(400, {"error": "give a callsign, for example call=K5OHY"})
@@ -308,21 +314,43 @@ def make_handler(store, collector, key, limiter):
                 cache[ckey] = (now, body)
             self.send(200, body)
 
+        def archived(self, path, q):
+            """A finished day from the archive: one callsign's spots, or who was listening, as CSV text."""
+            if archive is None:
+                return self.send(404, {"error": "this collector keeps no archive"})
+            try:
+                day = datetime.strptime(q.get("date", [""])[0], "%Y-%m-%d").strftime("%Y%m%d")
+            except ValueError:
+                return self.send(400, {"error": "date must look like 2026-11-22"})
+            if path == "/archive/listening":
+                text = archive.listening_csv(day)
+            else:
+                call = (q.get("call", [""])[0]).strip().upper()
+                if not call or not CALL_RE.match(call) or len(call) > 14:
+                    return self.send(400, {"error": "give a callsign, for example call=K5OHY"})
+                text = archive.spots_csv(day, call)
+            if text is None:
+                return self.send(404, {"error": f"{day} is not kept; use RBN's daily file"})
+            return self.send(200, text.encode("utf-8"), "text/csv; charset=utf-8")
+
         def health(self):
             db = store.reader()
             try:
                 count, oldest, newest = db.execute("select count(*), min(ts), max(ts) from spots").fetchone()
             finally:
                 db.close()
-            return {"ok": True, "connected": collector.connected, "spots_held": count, "oldest_spot": stamp(oldest) if oldest else None,
-                    "newest_spot": stamp(newest) if newest else None, "spots_since_start": collector.total, "reconnects": collector.reconnects,
-                    "running_since": stamp(collector.started), "last_problem": collector.last_error, "now": stamp(utc_now())}
+            answer = {"ok": True, "connected": collector.connected, "spots_held": count, "oldest_spot": stamp(oldest) if oldest else None,
+                      "newest_spot": stamp(newest) if newest else None, "spots_since_start": collector.total, "reconnects": collector.reconnects,
+                      "running_since": stamp(collector.started), "last_problem": collector.last_error, "now": stamp(utc_now())}
+            if archive is not None:
+                answer["archive"] = {**archive.summary(), "last_problem": archiver.last_problem if archiver else ""}
+            return answer
 
     return Handler
 
 
-def serve(store, collector, host, port, key=None, per_minute=120):
-    server = ThreadingHTTPServer((host, port), make_handler(store, collector, key, RateLimit(per_minute)))
+def serve(store, collector, host, port, key=None, per_minute=120, archive=None, archiver=None):
+    server = ThreadingHTTPServer((host, port), make_handler(store, collector, key, RateLimit(per_minute), archive, archiver))
     server.daemon_threads = True
     return server
 
@@ -335,12 +363,19 @@ def main(argv=None):
     p.add_argument("--port", type=int, default=8080)
     p.add_argument("--feed-host", default=HOST)
     p.add_argument("--feed-port", type=int, default=PORTS["cw"])
+    p.add_argument("--archive", default=None, help="the folder for the finished days (default: 'archive' beside the database)")
+    p.add_argument("--keep-days", type=int, default=rbn_archive.KEEP_DAYS, help="how many finished days to keep (0 keeps none and archives nothing)")
     a = p.parse_args(argv)
     store = Store(a.db)
     store.prune()
     collector = Collector(store, a.call.upper().strip(), a.feed_host, a.feed_port)
     collector.start()
-    server = serve(store, collector, a.bind, a.port, os.environ.get("RBN_SERVICE_KEY") or None)
+    archive = archiver = None
+    if a.keep_days > 0:                                   # finished days, sorted once a night, so the app need not download RBN's whole file
+        archive = rbn_archive.Archive(a.archive or Path(a.db).resolve().parent / "archive")
+        archiver = rbn_archive.Archiver(archive, a.keep_days, a.keep_days, log=collector.log)
+        archiver.start()
+    server = serve(store, collector, a.bind, a.port, os.environ.get("RBN_SERVICE_KEY") or None, archive=archive, archiver=archiver)
     print(f"{stamp(utc_now())}Z serving on {a.bind}:{a.port}", flush=True)
     try:
         server.serve_forever()
@@ -348,6 +383,8 @@ def main(argv=None):
         pass
     finally:
         collector.stop.set()
+        if archiver:
+            archiver.stop.set()
         server.server_close()
 
 
