@@ -38,7 +38,7 @@ GAP_BAD, ACTUAL_LOW = 0.30, 0.30   # "worked but barely spotted": the page's cha
 NOTE_MIN_CONTACTS = 3       # a band with fewer CW contacts than this gets no note: two contacts say nothing (and it has no row in the table)
 AGREE = 0.10               # the page's chance and the share spotted are within this of each other: close
 
-_FIELD = re.compile(r"<([A-Za-z0-9_]+):(\d+)(?::[A-Za-z0-9_]+)?>")
+_FIELD = re.compile(rb"<([A-Za-z0-9_]+):(\d+)(?::[A-Za-z0-9_]+)?>")
 
 
 def _base(call):
@@ -68,16 +68,31 @@ def adif_coordinate(text):
     return value if abs(value) <= 180 else None
 
 
+def _value(record, start, end):
+    """The text of one ADIF value, the bytes record[start:end], and where it really ends. Most logging programs count a value's length in bytes, and an accented letter
+    (José, Montréal) is two bytes in UTF-8, so the value is read as bytes: counted in characters instead, it would run one past its end and swallow the '<' of the next
+    field, and a contact would lose its date or time. A program that counts characters leaves the last letter cut in half: it is finished from the bytes that follow. A
+    file that is not UTF-8 (an older Windows program's) is read as Windows text."""
+    for stop in range(end, min(end + 3, len(record)) + 1):
+        try:
+            return record[start:stop].decode("utf-8"), stop
+        except UnicodeDecodeError as exc:
+            if exc.reason != "unexpected end of data":       # not a letter cut in half: this is not UTF-8
+                break
+    return record[start:end].decode("cp1252", errors="replace"), end
+
+
 def _fields(record):
-    """The fields of one ADIF record. A value is as long as its length says, so '<' inside a value is not a problem."""
+    """The fields of one ADIF record (bytes, or text, which is read as UTF-8). A value is as long as its length says, so '<' inside a value is not a problem."""
+    if isinstance(record, str):
+        record = record.encode("utf-8")
     out, pos = {}, 0
     while True:
         m = _FIELD.search(record, pos)
         if not m:
             return out
-        n = int(m.group(2))
-        out[m.group(1).upper()] = record[m.end():m.end() + n].strip()
-        pos = m.end() + n
+        value, pos = _value(record, m.end(), m.end() + int(m.group(2)))
+        out[m.group(1).decode("ascii").upper()] = value.strip()
 
 
 def _when(date, time):
@@ -93,11 +108,12 @@ def parse_adif(text):
     """The contacts in an ADIF file as a table: call, time (UTC), band, mode, state, country, cont, pota_ref, and the reports
     (rst_sent: what you gave them, rst_rcvd: what they gave you). Raises ValueError
     when there are no contacts in it. Contacts without a call, a date, a time or a band are left out; log.attrs says how many records the
-    file had (records) and how many were left out for want of a usable date or time (no_time) or band (no_band)."""
-    parts = re.split(r"<eoh>", text, maxsplit=1, flags=re.IGNORECASE)
-    body = parts[1] if len(parts) == 2 else text
+    file had (records) and how many were left out for want of a usable date or time (no_time) or band (no_band). `text` is the file as uploaded (bytes) or as text."""
+    raw = bytes(text) if isinstance(text, (bytes, bytearray)) else str(text).encode("utf-8")
+    parts = re.split(rb"<eoh>", raw, maxsplit=1, flags=re.IGNORECASE)
+    body = parts[1] if len(parts) == 2 else raw
     rows, seen, no_time, no_band = [], 0, 0, 0
-    for record in re.split(r"<eor>", body, flags=re.IGNORECASE):
+    for record in re.split(rb"<eor>", body, flags=re.IGNORECASE):
         f = _fields(record)
         if "CALL" not in f:
             continue

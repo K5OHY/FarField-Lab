@@ -1,7 +1,10 @@
-streamlit>=1.56
-pandas
-numpy
-folium
-matplotlib
-requests
-geographiclib
+# Each package is kept below its next release, so Streamlit Cloud cannot pick up a new version the app has not been tested with.
+# Tested 2026-11-28 with streamlit 1.64.0, pandas 3.0.6, numpy 2.5.3, folium 0.20.0, matplotlib 3.11.2, requests 2.34.2, geographiclib 2.1.
+# To move up: raise a limit, install, run python run_tests.py, then push.
+streamlit>=1.56,<1.65
+pandas<3.1
+numpy<2.6
+folium<0.21
+matplotlib<3.12
+requests<3
+geographiclib<3

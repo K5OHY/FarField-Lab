@@ -30,6 +30,8 @@ def rbn_day_zip(date):
             raise RuntimeError(f"RBN has no data file for {date} yet. Try an earlier date.")
         resp.raise_for_status()
         raw = resp.content
+        if not zipfile.is_zipfile(BytesIO(raw)):          # a busy-server or maintenance page sent instead of the file: never kept, so the next try asks again
+            raise zipfile.BadZipFile(f"RBN sent something that is not its file for {date}")
         disk_cache.put_bytes("rbnzip", date, raw)
     return raw
 

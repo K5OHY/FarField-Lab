@@ -2,6 +2,7 @@
 near you are fetched, and the log is set beside them."""
 import hashlib
 import threading
+import zipfile
 
 import pandas as pd
 import streamlit as st
@@ -252,11 +253,13 @@ def _visitor_timezone():
 
 
 def _rbn_spots(raw_key, call, days):
-    """Your RBN spots for the log's days, kept for this log and callsign. Returns (spots, the days RBN has no file for)."""
+    """Your RBN spots for the log's days, kept for this log and callsign. Returns (spots, the days RBN has no file for, the days whose file could not be read just now
+    as (day, what went wrong)). A day that could not be read (RBN's site down or slow, or a reply that is not its file) is not a day with no file: it is said apart,
+    and nothing is kept, so the next redraw tries again."""
     saved = st.session_state.get("log_spots")
     if saved and saved["key"] == (raw_key, call):
-        return saved["spots"], saved["missing"]
-    frames, missing = [], []
+        return saved["spots"], saved["missing"], []
+    frames, missing, failed = [], [], []
     with st.status(f"Reading the Reverse Beacon Network files for {call}…", expanded=True) as status:
         for i, day in enumerate(days):
             st.write(f"Day {i + 1} of {len(days)}: {day[:4]}-{day[4:6]}-{day[6:]} (the first time a day can take a minute)")
@@ -264,11 +267,15 @@ def _rbn_spots(raw_key, call, days):
                 frames.append(download_rbn_day(day, call))
             except RuntimeError:
                 missing.append(day)
-        status.update(label="RBN spots read" if len(missing) < len(days) else "RBN has no file for this log yet",
-                      state="complete" if len(missing) < len(days) else "error", expanded=False)
+            except Exception as exc:                  # no connection, a timeout, a server error, a reply that is not a zip file
+                failed.append((day, exc.__class__.__name__))
+        unread = len(missing) + len(failed)
+        status.update(label="RBN spots read" if unread < len(days) else "RBN has no file for this log yet" if not failed else "RBN's files could not be read just now",
+                      state="complete" if unread < len(days) else "error", expanded=False)
     spots = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame({"spotter": [], "band": [], "snr": [], "time": pd.to_datetime([])})
-    st.session_state["log_spots"] = {"key": (raw_key, call), "spots": spots, "missing": missing}
-    return spots, missing
+    if not failed:
+        st.session_state["log_spots"] = {"key": (raw_key, call), "spots": spots, "missing": missing}
+    return spots, missing, failed
 
 
 def _reach_card(cw, log, spots, locs, home, days, missing):
@@ -276,13 +283,13 @@ def _reach_card(cw, log, spots, locs, home, days, missing):
     reporting anyone then. The list of skimmers that were reporting is the one the comparison reads, so it is read once. RBN having no file, the file not being readable
     and a file with no reports of you are three different things, and each says so."""
     if len(missing) >= len(days):
-        st.caption("Where RBN heard you needs the RBN file for your log's days, and RBN has no file for them yet.")
+        st.caption("Where RBN heard you needs the RBN file for your log's days, and it is not available right now.")
         return
     start, end = cw["time"].min() - pd.Timedelta(minutes=lc.LOOKBACK_MIN), cw["time"].max() + pd.Timedelta(minutes=lc.WINDOW_PAD_MIN)
     span = tuple(sorted({f"{d:%Y%m%d}" for d in pd.date_range(start.floor("D"), end.floor("D"))}))
     try:
         listening = load_rbn_listening(span, start, end)
-    except (RuntimeError, OSError, ValueError):
+    except (RuntimeError, OSError, ValueError, zipfile.BadZipFile):
         listening = None
     rows = lreach.reach_by_band(log, spots, listening, locs, home, set(missing))
     base = spots["spotter"].map(lc._base) if len(spots) else pd.Series(dtype=str)
@@ -308,6 +315,11 @@ def _run(log, spots, locs, home, power, label, radius_km=lf.DEFAULT_RADIUS_KM):
         except (WsprError, RuntimeError) as exc:
             status.update(label="Could not finish", state="error")
             st.error(str(exc))
+            return None
+        except (OSError, zipfile.BadZipFile) as exc:          # RBN's site down or slow, or a reply that is not its file: nothing is kept, so a redraw tries again
+            status.update(label="Could not finish", state="error")
+            st.error(f"RBN's file could not be read just now ({exc.__class__.__name__}), so the comparison is left out. The facts from your log are above; "
+                     "reload the page in a few minutes to try again.")
             return None
         status.update(label="Done", state="complete", expanded=False)
     return result
@@ -892,7 +904,7 @@ def log_page():
         st.error("That file is larger than 5 MB. Export just the day or two you want to look at.")
         return
     try:
-        log = lc.parse_adif(raw.decode("utf-8", errors="replace"))
+        log = lc.parse_adif(raw)          # read as bytes: a logging program counts a field's length in bytes, and an accented name is two of them
     except ValueError as exc:
         st.error(str(exc) + ("" if name.lower().endswith((".adi", ".adif")) else f" {name} does not look like an ADIF log (those end in .adi or .adif). Pick the exported log file."))
         return
@@ -1060,23 +1072,29 @@ def log_page():
             st.warning(f"This log spans {len(days)} days. Each day is a large file to read, so only logs of up to {MAX_DAYS} days are compared. "
                        "Export a shorter stretch.")
             cw = cw.iloc[0:0]
+        failed = []
         if cw.empty:
             spots, missing = no_spots, []
         else:
-            spots, missing = _rbn_spots(digest, call, days)
+            spots, missing, failed = _rbn_spots(digest, call, days)
+        if failed:                                  # RBN's site did not answer: said plainly, and those days are left out like a day with no file
+            names_failed = ", ".join(f"{pd.Timestamp(d):%d %b}" for d, _ in failed)
+            st.warning(f"RBN's file for {names_failed} could not be read just now ({', '.join(sorted({why for _, why in failed}))}), so the parts of this page that "
+                       "need it leave that day out. The facts from your log are above. Reload the page in a few minutes to try again.")
+    unread = missing + [d for d, _ in failed]         # the days with no RBN spots to compare, for whatever reason
     if len(spots):
         chart.html(lh.CSS + lh.with_id(lh.afternoon_html(log, spots), "sec-session"))
         speed = lh.speed_line(log, spots)
         if speed:
             speed_hold.markdown(f":material/speed: {speed}")
     reach_hold = reach_slot.empty()            # "Where RBN heard you": drawn once the skimmers that were listening have been counted
-    if not cw.empty and len(missing) < len(days):
+    if not cw.empty and len(unread) < len(days):
         reach_hold.caption("Counting the skimmers that were reporting while you were on each band…")
     headline = ""
     if openings_note is not None:   # the openings, with the skimmers that spotted you now the spots have been read (or are known to be missing)
         openings_note.empty()
         with conditions_slot:
-            _openings_section(grid_of_conditions, log, home, power, mode, zone, radius_km, skimmers, digest, home_cont, spots, not cw.empty and len(missing) < len(days))
+            _openings_section(grid_of_conditions, log, home, power, mode, zone, radius_km, skimmers, digest, home_cont, spots, not cw.empty and len(unread) < len(days))
         headline = st.session_state.get("log_openings_headline", "")
     glance_slot.html(lh.CSS + _glance(park_cards, rep, spots, skimmers, home, headline, None))
     result = None
@@ -1087,12 +1105,14 @@ def log_page():
                 names = ", ".join(f"{pd.Timestamp(d):%d %b}" for d in missing)
                 if len(missing) < len(days):
                     st.caption(f"RBN has no file for {names} yet, so that part of the log is left out of the comparison. {when}")
-            loaded = log[~log["time"].dt.strftime("%Y%m%d").isin(missing)]
+            loaded = log[~log["time"].dt.strftime("%Y%m%d").isin(unread)]
             if loaded[loaded["mode"] == "CW"].empty:
-                st.warning(f"RBN has no file for {names} yet. {when} The facts from the log alone are above.")
+                if missing:                                  # a day that could not be read was said above
+                    st.warning(f"RBN has no file for {names} yet. {when} The facts from the log alone are above.")
             elif spots.empty:
-                st.warning(f"RBN has no spots for {call} on {'that day' if len(days) == 1 else 'those days'}. Check the callsign above: it must "
-                           "match what you sent (a /P or /M counts). The facts here come from the log alone.")
+                if not failed:
+                    st.warning(f"RBN has no spots for {call} on {'that day' if len(days) == 1 else 'those days'}. Check the callsign above: it must "
+                               "match what you sent (a /P or /M counts). The facts here come from the log alone.")
             else:
                 signature = _signature(raw, power, call, grid, spots, radius_km)
                 held = st.session_state.get("log_result")
@@ -1103,7 +1123,7 @@ def log_page():
                         st.session_state["log_result"] = {"signature": signature, "result": result}
     if not cw.empty:
         with reach_hold.container():
-            _reach_card(cw, log, spots, skimmers, home, days, missing)
+            _reach_card(cw, log, spots, skimmers, home, days, unread)
     st.session_state["log_maps_seen"] = digest
     with maps_hold.container():
         _maps_section(log, result, spots, skimmers, home, label, call, tiles, units, digest, lc.spots_link(call, grid, log))

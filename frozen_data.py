@@ -147,9 +147,12 @@ def _lookups(key):
     path = DIR / f"{key}.lookups.json.gz"
     if not path.exists():
         return {}
-    with gzip.open(path, "rt", encoding="utf-8") as f:
-        body = json.load(f)
-    return {name: [(_norm(_dec(e["args"])), e["value"]) for e in entries] for name, entries in body.items()}
+    try:                                    # a file that cannot be read means the lookups are made live, as for any log
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            body = json.load(f)
+        return {name: [(_norm(_dec(e["args"])), e["value"]) for e in entries] for name, entries in body.items()}
+    except Exception:
+        return {}
 
 
 def lookup(name, *args):
@@ -183,11 +186,16 @@ def save_results(key, results, directory=None):
 
 @lru_cache(maxsize=12)
 def _results(key):
+    """The saved results of one example, or {} when there are none or they cannot be read. A pickle made with one version of pandas may not open with another (after an
+    upgrade on the server): the example then calculates its results live, from its saved data, instead of failing to open."""
     path = DIR / f"{key}.results.pkl.gz"
     if not path.exists():
         return {}
-    with gzip.open(path, "rb") as f:
-        return pickle.load(f)
+    try:
+        with gzip.open(path, "rb") as f:
+            return pickle.load(f)
+    except Exception:
+        return {}
 
 
 def result(name, *args):

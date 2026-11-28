@@ -153,6 +153,26 @@ def _band_buttons(spots, options, counts):
                   "the Session report tab always shows every band.")
 
 
+MAPS_KEPT = 4          # the maps remembered for one visitor: enough to go back and forth between a few bands, few enough not to fill the server's memory
+
+
+def _map_html(spots, locs, home, label, callsign, show_all, tiles, units, farthest, scale, noun):
+    """The map as a web page, built once for the same spots and settings. Building it is the slowest part of the page (every skimmer's popup carries a small chart of
+    its reports), and a click anywhere else on the page (a chart option, the Session report tab, a download) would otherwise build it again. The last few are kept
+    for this visitor, so going back to a band is instant too. Anything that changes the map (other spots, band, filters, units, map style, the skimmer list) makes a new one."""
+    key = (int(pd.util.hash_pandas_object(spots, index=False).sum()), len(spots), hash(tuple(sorted((str(k), tuple(v)) for k, v in locs.items()))),
+           tuple(home), label, callsign, bool(show_all), tiles, units, str(farthest), repr(scale), noun)
+    kept = st.session_state.setdefault("spots_map_cache", {})
+    if key in kept:
+        kept[key] = kept.pop(key)                     # the most recently used goes last, so the oldest is the one let go
+        return kept[key]
+    html = build_map(spots, locs, home, label, callsign, show_all, tiles, units, farthest, scale=scale, noun=noun).get_root().render()
+    kept[key] = html
+    while len(kept) > MAPS_KEPT:
+        kept.pop(next(iter(kept)))
+    return html
+
+
 def spots_page():
     if BANNER.exists():
         st.image(str(BANNER), width="stretch")
@@ -243,9 +263,7 @@ def spots_page():
                       f"{f' and {len(placed) - 3} more' if len(placed) > 3 else ''}" if placed else ""))
 
         _band_buttons(all_bands, band_options, band_counts)                   # just above the map, where it is in view while you look at it
-        m = build_map(spots, locs, home, label, ss.callsign, show_all and not wspr, tiles, units, stats["farthest"],
-                      scale=scale, noun=noun)
-        map_html = m.get_root().render()
+        map_html = _map_html(spots, locs, home, label, ss.callsign, show_all and not wspr, tiles, units, stats["farthest"], scale, noun)
         st.iframe(map_html, height=720)
         st.caption(ZOOM_HINT)
         st.caption(":material/info: A quiet part of the map can mean no one was listening there, not that the path was closed.")
