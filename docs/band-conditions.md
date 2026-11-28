@@ -19,9 +19,9 @@ It takes the WSPR stations transmitting near you in the last half hour and resta
 
 1. Open **Band conditions**.
 2. In the sidebar, under **Where**, choose **Find me by**. Either type your **Callsign** (and **Grid square (optional)** if you are portable), or choose **My location** and allow your browser to share it. Your position is not saved; only a box around it goes to wspr.live.
-3. Under **Your signal**, set **Power (watts)** (it opens at 100) and **Mode**.
+3. Under **Your station**, at the top of the page, set **Power (watts)** (it opens at 100) and **Mode**.
 4. Read the top card and the band tiles.
-5. Under **Look closer at a band**, pick one or two bands. They are outlined in the tiles, and the map shows only those.
+5. Under **Look closer at a band**, pick a band. It is outlined in the tiles, and the map shows only that band.
 
 **To use your own WSPR transmitter:** under **Learn from**, choose **One transmitter**, and check **Transmitter callsign** (it starts as yours; it is the callsign your transmitter sends in WSPR). A transmitter sends each band only now and then, so set **Look back** to **1 h** or **2 h** to give it more to go on.
 
@@ -42,7 +42,7 @@ It takes the WSPR stations transmitting near you in the last half hour and resta
 - **Learn from:** **Stations near me**, or **One transmitter**: your own WSPR transmitter, or a friend's, treated as you (the page says "…'s own antenna and location stand in for yours"). It only shows what that one station was doing.
 - **Area around you:** how far from you a WSPR station counts as near. If fewer than 3 stations transmit nearby, the page widens it and says so.
 - **Look back:** **30 min**, **1 h** or **2 h**. A shorter look-back follows a band that is opening or fading more closely.
-- **Your antenna compared with theirs (dB)** and **Safety margin (dB)** (it opens at 3).
+- **Antenna vs theirs (dB)** (under **Your station**: your antenna compared with the WSPR stations' near you) and **Safety margin (dB)** (in the sidebar; it opens at 3).
 - **Refresh** (beside the spots line) and **Refresh now** (in the sidebar) ask wspr.live for the latest spots.
 - **Sun and MUF tab:** the space weather from NOAA and the MUF near you.
 
@@ -74,7 +74,7 @@ Under the band tiles, pick a band. It is outlined in the tiles and the table, th
 
 ### The dashboard
 
-The page is a dashboard you can read at a glance. A tile for each band shows its status (an arrow means it is rising or fading; **Local only** means the only receivers hearing you are close by, where the ionosphere is not needed, so nothing has skipped yet), how far away the best receiver was, a few small bars for how its signal strength moved over the look-back, and how much data is behind it. A strip below shows the sun and the MUF, each as a number and a one-word reading; the MUF is a model estimate and does not limit what WSPR shows is working. Then comes the region by band grid (cells with only 1 or 2 receivers show the count, not a percentage), a few short highlights, and a map of the receivers that would hear you, with its controls beside it, where you can pick a band or two to show only those and switch on a day and night line (the gray line, where the low bands tend to do best). The detailed tables, the full space weather and MUF explanations, the farthest receivers and how far to trust it all are in tabs at the bottom.
+The page is a dashboard you can read at a glance. A tile for each band shows its status (an arrow means it is rising or fading; **Local only** means the only receivers hearing you are close by, where the ionosphere is not needed, so nothing has skipped yet), how far away the best receiver was, a few small bars for how its signal strength moved over the look-back, and how much data is behind it. A strip below shows the sun and the MUF, each as a number and a one-word reading; the MUF is a model estimate and does not limit what WSPR shows is working. Then comes the region by band grid (cells with only 1 or 2 receivers show the count, not a percentage), a few short highlights, and a map of the receivers that would hear you, with its controls beside it, where you can pick a band to show only that band and switch on a day and night line (the gray line, where the low bands tend to do best). The detailed tables, the full space weather and MUF explanations, the farthest receivers and how far to trust it all are in tabs at the bottom.
 
 ### The top card and the tiles
 
@@ -84,7 +84,8 @@ The card at the top says what the figures are for (your power, mode and grid), h
 
 - **Where:** **Find me by** a callsign (with an optional grid square) or **My location**. With **My location** your browser asks before sharing; the position is used only to find WSPR stations near you and is not saved, and only a box around it goes to wspr.live.
 - **Area around you:** how far from you a WSPR station counts as near (60 to 930 miles, or 100 to 1,500 km; it opens at 300 miles or 500 km). If fewer than 3 stations transmit nearby, the page widens it and says so.
-- **Your signal:** **Power (watts)**, **Mode**, **Your antenna compared with theirs (dB)**, **Safety margin (dB)** (it opens at 3) and **Look back** (30 minutes, 1 hour or 2 hours).
+- **Your station** (at the top of the page): **Power (watts)**, **Mode** and **Antenna vs theirs (dB)** (your antenna compared with the WSPR stations' near you; 0 means about as good).
+- **Fine-tuning** (in the sidebar): **Safety margin (dB)** (it opens at 3) and **Look back** (30 minutes, 1 hour or 2 hours).
 - **The tabs at the bottom:** **Band by band**, **Margin and power needed**, **Sun and MUF**, **Farthest receivers** and **How this works**.
 
 ### Space weather

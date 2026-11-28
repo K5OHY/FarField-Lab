@@ -458,6 +458,18 @@ def conditions_page():
     ss.setdefault("cond_window", 30)
     with guide:
         page_guide("conditions")
+    # Your station, at the top of the page where everyone sees it (in the sidebar it was below the first screen, and on a phone the sidebar is folded away), and before
+    # the results, so it is set first. The boxes keep their names, so a shared link and the settings remembered on this computer still fill them in.
+    st.markdown("##### Your station")
+    c_power, c_mode, c_antenna = st.columns(3, vertical_alignment="bottom")      # the boxes line up even when a narrow window wraps a label
+    power = c_power.number_input("Power (watts)", 0.1, 1500.0, step=1.0, key="cond_power")
+    mode = c_mode.selectbox("Mode", list(cond.MODES), key="cond_mode",
+                            help="Each mode needs a minimum signal-to-noise ratio. These are approximate, in a 2,500 Hz "
+                                 + "bandwidth: " + ", ".join(f"{m} {v:+g} dB" for m, v in cond.MODES.items()) + ".")
+    antenna_db = c_antenna.number_input("Antenna vs theirs (dB)", -20.0, 20.0, 0.0, step=1.0, key="cond_antenna",
+                                        help="Your antenna compared with the WSPR stations' near you. 0 assumes it is about as good as theirs. Use a negative "
+                                             "number for a weaker antenna (a compromise portable antenna, say). A relative-gain "
+                                             "test on the Compare antennas page can tell you the number.")
     with st.sidebar:
         st.header("Where")
         where = st.radio("Find me by", ["Callsign or grid", "My location"], horizontal=True, key="cond_where")
@@ -498,15 +510,7 @@ def conditions_page():
             radius_choice = float(st.slider("Area around you (km)", 100, 1500, 500, 50, key="cond_radius_km",
                                             help="WSPR stations inside this distance count as being near you. A wider area "
                                                  "gives more data where few stations transmit."))
-        st.header("Your signal")
-        power = st.number_input("Power (watts)", 0.1, 1500.0, step=1.0, key="cond_power")
-        mode = st.selectbox("Mode", list(cond.MODES), key="cond_mode",
-                            help="Each mode needs a minimum signal-to-noise ratio. These are approximate, in a 2,500 Hz "
-                                 + "bandwidth: " + ", ".join(f"{m} {v:+g} dB" for m, v in cond.MODES.items()) + ".")
-        antenna_db = st.number_input("Your antenna compared with theirs (dB)", -20.0, 20.0, 0.0, step=1.0, key="cond_antenna",
-                                     help="0 assumes your antenna is about as good as the WSPR stations'. Use a negative "
-                                          "number for a weaker antenna (a compromise portable antenna, say). A relative-gain "
-                                          "test on the Compare antennas page can tell you the number.")
+        st.header("Fine-tuning")             # power, mode and antenna are at the top of the page
         margin_db = st.slider("Safety margin (dB)", 0, 10, 3, key="cond_margin",
                               help="Signals fade, so a path counts as good only when it beats the mode's threshold by this much.")
         window = st.radio("Look back", [30, 60, 120], horizontal=True, key="cond_window",

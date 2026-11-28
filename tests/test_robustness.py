@@ -468,6 +468,31 @@ class BandConditionsHeatMap(unittest.TestCase):
         self.assertIn("would hear you, restated for your power and mode", caption)
         self.assertIn("a place with no heat may simply have no receiver", caption)
 
+    def test_power_mode_and_antenna_are_at_the_top_of_the_page(self):
+        at = self.run_page()
+        self.assertEqual(errors(at), [])
+        top = [w.label for w in list(at.main.number_input) + list(at.main.selectbox)]
+        for label in ("Power (watts)", "Mode", "Antenna vs theirs (dB)"):
+            self.assertIn(label, top)
+        side = [w.label for w in list(at.sidebar.number_input) + list(at.sidebar.selectbox)]
+        self.assertNotIn("Power (watts)", side)
+        self.assertNotIn("Mode", side)
+        self.assertIn("Safety margin (dB)", [s.label for s in at.sidebar.slider])               # the fine-tuning stays in the sidebar
+
+    def test_a_link_still_sets_power_and_mode_in_their_new_place(self):
+        from views import conditions_view as cv
+        spots = self.recent_spots()
+
+        def offline(session, method, url, **kwargs):
+            raise requests.ConnectionError("offline in this test")
+        at = page("conditions_page", call="K5OHY", power="5", mode="SSB")
+        with mock.patch.object(requests.sessions.Session, "request", offline), mock.patch.object(cv, "_nearby_spots", return_value=(spots, False)), \
+                mock.patch.object(cv, "_reported_grid", return_value="DM81wx"):
+            at.run()
+        self.assertEqual(errors(at), [])
+        self.assertEqual([w.value for w in at.main.number_input if w.label == "Power (watts)"], [5.0])
+        self.assertEqual([w.value for w in at.main.selectbox if w.label == "Mode"], ["SSB"])
+
     def test_the_band_buttons_pick_one_band_at_a_time(self):
         import re
         from views import conditions_view as cv

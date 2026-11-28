@@ -200,8 +200,8 @@ GUIDES = {
         purpose="Which bands are open near me right now, and where would my signal be heard? It takes the WSPR stations transmitting near you in the last half hour and "
                 "restates their reports for your power and mode. You can also point it at your own WSPR transmitter.",
         steps=["Enter your callsign or grid square in the sidebar (the one you are operating from, if you are portable), or use **My location**.",
-               "Set your power and mode.",
-               "Read the band tiles and highlights, then pick a band or two under them to look closer."],
+               "Set your power, mode and antenna under **Your station** at the top of the page.",
+               "Read the band tiles and highlights, then pick a band under them to look closer."],
         shows=["A tile for each band: open, marginal or quiet, whether it is opening or fading, and how far the best receiver was.",
                "A table of regions (US East, Europe, South America and so on) with the estimated chance a receiver there would hear you.",
                "A map of the receivers, with the day and night line, and the farthest ones.",
