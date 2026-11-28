@@ -208,54 +208,62 @@ def xray_class(flux):
 
 
 def fetch():
-    """The current readings, each None when its feed could not be read. Returns a dict, never raises."""
+    """The current readings, each None when its feed could not be read. Returns a dict, never raises. The nine feeds are asked for at the same
+    time (one after another they took about a second and a half), and each is read as before."""
+    from concurrent.futures import ThreadPoolExecutor
+    feeds = ("flux", "flux30", "solar_text", "geo_text", "kp", "scales", "wind", "field", "xray")
+    with ThreadPoolExecutor(max_workers=len(feeds)) as pool:
+        asked = {name: pool.submit(_get, name) for name in feeds}
+
+    def got(name):
+        return asked[name].result()          # a feed that failed raises here, inside its own try, as before
     out = dict.fromkeys(("flux", "kp", "a_index", "xray", "xray_max", "wind", "bz", "bt", "R", "S", "G", "ssn", "flux_week",
                          "flux_month"))
     out["times"] = {}
     try:
-        row = _get("flux")[0]
+        row = got("flux")[0]
         out["flux"], out["times"]["flux"] = float(row["flux"]), row.get("time_tag")
     except Exception:
         pass
     try:  # how the daily flux has been moving: the last 7 days against the whole 30
-        values = [float(r["flux"]) for r in _get("flux30") if r.get("flux")]
+        values = [float(r["flux"]) for r in got("flux30") if r.get("flux")]
         if len(values) >= 14:
             out["flux_week"], out["flux_month"] = sum(values[-7:]) / 7, sum(values) / len(values)
     except Exception:
         pass
     try:  # the sunspot number of the latest complete day
-        rows = [r for r in _rows(_get("solar_text")) if float(r[3]) > 0]
+        rows = [r for r in _rows(got("solar_text")) if float(r[3]) > 0]
         out["ssn"], out["times"]["ssn"] = float(rows[-1][4]), f"{rows[-1][0]}-{rows[-1][1]}-{rows[-1][2]}"
     except Exception:
         pass
     try:  # the mid-latitude A index of the latest complete day
-        rows = [r for r in _rows(_get("geo_text")) if float(r[3]) >= 0]
+        rows = [r for r in _rows(got("geo_text")) if float(r[3]) >= 0]
         out["a_index"], out["times"]["a_index"] = float(rows[-1][3]), f"{rows[-1][0]}-{rows[-1][1]}-{rows[-1][2]}"
     except Exception:
         pass
     try:
-        row = _get("kp")[-1]
+        row = got("kp")[-1]
         out["kp"], out["times"]["kp"] = float(row["Kp"]), row.get("time_tag")
     except Exception:
         pass
     try:
-        now = _get("scales")["0"]
+        now = got("scales")["0"]
         for key in ("R", "S", "G"):
             out[key] = int(now[key]["Scale"])
     except Exception:
         pass
     try:
-        row = _get("wind")[0]
+        row = got("wind")[0]
         out["wind"], out["times"]["wind"] = float(row["proton_speed"]), row.get("time_tag")
     except Exception:
         pass
     try:
-        row = _get("field")[0]
+        row = got("field")[0]
         out["bz"], out["bt"] = float(row["bz_gsm"]), float(row["bt"])
     except Exception:
         pass
     try:
-        longwave = [r for r in _get("xray") if r.get("energy") == "0.1-0.8nm" and r.get("flux")]
+        longwave = [r for r in got("xray") if r.get("energy") == "0.1-0.8nm" and r.get("flux")]
         out["xray"] = longwave[-1]["flux"]
         out["xray_max"] = max(r["flux"] for r in longwave)
         out["times"]["xray"] = longwave[-1].get("time_tag")

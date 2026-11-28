@@ -1,7 +1,10 @@
 """Settings, colours, constants and small helpers shared by every page."""
 from functools import lru_cache
+import hashlib
 import html
+import io
 import json
+import pickle
 import re
 from pathlib import Path
 
@@ -343,3 +346,27 @@ GITHUB_URL = "https://github.com/K5OHY/FarField-Lab"
 def github_url():
     """The repository the app comes from (the live site is its main branch, the beta site its beta branch)."""
     return GITHUB_URL
+
+
+CHART_PICTURE = {"bbox_inches": "tight", "dpi": 200, "format": "png"}      # what st.pyplot uses, so a kept picture looks exactly as before
+
+
+def kept_chart(where, make, *args, _store="kept_charts", _keep=40, _width="stretch", **kwargs):
+    """Shows the chart make(*args, **kwargs) in `where`, as st.pyplot would. Turning a chart into a picture takes a good part of a second, and most clicks change
+    nothing a chart shows, so the picture is kept for this visitor (in st.session_state[_store], the last `_keep` of them) for the same inputs and shown again as
+    it is. Anything that changes the chart (other spots, names, a setting) is different inputs and makes a new picture."""
+    try:
+        key = (make.__module__, make.__qualname__, hashlib.sha1(pickle.dumps((args, kwargs), protocol=5)).hexdigest())
+    except Exception:                                    # inputs that cannot be fingerprinted: drawn as before
+        where.pyplot(make(*args, **kwargs), width=_width)
+        return
+    kept = st.session_state.setdefault(_store, {})
+    png = kept.pop(key, None)                            # taken out and put back last, so the oldest is the one let go
+    if png is None:
+        buffer = io.BytesIO()
+        make(*args, **kwargs).savefig(buffer, **CHART_PICTURE)
+        png = buffer.getvalue()
+    kept[key] = png
+    while len(kept) > _keep:
+        kept.pop(next(iter(kept)))
+    where.image(png, width=_width)

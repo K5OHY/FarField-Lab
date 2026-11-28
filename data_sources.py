@@ -116,25 +116,33 @@ def skimmer_data():
     return load_skimmers(), msg
 
 
-def resolve_home(callsign, grid_override, skimmers, spot_grid=None):
-    """Return (lat, lon, label) for the map pin. In order: the grid typed in, the grid the station's own WSPR spots report (`spot_grid`),
-    then a lookup of the callsign. The lookup ends at the centre of the country, which can be hundreds of km off, so it is the last resort."""
+def find_home(callsign, grid_override, skimmers, spot_grid=None):
+    """(lat, lon, label, note) for the map pin, without drawing anything: `note` is the warning to show when the place is only approximate,
+    else None. In order: the grid typed in, the grid the station's own WSPR spots report (`spot_grid`), then a lookup of the callsign. The
+    lookup ends at the centre of the country, which can be hundreds of km off, so it is the last resort."""
     if grid_override.strip():
         grid = grid_override.strip()
         lat, lon = maidenhead_to_latlon(grid)
-        return lat, lon, f"{grid[:2].upper()}{grid[2:]} (manual)"
+        return lat, lon, f"{grid[:2].upper()}{grid[2:]} (manual)", None
     if spot_grid:
         lat, lon = maidenhead_to_latlon(spot_grid)
-        return lat, lon, f"{spot_grid} from your WSPR spots"
+        return lat, lon, f"{spot_grid} from your WSPR spots", None
     found = lookup_callsign_location(callsign, skimmers)
     if not found:
         raise RuntimeError(
             f"Couldn't find a location for {callsign}. Enter your grid square in the sidebar to place the pin.")
     lat, lon, grid, source = found
-    if "approximate" in source:
-        st.warning(f"No exact location found for {callsign}, so the pin is at the {source}. "
-                   "Enter your grid square in the sidebar for an accurate map.")
-    return lat, lon, f"{grid or f'{lat:.2f}, {lon:.2f}'} via {source}"
+    note = (f"No exact location found for {callsign}, so the pin is at the {source}. Enter your grid square in the sidebar for an accurate map."
+            if "approximate" in source else None)
+    return lat, lon, f"{grid or f'{lat:.2f}, {lon:.2f}'} via {source}", note
+
+
+def resolve_home(callsign, grid_override, skimmers, spot_grid=None):
+    """Return (lat, lon, label) for the map pin (see find_home), showing a warning when the place is only approximate."""
+    lat, lon, label, note = find_home(callsign, grid_override, skimmers, spot_grid)
+    if note:
+        st.warning(note)
+    return lat, lon, label
 
 
 SETTLED_HOURS = 1  # wspr.live has everything for a period within minutes; an hour on is long past any late reports

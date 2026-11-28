@@ -377,6 +377,49 @@ class ComparePageClicks(unittest.TestCase):
         self.assertTrue(cs.receiver_table(spots.iloc[0:0], locs, (31.5, -100.5)).empty)
 
 
+class BandConditionsClicks(unittest.TestCase):
+    def test_the_home_is_looked_up_once_and_its_warning_still_shows(self):
+        from views import conditions_view as cv
+        found = (40.0, -100.0, "near W1AW via center of United States", "No exact location found for W1AW, so the pin is approximate.")
+        state = {}
+        with mock.patch.object(cv.st, "session_state", state), mock.patch.object(cv, "find_home", return_value=found) as looked, \
+                mock.patch.object(cv.st, "warning") as warned:
+            for _ in range(3):
+                self.assertEqual(cv._home("W1AW", "", {}, None), found[:3])
+            cv._home("W1AW", "FN31", {}, None)                                            # another grid: looked up again
+        self.assertEqual(looked.call_count, 2)
+        self.assertEqual(warned.call_count, 4)                                            # the approximate-place warning at every click
+
+    def test_find_home_says_when_a_place_is_approximate_without_drawing(self):
+        with mock.patch.object(ds, "lookup_callsign_location", return_value=(39.8, -98.6, None, "center of United States (approximate - enter a grid for accuracy)")), \
+                mock.patch.object(ds.st, "warning") as warned:
+            lat, lon, label, note = ds.find_home("W1AW", "", {})
+            self.assertIn("No exact location found for W1AW", note)
+            self.assertEqual(warned.call_count, 0)
+            self.assertEqual(ds.resolve_home("W1AW", "", {}), (lat, lon, label))       # resolve_home still shows it
+            self.assertEqual(warned.call_count, 1)
+        self.assertIsNone(ds.find_home("W1AW", "FN31pr", {})[3])
+
+    def test_the_space_weather_feeds_are_asked_for_together_and_read_as_before(self):
+        import threading
+        import space_weather as sw
+        seen, lock = set(), threading.Lock()
+        answers = {"flux": [{"flux": "150", "time_tag": "t"}], "kp": [{"Kp": "2.33", "time_tag": "k"}], "scales": {"0": {k: {"Scale": "1"} for k in "RSG"}},
+                   "wind": [{"proton_speed": "400", "time_tag": "w"}], "field": [{"bz_gsm": "-3", "bt": "5"}]}
+
+        def fake(name, timeout=12):
+            with lock:
+                seen.add(threading.current_thread().name)
+            if name in answers:
+                return answers[name]
+            raise requests.ConnectionError("down")                                        # a feed that fails is left out, as before
+        with mock.patch.object(sw, "_get", fake):
+            out = sw.fetch()
+        self.assertEqual((out["flux"], out["kp"], out["wind"], out["bz"], out["bt"], out["R"]), (150.0, 2.33, 400.0, -3.0, 5.0, 1))
+        self.assertIsNone(out["ssn"])
+        self.assertGreater(len(seen), 1)                                                  # more than one asked at a time
+
+
 class NasaKeyCheck(unittest.TestCase):
     def test_a_failed_connection_never_shows_the_key(self):
         key = "TESTKEY1234567890abcdef"

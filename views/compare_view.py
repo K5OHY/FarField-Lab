@@ -1,7 +1,4 @@
 """Comparing two antennas: separating the A and B sides, setting up the test, and showing the summary and its evidence."""
-import hashlib
-import io
-import pickle
 import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -81,35 +78,19 @@ from compare_stats import (
 from data_sources import load_listening
 from maps import ZOOM_HINT, build_map, compute_stats
 from pdfs import compare_report_pdf
-from ui_common import KM_PER_MILE, SPLIT_FREQ, _pretty_date, _views, clean_name, esc
+from ui_common import KM_PER_MILE, SPLIT_FREQ, _pretty_date, _views, clean_name, esc, kept_chart
 from views import test_link
 from world_map import MAX_KM, MIN_CELL, azimuth_map_figure, fit_radius_km
 from wspr_data import WsprError
 
 
 CHARTS_KEPT = 40           # the chart pictures remembered for one visitor: a whole result page twice over, few enough not to fill the server's memory
-_PICTURE = {"bbox_inches": "tight", "dpi": 200, "format": "png"}      # what st.pyplot uses, so a kept picture looks exactly as before
 
 
 def _chart(where, make, *args, **kwargs):
-    """Shows the chart make(*args, **kwargs) in `where`, as st.pyplot would. Turning a chart into a picture was nearly half the time every click on this page took, and
-    most clicks change nothing a chart shows, so the picture is kept for the same inputs and shown again as it is. Anything that changes the chart (other spots,
-    names, a setting) is different inputs and makes a new picture."""
-    try:
-        key = (make.__module__, make.__qualname__, hashlib.sha1(pickle.dumps((args, kwargs), protocol=5)).hexdigest())
-    except Exception:                                    # inputs that cannot be fingerprinted: drawn as before
-        where.pyplot(make(*args, **kwargs), width="stretch")
-        return
-    kept = st.session_state.setdefault("compare_charts", {})
-    png = kept.pop(key, None)                            # taken out and put back last, so the oldest is the one let go
-    if png is None:
-        buffer = io.BytesIO()
-        make(*args, **kwargs).savefig(buffer, **_PICTURE)
-        png = buffer.getvalue()
-    kept[key] = png
-    while len(kept) > CHARTS_KEPT:
-        kept.pop(next(iter(kept)))
-    where.image(png, width="stretch")
+    """Shows the chart make(*args, **kwargs) in `where`, as st.pyplot would, keeping the picture for the same inputs (ui_common.kept_chart). Turning a chart into a
+    picture was nearly half the time every click on this page took."""
+    kept_chart(where, make, *args, _store="compare_charts", _keep=CHARTS_KEPT, **kwargs)
 
 
 def frequency_groups(spots, gap_khz):

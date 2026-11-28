@@ -9,8 +9,8 @@ import conditions as cond
 import dashboard as dash
 import ionosphere as iono
 import space_weather as sw
-from data_sources import resolve_home, skimmer_data
-from ui_common import KM_PER_MILE, _views, brand_strip, load_settings, page_guide, preview
+from data_sources import find_home, skimmer_data
+from ui_common import KM_PER_MILE, _views, brand_strip, kept_chart, load_settings, page_guide, preview
 from world_map import MAX_KM, azimuth_map_figure, fit_radius_km
 from wspr_data import WsprError, latest_tx_grid
 
@@ -174,10 +174,9 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
                     st.html(dash.band_panel_html(band, bands.loc[band], result["chance"].loc[band], result["regions_n"].loc[band],
                                                  result["power_needed"].loc[band], units, k))
             if points is not None:
-                map_col.pyplot(azimuth_map_figure(lat, lon, points, {"A": "", "B": ""}, who, units, views[view_choice], "dots", True,
-                                                  (0, 20), size=MAP_INCHES,
-                                                  when=datetime.now(timezone.utc).replace(tzinfo=None) if night else None),
-                               width="content")
+                kept_chart(map_col, azimuth_map_figure, lat, lon, points, {"A": "", "B": ""}, who, units, views[view_choice], "dots", True,
+                           (0, 20), size=MAP_INCHES, _store="cond_charts", _keep=12, _width="content",
+                           when=datetime.now(timezone.utc).replace(tzinfo=None, second=0, microsecond=0) if night else None)     # to the minute, so the picture can be kept
                 beyond = int((points["km"] > views[view_choice]).sum())
                 if beyond:
                     map_col.caption(f"{beyond} receiver{'s' if beyond != 1 else ''} beyond this view.")
@@ -316,6 +315,20 @@ def _muf_card(lat, lon, boxed=True):
         st.markdown("\n".join(f"- {line}" for line in iono.interpret(est)))
         st.caption("Measured by ionosondes (ionospheric radars) collected by GIRO and republished by Andrew KC2G at prop.kc2g.com. "
                    "Only a few dozen report at any time, so this is an estimate for your location, not a measurement.")
+
+
+def _home(callsign, grid, skimmers, spot_grid):
+    """(lat, lon, label) of the place the page is about, found once for this callsign and grid and remembered for the visit: looking the callsign up again (at the
+    FCC, for a US call) took about a third of every click on this page. The warning for a place that is only approximate is shown at every click, as before."""
+    key = (callsign, grid.strip(), spot_grid)
+    held = st.session_state.get("cond_home")
+    if not held or held[0] != key:
+        held = (key, find_home(callsign, grid, skimmers, spot_grid))
+        st.session_state["cond_home"] = held
+    lat, lon, label, note = held[1]
+    if note:
+        st.warning(note)
+    return lat, lon, label
 
 
 def _lookup_point(lat, lon):
@@ -492,7 +505,7 @@ def conditions_page():
             preview("conditions", "What you get: a tile for each band, the sun and the MUF, and which regions would hear you, from the WSPR stations near you.")
             return
         else:
-            lat, lon, label = resolve_home(callsign, grid, skimmers, spot_grid=None if grid.strip() else _reported_grid(callsign))
+            lat, lon, label = _home(callsign, grid, skimmers, None if grid.strip() else _reported_grid(callsign))
     except (RuntimeError, ValueError) as exc:
         st.error(str(exc))
         return
