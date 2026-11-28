@@ -432,7 +432,7 @@ class BandConditionsHeatMap(unittest.TestCase):
         frame["time"] = frame["time"] + (now - pd.Timedelta(minutes=3) - frame["time"].max())
         return frame.reset_index(drop=True)
 
-    def run_page(self, style=None, view=None):
+    def run_page(self, style=None, view=None, band=None):
         from views import conditions_view as cv
         spots = self.recent_spots()
 
@@ -443,6 +443,8 @@ class BandConditionsHeatMap(unittest.TestCase):
             at.session_state["cond_map_style"] = style
         if view:
             at.session_state["cond_heat_view"] = view
+        if band:
+            at.session_state["cond_band"] = band
         with mock.patch.object(requests.sessions.Session, "request", offline), mock.patch.object(cv, "_nearby_spots", return_value=(spots, False)), \
                 mock.patch.object(cv, "_reported_grid", return_value="DM81wx"):
             at.run()
@@ -465,6 +467,17 @@ class BandConditionsHeatMap(unittest.TestCase):
         caption = " ".join(c.value for c in at.caption)
         self.assertIn("would hear you, restated for your power and mode", caption)
         self.assertIn("a place with no heat may simply have no receiver", caption)
+
+    def test_the_band_buttons_pick_one_band_at_a_time(self):
+        import re
+        from views import conditions_view as cv
+        at = self.run_page(style=cv.MAP_STYLES[1], view=cv.HEAT_VIEWS["observed"], band="20m")
+        self.assertEqual(errors(at), [])
+        caption = " ".join(c.value for c in at.caption)
+        self.assertRegex(caption, r"heard the WSPR stations near you on 20m, each counted once")             # that band alone
+        pills = [p for p in at.get("button_group") if p.proto.label == "Look closer at a band"][0]
+        from streamlit.proto.ButtonGroup_pb2 import ButtonGroup
+        self.assertEqual(ButtonGroup.ClickMode.Name(pills.proto.click_mode), "SINGLE_SELECT")              # one at a time: a new band replaces the last
 
     def test_what_wspr_showed_counts_more_receivers_than_the_estimate(self):
         import re

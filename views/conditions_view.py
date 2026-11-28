@@ -195,20 +195,21 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
     with st.container(border=True):
         if heat:
             st.html('<div class="cd"><p class="cd-h">Heat map of the receivers near you</p>'
-                    '<p class="cd-sub">Where the WSPR receivers near you are: the hotter a place, the more receivers there. Choose below what to count. Pick bands to '
-                    'show only those; they are outlined in the tiles and the table above.</p></div>')
+                    '<p class="cd-sub">Where the WSPR receivers near you are: the hotter a place, the more receivers there. Choose below what to count. Pick a band to '
+                    'show only that band; it is outlined in the tiles and the table above.</p></div>')
         else:
             st.html('<div class="cd"><p class="cd-h">Map of receivers that would hear you</p>'
-                    f'<p class="cd-sub">{len(good)} receiver and band pairs with a good signal. Pick bands to show only those; they '
-                    'are outlined in the tiles and the table above.</p></div>')
+                    f'<p class="cd-sub">{len(good)} receiver and band pairs with a good signal. Pick a band to show only that band; it '
+                    'is outlined in the tiles and the table above.</p></div>')
         st.segmented_control("Map", MAP_STYLES, default=MAP_STYLES[0], key="cond_map_style", label_visibility="collapsed",
                              help="Receivers that would hear you: each one a dot, at its true direction and distance from you. Heat map: a street map "
                                   "that is hotter where more receivers are, the same kind as the one on the Log analysis page.")
         all_bands = list(bands.index)
-        st.html(dash.band_buttons_css("cond_focus", all_bands))
-        focus = st.pills("Look closer at a band", all_bands, selection_mode="multi", key="cond_focus",
-                         help="Pick one or more bands to show only those on the map, with a short summary of each, and to "
-                              "outline them in the tiles and the table above.") or []
+        st.html(dash.band_buttons_css("cond_band", all_bands))
+        picked = st.pills("Look closer at a band", all_bands, selection_mode="single", key="cond_band",      # one band at a time: a new band replaces the last
+                          help="Pick a band to show only that band on the map, with a short summary of it, and to outline it in the tiles and "
+                               "the table above. Pick another to switch to it; click the chosen band again to see every band.")
+        focus = [picked] if picked else []
         with tiles_slot:
             st.html(dash.tiles_html(bands, result["series"], focus, units))
         with grid_slot:

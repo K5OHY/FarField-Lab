@@ -70,7 +70,7 @@ The **Band conditions** page (in the sidebar menu) tells you which bands are ope
 
 ### Look closer at a band
 
-Under the band tiles, pick one or more bands. They are outlined in the tiles and the table, the map shows only those bands, and a short summary of each (how many receivers heard it, the farthest good one, the best and hardest regions) appears beside the map.
+Under the band tiles, pick a band. It is outlined in the tiles and the table, the map shows only that band, and a short summary of it (how many receivers heard it, the farthest good one, the best and hardest regions) appears beside the map. Pick another band to switch to it, or click the chosen band again to see every band.
 
 ### The dashboard
 
