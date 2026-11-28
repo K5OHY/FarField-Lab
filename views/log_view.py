@@ -743,6 +743,9 @@ def _maps_section(log, result, spots, locs, home, label, who, tiles, units, dige
                                 "A black ring marks a station that worked you on more than one band. Click one for the contacts. "
                                 "Each is at the centre of its grid square, state or country."),
         }
+        if shown_log.empty and len(mine):            # e.g. a band worked only in SSB, with CW contacts only ticked: say why the map is empty and how to see the contacts
+            drawn["right_caption"] = (f"There are no CW contacts on {pick}, only {len(mine)} in other modes, which are not compared with RBN. "
+                                      "Untick **CW contacts only** to see them.")
         kept["maps"][key] = drawn
     if not has_cw:                   # no skimmer map for a log with no CW: the stations worked, once, at full width
         st.markdown(f"**{WORKED_TITLE.format(band=pick)}**")

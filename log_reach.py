@@ -65,7 +65,7 @@ def _count_by_region(receivers, reporters, where):
 
 def reach_by_band(log, spots, listening, locs, home, missing=(), minutes=WINDOW_MIN):
     """One entry for each band with logged CW contacts, the highest band first:
-    band, contacts (CW), other_mode (contacts on the band in other modes, which RBN cannot hear), first_contact, last_contact, windows (the half hours counted),
+    band, contacts (CW), other_mode (contacts on the band in other modes, which are not compared with RBN), first_contact, last_contact, windows (the half hours counted),
     reporters (receivers that reported you), active (receivers that reported any station, you included), reports (your spots in those half hours),
     regions ({region: [reported you, active]}), farthest (km, receiver, region or None), first_spot, last_spot (your first and last spot on the band over the whole log),
     state and the same two counts over the whole stretch from the first to the last contact (reporters_wide, active_wide) for comparison. `state` is

@@ -1109,7 +1109,7 @@ def band_table_html(bands, min_contacts=3):
             km = int(SPLIT_KM)
             notes += (f'<div class="lc-bsplit">Skimmers under {km:,} km ({km / 1.609344:,.0f} mi): <b>{near:+.1f} dB</b> ({r.near_n}) &middot; farther: <b>{far:+.1f} dB</b> ({r.far_n})</div>')
         extra = getattr(r, "other", 0)
-        other = f'<small title="Contacts in other modes are in the log but RBN cannot hear them, so they are not compared">+{extra} other mode{"s" if extra != 1 else ""}</small>' if extra else ""
+        other = f'<small title="Contacts in other modes are in the log but are not compared with RBN">+{extra} other mode{"s" if extra != 1 else ""}</small>' if extra else ""
         rows.append(f'<div class="lc-brow"><div class="lc-bname">{r.band}</div>'
                     f'<div class="lc-cont"><b>{r.contacts}</b><span>CW contacts</span><div class="bar"><i style="width:{r.contacts / top * 100:.1f}%"></i></div>{other}</div>'
                     f'<div class="lc-sk"><b>{r.skimmers}</b><span>skimmers</span></div>{strength}{notes}</div>')
@@ -1377,7 +1377,7 @@ def _reach_band_html(r, colours, open_it):
     band = r["band"]
     who = (f'<div class="lc-rwho">{band_chip(band, colours.get(band, "#888888"))}<span>{r["contacts"]} contact{"s" if r["contacts"] != 1 else ""}</span>'
            f'<span class="m">First to last logged contact {_span_utc(r["first_contact"], r["last_contact"])}</span>'
-           + (f'<span class="m">{r["other_mode"]} more in other modes, which RBN cannot hear</span>' if r["other_mode"] else "") + "</div>")
+           + (f'<span class="m">{r["other_mode"]} more in other modes, which are not compared with RBN</span>' if r["other_mode"] else "") + "</div>")
     if r["state"] == "unavailable":
         why = (f"RBN has no file for {_days_text(r['missing_days'])} yet, so the half hours with your {band} contacts cannot be counted."
                if r["missing_days"] else "The list of skimmers that were reporting could not be read, so these half hours cannot be counted.")

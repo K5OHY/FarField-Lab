@@ -667,7 +667,10 @@ def place_note(level, source):
 def where_worked(log, places):
     """The log's contacts with a position, as a table: the contact's columns plus lat, lon, level, place and s (the S digit they
     gave you). `places` is a table indexed by call with lat, lon, level and source."""
-    j = log.merge(places[["lat", "lon", "level", "source"]], left_on="call", right_index=True, how="inner")
+    if log.empty or places.empty:       # nothing to place (a band with no contacts of the kind shown): an empty table of the same shape, since an empty `places` has a number index that pandas will not merge with the calls
+        j = log.iloc[0:0].assign(lat=pd.Series(dtype=float), lon=pd.Series(dtype=float), level=pd.Series(dtype=object), source=pd.Series(dtype=object))
+    else:
+        j = log.merge(places[["lat", "lon", "level", "source"]], left_on="call", right_index=True, how="inner")
     j["place"] = [place_note(lv, src) for lv, src in zip(j["level"], j["source"])]
     j["s"] = j["rst_rcvd"].map(s_digit)
     return j.reset_index(drop=True)

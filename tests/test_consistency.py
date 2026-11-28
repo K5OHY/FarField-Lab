@@ -164,5 +164,19 @@ class ALogWithNoCwLeavesTheRbnPartsOut(unittest.TestCase):
         self.assertIn("Heat map: where nearby WSPR reached", heat)
 
 
+
+class AMapOfNobodyDoesNotBreakThePage(unittest.TestCase):
+    """A band with no CW contacts, looked at with 'CW contacts only' ticked (an SSB band of a mixed log), once crashed the maps: an empty table of places has a number index."""
+
+    def test_nothing_to_place_is_an_empty_table_not_an_error(self):
+        log = log_of(("20240511", "1500", "15m"), ("20240511", "1510", "15m"))
+        nothing = pd.DataFrame(columns=["lat", "lon", "source", "level", "grid"])
+        for shown, places in ((log.iloc[0:0], nothing), (log, nothing), (log.iloc[0:0], nothing.assign(lat=[]))):
+            worked = lc.where_worked(shown, places)
+            self.assertEqual(len(worked), 0)
+            for column in ("call", "lat", "lon", "level", "source", "place", "s"):
+                self.assertIn(column, worked.columns)
+
+
 if __name__ == "__main__":
     unittest.main()
