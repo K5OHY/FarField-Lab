@@ -960,6 +960,12 @@ def pota_html(card):
              + _tile(f"{card['n_activators']:,}", "--t", "activators", "different stations")
              + _tile(f"{card['yours_listed']:,}", "--a", "your activations here", f"listed under {escape(card['me'])}") + "</div>")
     says = ("<ul class=\"lc-says\">" + "".join(f"<li><b>{escape(a)}</b> {escape(b)}</li>" for a, b in pota_notes(card)) + "</ul>") if card["rows"] else ""
+    total = card.get("sota_total")
+    if program == "SOTA" and total:
+        place = f"{'joint ' if total['shared'] else ''}{int(total['position']):,}" if str(total["position"]).isdigit() else escape(str(total["position"]))
+        says += (f'<p class="sub" style="margin-top:8px"><b>Your SOTA activator total: {total["total"]:,} points</b> ({total["points"]:,} summit points and '
+                 f'{total["bonus"]:,} bonus) from {total["summits"]:,} summit{"s" if total["summits"] != 1 else ""}; {place} of {total["of"]:,} activators on SOTA\'s '
+                 f'Roll of Honour, {escape(total["as_of"])}. It counts the logs uploaded to SOTA, so an activation not yet uploaded is not in it.</p>')
     act = card["top_activators"]
     rows_a = "".join(f"<tr><td>{escape(str(who))}" + (" <small>(you)</small>" if who == card["me"] else "")
                      + f"</td><td>{int(r.activations):,}</td><td>{int(r.qsos):,}</td>" + (f"<td>{int(r.cw):,}</td>" if modes else "") + "</tr>" for who, r in act.iterrows())
@@ -1444,7 +1450,7 @@ def reach_html(rows, colours, total_spots=0, total_skimmers=0):
 
 def followers_html(log, summary, rows=LADDER_ROWS):
     """The ladder of the stations worked on more than one band, the most bands first, beside a few notes written from the log."""
-    from log_check import repeat_stations, same_band_repeats
+    from log_check import repeat_stations
     rep = repeat_stations(log)
     facts = []
     far = log[(log["cont"] != "") & (log["cont"] != "NA")]
@@ -1462,9 +1468,10 @@ def followers_html(log, summary, rows=LADDER_ROWS):
         facts.append(_fact("Park to park", text + (f"; {same} more named your own park." if same else ".")))
     if summary.get("summit_to_summit"):
         facts.append(_fact("Summit to summit", f"<b>{summary['summit_to_summit']} contacts</b> with {summary['summits']} summit{'s' if summary['summits'] != 1 else ''}."))
-    dupes = same_band_repeats(log)
-    if dupes:
-        facts.append(_fact("Worked twice on a band", f"{dupes} station{'s were' if dupes != 1 else ' was'} logged more than once on the same band."))
+    dupes = summary.get("dupes", 0)
+    if summary.get("pota") and dupes:
+        facts.append(_fact("Dupes", f"{dupes} contact{'s' if dupes != 1 else ''} with the same station, band, mode and UTC day as an earlier one. POTA does not count "
+                                    f"{'them' if dupes != 1 else 'it'}, and the counts on this page leave {'them' if dupes != 1 else 'it'} out too."))
     head = f'<div class="lc"><div class="lc-card"><h4>Who followed you</h4><p class="sub">{followers_headline(rep)}</p>'
     if not len(rep):                                   # the headline already says nobody was worked on more than one band: no second sentence, no empty column
         return head + f'<div class="lc-facts">{"".join(facts)}</div></div></div>'

@@ -333,7 +333,56 @@ def load_sota_summit(ref):
     dates = pd.to_datetime([str(r.get("activationDate", "")) for r in rows], utc=True, errors="coerce")
     table = pd.DataFrame({"call": [str(r.get("ownCallsign", "")) for r in rows], "date": dates.tz_localize(None).normalize() if len(rows) else pd.to_datetime([]),
                           "total": [int(r.get("qsos") or 0) for r in rows]}).assign(cw=0, phone=0, data=0)
+    table["user_id"] = [int(r.get("userId") or 0) for r in rows]          # SOTA's number for the activator, to find their total on the Roll of Honour
     return (summit if isinstance(summit, dict) and summit.get("summitCode") else None), table.dropna(subset=["date"]).reset_index(drop=True), None
+
+
+SOTA_ROLL_URL = "https://api-db2.sota.org.uk/rolls/activator/-1/0/all/all"
+
+
+def load_sota_roll():
+    """SOTA's activator Roll of Honour (all associations): one row per activator with call, user_id, points, bonus, total, summits and position. It is one list
+    of about 15,000 activators (2 MB), fetched whole, so no callsign is sent; it is kept on disk for the UTC day. SOTA's list also carries each activator's
+    account name, which can be an email address: it is dropped here and never kept or shown. Raises RuntimeError when SOTA cannot be reached."""
+    day = datetime.now(timezone.utc).strftime("%Y%m%d")
+    hit = disk_cache.get_frame("sotaroll", day)
+    if hit and len(hit[0]):
+        return hit[0]
+    try:
+        resp = requests.get(SOTA_ROLL_URL, headers=HEADERS, timeout=60)
+        resp.raise_for_status()
+        rows = resp.json()
+    except (requests.RequestException, ValueError) as exc:
+        raise RuntimeError(f"SOTA's points table could not be read ({exc.__class__.__name__}).") from exc
+
+    def number(x):
+        try:
+            return int(float(x))
+        except (TypeError, ValueError):
+            return 0
+    table = pd.DataFrame([{"call": str(r.get("Callsign") or "").strip().upper(), "user_id": number(r.get("UserID")), "points": number(r.get("Points")),
+                           "bonus": number(r.get("BonusPoints")), "total": number(r.get("totalPoints")), "summits": number(r.get("Summits")),
+                           "position": str(r.get("Position") or "").strip()} for r in rows if isinstance(r, dict)],
+                         columns=["call", "user_id", "points", "bonus", "total", "summits", "position"])
+    if len(table):
+        disk_cache.put_frame("sotaroll", day, table)
+    return table
+
+
+def sota_activator(roll, call, user_ids=()):
+    """One activator's line of the Roll of Honour as a dict (points, bonus, total, summits, position, of), found by SOTA's user number when one is known (the
+    summit's activation list gives it), else by callsign; None when they are not on it."""
+    if roll is None or not len(roll):
+        return None
+    row = roll[roll["user_id"].isin([u for u in user_ids if u])] if user_ids else roll.iloc[0:0]
+    if not len(row):
+        row = roll[roll["call"] == str(call).upper()]
+    if not len(row):
+        return None
+    r = row.iloc[0]
+    return {"call": str(r["call"]), "points": int(r["points"]), "bonus": int(r["bonus"]), "total": int(r["total"]), "summits": int(r["summits"]),
+            "position": str(r["position"]).lstrip("="), "shared": str(r["position"]).startswith("="), "of": int(len(roll)),
+            "as_of": datetime.now(timezone.utc).strftime("%d %b %Y")}
 
 
 _REF_PLACES = {}              # park or summit reference -> (lat, lon, name) or None: kept for as long as the app runs, so a reference is asked for once

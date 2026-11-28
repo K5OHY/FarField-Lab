@@ -2184,7 +2184,8 @@ class LogCheckReportsAndPlaces(unittest.TestCase):
         self.assertEqual(summit["name"], "Camp Wilderness Ridge")
         self.assertIsNone(totals)
         self.assertEqual(asked, ["https://api2.sota.org.uk/api/summits/W5N/CN-001", "https://api2.sota.org.uk/api/activations/W5N/CN-001"])
-        self.assertEqual(acts.iloc[0].to_dict(), {"call": "K5OHY", "date": pd.Timestamp("2026-03-30"), "total": 113, "cw": 0, "phone": 0, "data": 0})
+        self.assertEqual(acts.iloc[0].to_dict(), {"call": "K5OHY", "date": pd.Timestamp("2026-03-30"), "total": 113, "cw": 0, "phone": 0, "data": 0,
+                                                  "user_id": 5})                                  # SOTA's number for the activator, for the Roll of Honour
         with mock.patch.object(ds.requests, "get", lambda url, **k: Resp({"message": "nothing"} if "/summits/" in url else [])):
             summit, acts, _ = ds.load_sota_summit("W9X/ZZ-999")
         self.assertIsNone(summit)                                                                # a summit SOTA does not know

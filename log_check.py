@@ -132,9 +132,10 @@ def parse_adif(text):
             no_band += 1
             continue
         mode = f.get("MODE", "").upper()
-        if mode == "MFSK" and f.get("SUBMODE"):
-            mode = f["SUBMODE"].upper()
-        rows.append({"call": f["CALL"].upper(), "time": when, "band": band, "mode": mode, "state": f.get("STATE", "").upper(),
+        submode = f.get("SUBMODE", "").strip().upper()
+        if mode == "MFSK" and submode:
+            mode = submode
+        rows.append({"call": f["CALL"].upper(), "time": when, "band": band, "mode": mode, "submode": submode, "state": f.get("STATE", "").upper(),
                      "country": f.get("COUNTRY", ""), "cont": f.get("CONT", "").upper(), "pota_ref": f.get("POTA_REF", ""),
                      "my_sota": (f.get("MY_SOTA_REF") or (f.get("MY_SIG_INFO", "") if f.get("MY_SIG", "").upper() == "SOTA" else "")).upper(),
                      "sota_ref": f.get("SOTA_REF", "").strip().upper(), "their_grid": f.get("GRIDSQUARE", "").strip().upper(),
@@ -418,7 +419,8 @@ def sota_refs(log):
 
 
 def pota_days(log, ref, program="POTA"):
-    """The activations of one park or summit in the log, one per UTC day (the rule of both programs): date, contacts, and how many were CW, phone and data."""
+    """The activations of one park or summit in the log, one per UTC day (the rule of both programs): date, contacts, how many were CW, phone and data,
+    and how many different stations were worked (SOTA's rule asks for four)."""
     col = "my_sota" if program == "SOTA" else "my_pota"
     mine = log[log[col].map(lambda c: ref in _cell_refs(c, program))]
     mode = mine["mode"].str.upper()
@@ -429,7 +431,48 @@ def pota_days(log, ref, program="POTA"):
         if k not in out:
             out[k] = 0
     out["total"] = out[["cw", "phone", "data"]].sum(axis=1)
-    return out.reset_index()[["date", "total", "cw", "phone", "data"]]
+    out["stations"] = mine.groupby(day)["call"].nunique().reindex(out.index).fillna(0).astype(int)
+    return out.reset_index()[["date", "total", "cw", "phone", "data", "stations"]]
+
+
+# ------------------------------------------------------------------------------------------------------------- the programs' rules
+# POTA (Rules v1.4, docs.pota.app): a contact is a dupe when the callsign, band, mode, UTC day, the activator's park and the other station's park are all the same as
+# a contact already logged (the time of day does not count, and SUBMODE, when given, is the mode). Dupes are turned away when the log is uploaded, with no penalty.
+# A valid activation is at least 10 contacts from the park within one UTC day.
+# SOTA (General Rules, June 2022): a summit scores with at least 4 contacts, each with a different station (3.7.1.8); an activator claims a summit's points once in
+# any calendar year (3.7.2). SOTA does not define band or mode dupes for an activator: every contact in the log counts.
+POTA_MIN_QSOS = 10
+SOTA_MIN_STATIONS = 4
+
+
+def pota_mode(log):
+    """The mode as POTA reads it: SUBMODE when the log gives one, otherwise MODE."""
+    if "submode" not in log:
+        return log["mode"]
+    return log["submode"].where(log["submode"].fillna("") != "", log["mode"])
+
+
+def pota_dupes(log):
+    """True for each contact POTA would turn away as a dupe: the same callsign, band, mode and UTC day, from the same park of yours and with the same park of
+    theirs, as a contact earlier in the log (the first one counts). Only contacts made from a park are judged; anything else is never a dupe."""
+    if log is None or not len(log) or "my_pota" not in log:
+        return pd.Series(False, index=log.index if log is not None else None, dtype=bool)
+    from_park = log["my_pota"].fillna("").str.strip() != ""
+    theirs = log["pota_ref"].fillna("").str.upper().str.replace(" ", "", regex=False) if "pota_ref" in log else ""
+    key = pd.DataFrame({"call": log["call"], "band": log["band"], "mode": pota_mode(log), "day": log["time"].dt.strftime("%Y%m%d"),
+                        "mine": log["my_pota"].fillna("").str.upper().str.replace(" ", "", regex=False), "theirs": theirs})
+    order = log["time"].sort_values(kind="stable").index
+    dup = key.loc[order].duplicated(keep="first").reindex(log.index)
+    return dup & from_park
+
+
+def counted(log):
+    """The contacts that count: for a POTA log, every contact except the dupes POTA would turn away; for any other log (SOTA counts every contact), all of them.
+    `attrs['dupes']` says how many were left out."""
+    dupes = pota_dupes(log) if pota_refs(log) else pd.Series(False, index=log.index, dtype=bool)
+    out = log[~dupes].copy() if dupes.any() else log.copy()
+    out.attrs = dict(log.attrs, dupes=int(dupes.sum()))
+    return out
 
 
 def _who(call):
@@ -453,10 +496,21 @@ def pota_compare(log, ref, park, acts, call, stats=None, program="POTA"):
     acts = acts.assign(who=acts["call"].map(_who)) if len(acts) else pd.DataFrame(columns=["call", "date", "total", "cw", "phone", "data", "who"])
     rows = []
     mine_listed = acts[acts["who"] == me].groupby("date")[["total", "cw", "phone", "data"]].sum().sort_index()
+    points = (park or {}).get("points") if sota else None
+    mine_dates = sorted(acts.loc[acts["who"] == me, "date"]) if len(acts) else []
     for r in pota_days(log, ref, program).itertuples():
         ours = {"total": int(r.total), "cw": int(r.cw), "phone": int(r.phone), "data": int(r.data)}
         listed = r.date in mine_listed.index
         use = {k: int(mine_listed.at[r.date, k]) for k in ours} if listed else ours
+        rules = {"stations": int(r.stations)}
+        if sota:                       # SOTA: four different stations, and a summit's points once a calendar year
+            rules["qualified"] = int(r.stations) >= SOTA_MIN_STATIONS
+            earlier = [d for d in mine_dates if d.year == r.date.year and d < r.date]
+            rules["claimed_on"] = earlier[0] if earlier else None
+            rules["points"] = int(points) if (points is not None and rules["qualified"] and not earlier) else 0
+            rules["summit_points"] = int(points) if points is not None else None
+        else:                          # POTA: at least ten contacts that count, within the UTC day
+            rules["valid"] = use["total"] >= POTA_MIN_QSOS
         ranks = {}
         for key, _ in metrics:
             v = use[key]
@@ -464,7 +518,7 @@ def pota_compare(log, ref, park, acts, call, stats=None, program="POTA"):
                 others = acts.drop(acts[(acts["who"] == me) & (acts["date"] == r.date)].index)       # everyone else's listed activations
                 ranks[key] = (1 + int((others[key] > v).sum()), int((others[key] > 0).sum()) + 1)
         nth = (list(mine_listed.index).index(r.date) + 1) if listed else len(mine_listed) + 1
-        rows.append({"date": r.date, "ours": ours, "listed": listed, "use": use, "ranks": ranks, "nth": nth})
+        rows.append({"date": r.date, "ours": ours, "listed": listed, "use": use, "ranks": ranks, "nth": nth, **rules})
     first = acts.sort_values("date").iloc[0] if len(acts) else None
     by_who = (acts.groupby("who").agg(activations=("date", "size"), qsos=("total", "sum"), cw=("cw", "sum")) if len(acts)
               else pd.DataFrame(columns=["activations", "qsos", "cw"]))
@@ -521,6 +575,23 @@ def pota_headline(card):
     return {"title": title, "line": line, "standing": standing}
 
 
+def _rule_note(r, program):
+    """One sentence on what the program's rules make of one day of the log: a valid POTA activation or not, or whether a SOTA activation qualified and the points."""
+    if program == "SOTA":
+        n = r.get("stations", 0)
+        if not r.get("qualified"):
+            return f"It does not qualify for points: {n} different station{'s' if n != 1 else ''}, and SOTA asks for {SOTA_MIN_STATIONS}."
+        if r.get("claimed_on") is not None:
+            return (f"It qualifies ({n} different stations), but you already claimed this summit's points on {r['claimed_on']:%d %b %Y}, and SOTA gives them once "
+                    "a calendar year.")
+        if r.get("summit_points") is None:
+            return f"It qualifies: {n} different stations, and SOTA asks for {SOTA_MIN_STATIONS}."
+        return f"It qualifies ({n} different stations) and is worth the summit's {r['points']} point{'s' if r['points'] != 1 else ''}."
+    if r.get("valid"):
+        return f"A valid POTA activation: {POTA_MIN_QSOS} or more contacts that count, in the UTC day."
+    return f"Not a valid POTA activation on its own: fewer than {POTA_MIN_QSOS} contacts that count in this UTC day."
+
+
 def pota_notes(card):
     """The comparison in plain words, as (lead, rest) pairs, one per activation in the log, with where you stand among the activators
     added when the headline does not carry it."""
@@ -546,6 +617,7 @@ def pota_notes(card):
                 text += f" Your log has {r['ours']['total']:,} QSOs; {program} lists {use['total']:,}."
         else:
             text += f" {program} does not list this activation under {card['me']}, so the rank uses the {r['ours']['total']:,} QSOs in your log."
+        text += " " + _rule_note(r, program)
         notes.append((f"{r['date']:%d %b %Y}: {use['total']:,} QSOs.", text.strip()))
     head = pota_headline(card)
     if head is None and card.get("standing") and "qsos" in card["standing"]:

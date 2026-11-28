@@ -25,7 +25,8 @@ import log_space_html as lsh
 import share_card as sc
 import space_weather as sw
 from compare_stats import locate as skimmer_location
-from data_sources import (_settled, download_rbn_day, load_contact_places, load_nearby, load_pota_park, load_rbn_listening, load_reference_places, load_sota_summit,
+from data_sources import (_settled, download_rbn_day, load_contact_places, load_nearby, load_pota_park, load_rbn_listening, load_reference_places, load_sota_roll,
+                          load_sota_summit, sota_activator,
                           skimmer_data)
 from maps import build_map, great_circle, p2p_map, park_map, reach_map
 from rbn_data import lookup_callsign_location, maidenhead_to_latlon
@@ -109,6 +110,23 @@ def _sota_summit(ref):
     """SOTA's record of a summit and its activations, kept for six hours. Raises RuntimeError when SOTA cannot be reached (and so is not kept)."""
     saved = frozen_data.lookup("sota_summit", ref)
     return saved if saved is not None else _sota_summit_live(ref)
+
+
+@st.cache_data(ttl=12 * 3600, show_spinner="Fetching SOTA's points table (once a day)…")
+def _sota_roll_live():
+    return load_sota_roll()
+
+
+def _sota_total(call, user_ids=()):
+    """The activator's line of SOTA's Roll of Honour (points, bonus, total, summits, position), or None when it cannot be read or they are not on it. An example
+    log carries the one it was made with."""
+    saved = frozen_data.lookup("sota_activator", call)
+    if saved is not None:
+        return saved or None
+    try:
+        return sota_activator(_sota_roll_live(), call, user_ids)
+    except RuntimeError:
+        return None
 
 
 def _log_grids(log):
@@ -207,6 +225,9 @@ def _pota_cards(log, call):
             st.caption(f"{program} does not know {ref}, so there is no {noun} comparison.")
             continue
         card = lc.pota_compare(log, ref, park, acts, call, totals, program)
+        if program == "SOTA":
+            ids = tuple(int(u) for u in acts.loc[acts["call"].map(lc._who) == card["me"], "user_id"]) if "user_id" in acts else ()
+            card["sota_total"] = _sota_total(card["me"], ids)
         cards.append(card)
         banner = lh.pota_banner_html(card)
         if banner:
@@ -238,16 +259,18 @@ def _where(grid, call, skimmers):
     return found[0], found[1], f"{found[2] or 'near ' + call} (where {call} is registered)"
 
 
-def _what_was_read(log, name, call="", where=""):
+def _what_was_read(log, name, call="", where="", dupes=0):
     """One line under the uploader: how many contacts were read, from which file, which callsign and place they are for, and, when records were left
-    out, how many and why."""
+    out, how many and why; and, for a POTA log, how many are dupes POTA would not count (so neither does the page)."""
     n, seen = len(log), log.attrs.get("records", len(log))
     who = (f" for {call}" if call else "") + (f", at {where}" if where else "")
+    dupe_text = (f" {dupes} {'are dupes' if dupes != 1 else 'is a dupe'} by POTA's rules (the same station, band, mode and UTC day as an earlier contact), so "
+                 f"{n - dupes:,} count, as POTA counts them." if dupes else "")
     if seen == n:
-        st.caption(f"Read {n} contacts from {name}{who}.")
+        st.caption(f"Read {n} contacts from {name}{who}.{dupe_text}")
         return
     why = [f"{k} without a usable {what}" for k, what in ((log.attrs.get("no_time", 0), "date or time"), (log.attrs.get("no_band", 0), "band")) if k]
-    st.caption(f"Read {n} of the {seen} records in {name}{who}. {seen - n} left out: {', '.join(why)}.")
+    st.caption(f"Read {n} of the {seen} records in {name}{who}. {seen - n} left out: {', '.join(why)}.{dupe_text}")
 
 
 def _mixed_log_warning(log):
@@ -968,7 +991,9 @@ def log_page():
         log.attrs["call_places"] = lf.shared(_dx_places(tuple(dx_calls)))
     read_slot = st.container()
     cw = log[log["mode"] == "CW"]
-    summary, rep = _kept(digest, "summary", lambda: lc.summary(log)), _kept(digest, "repeats", lambda: lc.repeat_stations(log))
+    counted = lc.counted(log)              # the contacts that count by POTA's rules (dupes left out); every contact for SOTA and any other log
+    summary, rep = _kept(digest, "summary", lambda: dict(lc.summary(counted), dupes=counted.attrs["dupes"], pota=bool(lc.pota_refs(log)))), \
+        _kept(digest, "repeats", lambda: lc.repeat_stations(log))
     call0, grid0 = lc.log_origin(log)
 
     _mixed_log_warning(log)
@@ -994,7 +1019,7 @@ def log_page():
         st.error(str(exc))
         return
     with read_slot:
-        _what_was_read(log, name, call, label)
+        _what_was_read(log, name, call, label, counted.attrs["dupes"])
     home = (lat, lon)
     units, tiles = st.session_state.get("units_in", "mi"), "Street"
     _prefetch_places(log, skimmers, digest)
@@ -1073,7 +1098,7 @@ def log_page():
     chart.html(_session_chart(digest, log, early))
     speed_hold = chart_slot.empty()        # one line on how fast you sent, under the session chart, once the RBN spots have been read
     with pota_slot:         # a POTA log opens with how its park compares; the card is laid out above the rest and filled once the session chart is drawn
-        park_cards = _pota_cards(log, call)
+        park_cards = _pota_cards(counted, call)
     with share_slot:
         with st.expander("Share this session: a picture and a short summary to post"):
             made = st.session_state.get("log_share")
