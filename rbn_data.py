@@ -251,10 +251,13 @@ def _fcc_location(base):
     return None
 
 
+HAMDB_TIMEOUT = 5     # HamDB is only asked when the FCC does not know a call, and it can take more than 10 seconds to answer; a log's map waits on it
+
+
 def _hamdb_location(base):
     """(lat, lon, grid, source) from hamdb.org, or None."""
     try:
-        data = requests.get(f"https://api.hamdb.org/{base}/json/farfield-lab", headers=HEADERS, timeout=10).json()
+        data = requests.get(f"https://api.hamdb.org/{base}/json/farfield-lab", headers=HEADERS, timeout=HAMDB_TIMEOUT).json()
         info = data["hamdb"]["callsign"]
         if info.get("call") != "NOT_FOUND" and info.get("grid"):
             lat, lon = maidenhead_to_latlon(info["grid"])

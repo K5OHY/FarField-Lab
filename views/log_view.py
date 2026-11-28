@@ -2,6 +2,7 @@
 near you are fetched, and the log is set beside them."""
 import hashlib
 import threading
+import time
 import zipfile
 
 import pandas as pd
@@ -24,7 +25,7 @@ import log_space_html as lsh
 import share_card as sc
 import space_weather as sw
 from compare_stats import locate as skimmer_location
-from data_sources import (download_rbn_day, load_contact_places, load_nearby, load_pota_park, load_rbn_listening, load_reference_places, load_sota_summit,
+from data_sources import (_settled, download_rbn_day, load_contact_places, load_nearby, load_pota_park, load_rbn_listening, load_reference_places, load_sota_summit,
                           skimmer_data)
 from maps import build_map, great_circle, p2p_map, park_map, reach_map
 from rbn_data import lookup_callsign_location, maidenhead_to_latlon
@@ -319,7 +320,33 @@ def _reach_card(cw, log, spots, locs, home, days, missing):
         st.html(lh.CSS + lh.with_id(html, "sec-rbn"))
 
 
-def _run(log, spots, locs, home, power, label, radius_km=lf.DEFAULT_RADIUS_KM):
+NEARBY_KEEP_MAX = 250_000      # a stretch of WSPR this big might have been cut at wspr.live's row limit, so it is not served in pieces (a smaller question could get more)
+
+
+def _nearby(digest, home, radius_km):
+    """A wspr_for(start, end) for this log: the WSPR spots from the stations near you between two times. The band conditions fetch the whole session a few hours at a
+    time, and the comparison then asks for an hour around each stretch of the log: those hours are cut from what was already fetched instead of being asked of wspr.live
+    again (the site allows only 20 requests a minute, and a big log asked for 26 more). A stretch is only reused when it has settled (ended an hour ago or more) or was
+    fetched in the last two minutes, so a session still on the air is not served old spots."""
+    key = (digest, round(home[0], 3), round(home[1], 3), float(radius_km))
+    held = st.session_state.get("log_wspr_held")
+    if not held or held["key"] != key:
+        held = {"key": key, "chunks": []}
+        st.session_state["log_wspr_held"] = held
+
+    def wspr_for(start, end):
+        start, end = pd.Timestamp(start), pd.Timestamp(end)
+        for a, b, frame, when in held["chunks"]:
+            if a <= start and end <= b and (_settled(b) or time.time() - when < 120):
+                return frame[(frame["time"] >= start) & (frame["time"] <= end)].reset_index(drop=True)      # both ends included, as wspr.live answers
+        frame = load_nearby(home[0], home[1], radius_km, start, end)
+        if len(frame) < NEARBY_KEEP_MAX:
+            held["chunks"].append((start, end, frame, time.time()))
+        return frame
+    return wspr_for
+
+
+def _run(log, spots, locs, home, power, label, radius_km=lf.DEFAULT_RADIUS_KM, wspr_for=None):
     """Fetches what the comparison needs, with progress shown, and returns lc.compare's tables (or None after saying what went wrong)."""
     saved = frozen_data.result("compare", _power_key(power), round(home[0], 3), round(home[1], 3), float(radius_km))        # an example: made once and saved with it
     if saved is not None:
@@ -332,7 +359,7 @@ def _run(log, spots, locs, home, power, label, radius_km=lf.DEFAULT_RADIUS_KM):
             st.write("Finding the skimmers that were on the band (this reads the day's RBN file; the first time can take a minute)…")
             listening = load_rbn_listening(days, start, end)
             st.write(f"Fetching the WSPR stations within {lf.radius_text(radius_km)} of {label}, one stretch at a time…")
-            result = lc.compare(log, spots, lambda a, b: load_nearby(home[0], home[1], radius_km, a, b), listening, locs, home, power)
+            result = lc.compare(log, spots, wspr_for or (lambda a, b: load_nearby(home[0], home[1], radius_km, a, b)), listening, locs, home, power)
         except (WsprError, RuntimeError) as exc:
             status.update(label="Could not finish", state="error")
             st.error(str(exc))
@@ -346,7 +373,7 @@ def _run(log, spots, locs, home, power, label, radius_km=lf.DEFAULT_RADIUS_KM):
     return result
 
 
-def _conditions(log, home, power, label, digest, radius_km=lf.DEFAULT_RADIUS_KM):
+def _conditions(log, home, power, label, digest, radius_km=lf.DEFAULT_RADIUS_KM, wspr_for=None):
     """The grid of how open each band looked while you were on the air, kept for this log, power and place. It needs only WSPR, so it works
     on the day of the activation, before RBN has published its file."""
     key = (digest, _power_key(power), round(home[0], 3), round(home[1], 3), float(radius_km))
@@ -360,7 +387,7 @@ def _conditions(log, home, power, label, digest, radius_km=lf.DEFAULT_RADIUS_KM)
     with st.status(f"Looking at how open each band was near {label}…", expanded=True) as status:
         try:
             st.write(f"Fetching the WSPR stations within {lf.radius_text(radius_km)} of you for the hours of the activation…")
-            grid = lc.conditions_grid(log, lambda a, b: load_nearby(home[0], home[1], radius_km, a, b), home, power, radius_km=radius_km)
+            grid = lc.conditions_grid(log, wspr_for or (lambda a, b: load_nearby(home[0], home[1], radius_km, a, b)), home, power, radius_km=radius_km)
         except (WsprError, RuntimeError) as exc:
             status.update(label="Could not work out the band conditions", state="error")
             st.error(str(exc))
@@ -910,10 +937,13 @@ def log_page():
     with guide:
         page_guide("log")
     if saved is None:
-        st.info(icon=":material/upload_file:", body="Upload an ADIF log to begin. Set your power above first if you ran something other than 100 W: "
-                                                           "the calculations start as soon as a log is loaded and use it.")
-        _example_picker()
-        preview("log", "What you get: where the skimmers heard you on a band, beside the stations you worked on it. Here, a POTA activation on 20m.")
+        # One block for everything below the uploader, so the moment a log is loaded the first thing the page draws for it takes the block's place: drawn as
+        # separate pieces, the example cards and the sample picture stayed on screen, greyed out, until the slow work of the new page reached their place.
+        with st.container():
+            st.info(icon=":material/upload_file:", body="Upload an ADIF log to begin. Set your power above first if you ran something other than 100 W: "
+                                                               "the calculations start as soon as a log is loaded and use it.")
+            _example_picker()
+            preview("log", "What you get: where the skimmers heard you on a band, beside the stations you worked on it. Here, a POTA activation on 20m.")
         return
     name, raw = saved
     st.button("Clear this log and start over", key="clear_log_button", on_click=_clear_log, icon=":material/restart_alt:",
@@ -1075,9 +1105,10 @@ def log_page():
             st.caption("Nothing here is saved or sent anywhere. The picture and the text are made on this page from your log.")
     glance_slot.html(lh.CSS + _glance(park_cards, rep, None, skimmers, home, "", None))
     mode, zone = lc.condition_mode(log), _visitor_timezone()
+    nearby = _nearby(digest, home, radius_km)          # the WSPR near you, fetched once for the session and shared by the band conditions and the comparison
     openings_note = None
     with conditions_slot:
-        grid_of_conditions = _conditions(log, home, power, label, digest, radius_km) if len(days) <= MAX_DAYS else None
+        grid_of_conditions = _conditions(log, home, power, label, digest, radius_km, nearby) if len(days) <= MAX_DAYS else None
         if grid_of_conditions is not None and len(grid_of_conditions) > 0:
             openings_note = st.empty()
             openings_note.caption("How you used the openings is drawn once the RBN spots have been read (the first time a day can take a minute).")
@@ -1145,7 +1176,7 @@ def log_page():
                 held = st.session_state.get("log_result")
                 result = held["result"] if held and held["signature"] == signature else None
                 if result is None:
-                    result = _run(loaded, spots, skimmers, home, power, label, radius_km)
+                    result = _run(loaded, spots, skimmers, home, power, label, radius_km, nearby)
                     if result is not None:
                         st.session_state["log_result"] = {"signature": signature, "result": result}
     if not cw.empty:

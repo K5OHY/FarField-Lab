@@ -252,6 +252,83 @@ class LogPageRedraws(unittest.TestCase):
         self.assertIs(copy.deepcopy(places), places)
 
 
+class FirstOpenOfARealLog(unittest.TestCase):
+    def test_a_station_wanted_twice_at_once_is_looked_up_once(self):
+        import threading
+        import time
+        asked = []
+
+        def slow_lookup(call, skimmers=None):
+            asked.append(call)
+            time.sleep(0.3)
+            return (41.7, -72.7, "FN31", "FCC (callook.info)")
+        with mock.patch.object(ds, "lookup_callsign_location", slow_lookup), mock.patch.object(ds.disk_cache, "get_frame", return_value=None), \
+                mock.patch.object(ds.disk_cache, "put_frame"):
+            ds._RECENT.pop("W1TEST", None)
+            answers = []
+            threads = [threading.Thread(target=lambda: answers.append(ds._found("W1TEST", {}))) for _ in range(3)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            ds._RECENT.pop("W1TEST", None)
+        self.assertEqual(asked, ["W1TEST"])
+        self.assertEqual(len(answers), 3)
+        self.assertTrue(all(a[2] == "FN31" for a in answers))
+
+    def test_the_comparison_reuses_the_wspr_the_band_conditions_fetched(self):
+        import pandas as pd
+        from views import log_view as lv
+        frame = pd.DataFrame({"time": pd.date_range("2026-11-12 18:00", "2026-11-12 23:00", freq="10min"), "snr": 1.0})
+        with mock.patch.object(lv.st, "session_state", {}), mock.patch.object(lv, "load_nearby", return_value=frame) as fetched:
+            wspr_for = lv._nearby("abc", (31.5, -100.5), 500)
+            wspr_for(pd.Timestamp("2026-11-12 18:00"), pd.Timestamp("2026-11-12 23:00"))           # the band conditions: the whole stretch
+            part = wspr_for(pd.Timestamp("2026-11-12 19:00"), pd.Timestamp("2026-11-12 20:00"))    # the comparison: an hour inside it
+            wspr_for(pd.Timestamp("2026-11-13 01:00"), pd.Timestamp("2026-11-13 02:00"))           # outside what was fetched: asked
+        self.assertEqual(fetched.call_count, 2)
+        self.assertEqual((part["time"].min(), part["time"].max()), (pd.Timestamp("2026-11-12 19:00"), pd.Timestamp("2026-11-12 20:00")))   # both ends included
+        self.assertEqual(len(part), 7)
+
+    def test_the_wspr_analysis_gives_the_same_answer_as_before(self):
+        import pandas as pd
+        import conditions as cond
+        rows = [("2026-11-12 19:10", "K1AAA", 41.0, -72.0, "20m", 30.0, -12.0), ("2026-11-12 19:40", "K1AAA", 41.5, -72.5, "20m", 30.0, -8.0),
+                ("2026-11-12 19:20", "DL1BBB", 50.0, 8.0, "20m", 37.0, -20.0), ("2026-11-12 19:50", "W6CCC", 34.0, -118.0, "40m", 23.0, -15.0),
+                ("2026-11-12 19:55", "W6CCC", 34.0, -118.0, "40m", 23.0, -11.0)]
+        spots = pd.DataFrame([{"time": pd.Timestamp(t), "tx": "W5TX", "tx_lat": 31.0, "tx_lon": -100.0, "rx": rx, "rx_lat": la, "rx_lon": lo, "band": b, "power": p,
+                               "snr": s} for t, rx, la, lo, b, p, s in rows])
+        res = cond.analyze(spots, (31.5, -100.5), 100.0, "CW", pd.Timestamp("2026-11-12 20:00").to_pydatetime())
+        rec = res["receivers"].set_index("rx")
+        self.assertEqual(list(res["receivers"]["rx"]), ["DL1BBB", "K1AAA", "W6CCC"])                   # band then receiver, as the loop gave them
+        self.assertAlmostEqual(rec.at["K1AAA", "adj"], -10.0 + 50 - 30)                                 # the middle of its reports, restated to 100 W
+        self.assertEqual(int(rec.at["K1AAA", "reports"]), 2)
+        self.assertEqual(rec.at["W6CCC", "band"], "40m")
+        self.assertTrue(bool(rec.at["K1AAA", "recent"]) and bool(rec.at["K1AAA", "earlier"]))            # reports either side of 19:30
+        self.assertFalse(bool(rec.at["W6CCC", "earlier"]))
+        self.assertGreater(rec.at["DL1BBB", "km"], 8000)
+        place = cond._path(31.5, -100.5, 41.0, -72.0)                                                   # K1AAA's first report gives its place
+        self.assertAlmostEqual(rec.at["K1AAA", "km"], place[0])
+
+
+class EmptyLogPage(unittest.TestCase):
+    def test_everything_under_the_uploader_is_one_block(self):
+        at = page("log_page").run()
+        self.assertEqual(errors(at), [])
+
+        def inside(node):
+            found = []
+            for child in getattr(node, "children", {}).values():
+                found.append(child)
+                found += inside(child)
+            return found
+        tops = list(at.main.children.values())
+        holder = [t for t in tops if any("Upload an ADIF log" in str(getattr(e, "body", getattr(e, "value", ""))) for e in inside(t))]
+        self.assertEqual(len(holder), 1)                                                                # the message is inside a block, not loose on the page
+        held = inside(holder[0])
+        self.assertTrue(any(getattr(e, "label", "") == "Open this example" for e in held))              # with the example cards
+        self.assertFalse(any("Upload an ADIF log" in str(getattr(t, "body", getattr(t, "value", ""))) for t in tops))
+
+
 class NasaKeyCheck(unittest.TestCase):
     def test_a_failed_connection_never_shows_the_key(self):
         key = "TESTKEY1234567890abcdef"

@@ -11,6 +11,7 @@ wider than what is shown.
 """
 import math
 from datetime import timedelta
+from functools import lru_cache
 
 import numpy as np
 import pandas as pd
@@ -309,6 +310,13 @@ def _label_margin(margin, good, marginal):
     return "good" if margin >= good else "marginal" if margin >= marginal else "weak"
 
 
+@lru_cache(maxsize=50000)
+def _path(lat1, lon1, lat2, lon2):
+    """(km, bearing in degrees) from one place to another along the earth, remembered: the same receivers are measured again in every half hour of a session."""
+    inv = Geodesic.WGS84.Inverse(lat1, lon1, lat2, lon2)
+    return inv["s12"] / 1000, inv["azi1"] % 360
+
+
 def analyze(spots, home, power_w, mode, end, window_min=60, antenna_db=0.0, margin_db=3.0):
     """What the spots in the last `window_min` minutes say about a signal of `power_w` watts in `mode`.
 
@@ -330,14 +338,19 @@ def analyze(spots, home, power_w, mode, end, window_min=60, antenna_db=0.0, marg
         return empty
     s["adj"] = s["snr"] + (your_dbm - s["power"]) + antenna_db  # the SNR you would have had at that receiver
     half = end - timedelta(minutes=window_min / 2)
-    rows = []
-    for (band, rx), g in s.groupby(["band", "rx"]):
-        inv = Geodesic.WGS84.Inverse(home[0], home[1], float(g["rx_lat"].iloc[0]), float(g["rx_lon"].iloc[0]))
-        rows.append({"band": band, "rx": rx, "adj": float(g["adj"].median()), "reports": len(g),
-                     "km": inv["s12"] / 1000, "bearing": inv["azi1"] % 360,
-                     "region": region_of(rx, (float(g["rx_lat"].iloc[0]), float(g["rx_lon"].iloc[0]))),
-                     "recent": bool((g["time"] > half).any()), "earlier": bool((g["time"] <= half).any())})
-    rec = pd.DataFrame(rows)
+    # One row per receiver and band, worked out for all of them at once (a loop over the receivers was most of the time the Log page took). A receiver's place is
+    # the one its first report gives, as before; its distance and bearing are worked out once for each place and remembered, because the same receivers come back in
+    # every half hour of a session.
+    s = s.reset_index(drop=True)
+    first = s.groupby(["band", "rx"], sort=True).head(1).set_index(["band", "rx"]).sort_index()
+    g = s.groupby(["band", "rx"], sort=True)
+    agg = pd.DataFrame({"adj": g["adj"].median(), "reports": g.size(), "latest": g["time"].max(), "earliest": g["time"].min()})
+    lat, lon = first.loc[agg.index, "rx_lat"].astype(float).to_numpy(), first.loc[agg.index, "rx_lon"].astype(float).to_numpy()
+    paths = [_path(float(home[0]), float(home[1]), a, o) for a, o in zip(lat, lon)]
+    rec = pd.DataFrame({"band": agg.index.get_level_values(0), "rx": agg.index.get_level_values(1), "adj": agg["adj"].astype(float).to_numpy(),
+                        "reports": agg["reports"].astype(int).to_numpy(), "km": [k for k, _ in paths], "bearing": [b for _, b in paths],
+                        "region": [region_of(rx, (a, o)) for rx, a, o in zip(agg.index.get_level_values(1), lat, lon)],
+                        "recent": (agg["latest"] > half).to_numpy(), "earlier": (agg["earliest"] <= half).to_numpy()})
     rec["margin"] = rec["adj"] - threshold
     rec["chance"] = chance(rec["margin"])
     rec["verdict"] = [_label_margin(m, margin_db, 0.0) for m in rec["margin"]]

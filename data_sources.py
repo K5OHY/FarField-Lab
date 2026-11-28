@@ -1,6 +1,7 @@
 """Getting spots and skimmer locations: the RBN daily download and pasted rows, WSPR from wspr.live, and the skimmer list."""
 import time
 import re
+import threading
 import zipfile
 from datetime import datetime, timezone
 from io import BytesIO
@@ -323,6 +324,8 @@ def load_reference_places(pota_refs=(), sota_refs=(), workers=8):
 
 _RECENT = {}                  # callsign -> (answer, when it was asked): misses and guesses are kept for an hour, so a band is never asked twice
 RECENT_SECONDS = 3600
+_ASKING, _ASKING_LOCK = {}, threading.Lock()     # callsign -> an Event set when the lookup that is under way for it has finished
+ASK_WAIT_SECONDS = 30
 
 
 def _found(call, skimmers):
@@ -336,11 +339,27 @@ def _found(call, skimmers):
     recent = _RECENT.get(call)
     if recent and time.time() - recent[1] < RECENT_SECONDS:
         return recent[0]
-    found = lookup_callsign_location(call, skimmers)
-    if found is not None and not str(found[3]).startswith("center of"):
-        disk_cache.put_frame("callloc", call, pd.DataFrame([{"lat": found[0], "lon": found[1], "grid": found[2], "source": found[3]}]))
-    _RECENT[call] = (found, time.time())
-    return found
+    with _ASKING_LOCK:                     # the map and the background lookups often want the same station at the same moment: it is asked once
+        asking = _ASKING.get(call)
+        mine = asking is None
+        if mine:
+            asking = _ASKING[call] = threading.Event()
+    if not mine:
+        asking.wait(timeout=ASK_WAIT_SECONDS)
+        recent = _RECENT.get(call)
+        if recent:
+            return recent[0]                # otherwise (the other lookup failed or is still going) it is asked here as well
+    try:
+        found = lookup_callsign_location(call, skimmers)
+        if found is not None and not str(found[3]).startswith("center of"):
+            disk_cache.put_frame("callloc", call, pd.DataFrame([{"lat": found[0], "lon": found[1], "grid": found[2], "source": found[3]}]))
+        _RECENT[call] = (found, time.time())
+        return found
+    finally:
+        if mine:
+            with _ASKING_LOCK:
+                _ASKING.pop(call, None)
+            asking.set()
 
 
 def _place_without_lookup(call, state, country, dx_places=None):
