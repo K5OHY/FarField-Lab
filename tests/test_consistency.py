@@ -136,5 +136,33 @@ class SmallLogs(unittest.TestCase):
         self.assertEqual(text.count("Nobody was worked on more than one band."), 1)
 
 
+
+
+class ALogWithNoCwLeavesTheRbnPartsOut(unittest.TestCase):
+    """RBN is compared with CW contacts: a log with none (SSB, FT8) says so once and does not draw a dead skimmer map or legend."""
+
+    def logs(self):
+        rec = lambda i, mode: f"<CALL:5>W1A{i:02d} <QSO_DATE:8>20241103 <TIME_ON:4>15{i:02d} <BAND:3>20m <MODE:{len(mode)}>{mode} <EOR>"
+        build = lambda mode: lc.parse_adif("<ADIF_VER:5>3.1.4 <EOH>" + chr(10) + chr(10).join(rec(i, mode) for i in range(5)) + chr(10))
+        return build("CW"), build("SSB")
+
+    def test_the_session_chart_has_no_rbn_legend_for_a_log_with_no_cw(self):
+        cw, ssb = self.logs()
+        self.assertIn("RBN spots below the line", lh.afternoon_html(cw, None))
+        html = lh.afternoon_html(ssb, None)
+        self.assertNotIn("RBN spots", html)
+        self.assertIn("Your contacts, band by band", html)
+
+    def test_the_maps_section_is_just_the_stations_worked_and_the_heat_map_is_not_folded(self):
+        import inspect
+        from views import log_view
+        self.assertEqual(log_view.MAPS_HEADING_NO_CW, "Stations you worked")
+        source = inspect.getsource(log_view._maps_section)
+        self.assertIn("if not has_cw:", source)
+        heat = inspect.getsource(log_view._reach_map)
+        self.assertNotIn("st.expander", heat)                 # the WSPR heat map is easy to find: a box of its own, not a folded one
+        self.assertIn("Heat map: where nearby WSPR reached", heat)
+
+
 if __name__ == "__main__":
     unittest.main()

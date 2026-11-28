@@ -213,7 +213,7 @@ GUIDES = {
                "How you used the openings, one destination at a time: where nearby WSPR showed a path, your logged activity above a lane for each band, and who you worked there, with the time of each path set against the time of each contact.",
                "The signal comparison: how far the skimmers' reports sat above or below what the WSPR stations near you would give at your power, with the stations behind it."],
         limits="A log holds only what you wrote down, so it says when you logged contacts, not when you were listening or calling. WSPR shows reported paths, "
-               "not what you could have worked. A band with no reports can just mean nobody was listening. Skimmers only hear CW, so the spotter map covers your "
+               "not what you could have worked. A band with no reports can just mean nobody was listening. The skimmer comparison uses your "
                "CW contacts. The signal comparison rests on a reference correction that is experimental, and it says nothing about your antenna. The log is used "
                "for this visit only; your callsign is sent to public services (RBN, WSPR and callsign lookups) to get the data."),
 }

@@ -1272,11 +1272,12 @@ def afternoon_html(log, spots):
         a, z = part["time"].min(), part["time"].max()
         title = (f"{a:%a %d %b}, {a:%H:%M}Z to {z:%H:%M}Z" if a.date() == z.date() else f"{a:%a %d %b} {a:%H:%M}Z to {z:%a %d %b} {z:%H:%M}Z")
         charts.append(_panel_html(part, spots, rep, follow, title, marked, int(log.loc[log["call"] == follow, "band"].nunique()) if follow else None))
+    has_cw = bool((log["mode"] == "CW").any())               # a log with no CW has no RBN spots to set below the line
     legend = ('<div class="lc-legend"><span><i style="background:var(--b)"></i>one block = one contact (stacked in short time slots)</span>'
               '<span><i style="background:var(--a)"></i>that station came back on another band</span>'
-              '<span><i style="background:var(--t);opacity:.55"></i>RBN spots below the line (same slots)</span>'
+              + ('<span><i style="background:var(--t);opacity:.55"></i>RBN spots below the line (same slots)</span>' if has_cw else "")
               + (f'<span><i class="dia"></i>{escape(follow)}</span>' if follow else "") + '</div>')
-    return ('<div class="lc"><div class="lc-card"><h4>The session</h4><p class="sub">Your contacts and the spots, band by band, in time order (UTC)'
+    return ('<div class="lc"><div class="lc-card"><h4>The session</h4><p class="sub">' + ("Your contacts and the spots, band by band" if has_cw else "Your contacts, band by band") + ', in time order (UTC)'
             + (f"; the log has {len(panels)} stretches of activity, each drawn on its own" if len(panels) > 1 else "") + '.</p>'
             + legend + f'<div class="lc-swim">{"".join(charts)}</div></div></div>')
 

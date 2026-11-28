@@ -33,6 +33,7 @@ from wspr_data import WsprError
 MAX_LOG_BYTES = 5_000_000
 MAX_DAYS = 4                    # each day is a large file to read, so a log is limited to a few days
 MAPS_HEADING = "Maps for CW: where RBN heard you, and who you worked"
+MAPS_HEADING_NO_CW = "Stations you worked"                 # a log with no CW contacts has no skimmer map, so the section is just the stations you worked
 HEARD_TITLE, WORKED_TITLE = "Where RBN heard you on {band}", "Stations you worked on {band}"
 
 
@@ -445,10 +446,12 @@ def _home_continent(call):
 
 
 def _reach_map(grid, places, home, metric, f_band_default=None, digest=""):
-    """A heat map of where nearby WSPR reached on one band, in a folded box: the receiving stations that decoded the WSPR transmitters near you (as you chose to read them: what
+    """A heat map of where nearby WSPR reached on one band, in a box of its own under the openings: the receiving stations that decoded the WSPR transmitters near you (as you chose to read them: what
     was decoded, or what looked strong enough for your power), hotter where a place decoded them in more half hours, with your station and your contacts on that band. It can be
     limited to the half hours you logged a contact on the band, to set the reach beside where you were, and to receivers farther than ground-wave distance."""
-    with st.expander("Map: where nearby WSPR reached on one band"):
+    with st.container(border=True):
+        st.markdown("#### Heat map: where nearby WSPR reached")
+        st.caption("Pick a band to see which receiving stations decoded the WSPR transmitters near you, and where. The hotter a place, the more half hours of your session its stations did so.")
         bands = list(dict.fromkeys(grid["band"]))
         if not bands:
             st.caption("There is no WSPR picture for this log.")
@@ -687,11 +690,13 @@ def _maps_section(log, result, spots, locs, home, label, who, tiles, units, dige
     """Two maps of one band, side by side and framed alike: the skimmers that reported you in the half hours with your logged CW contacts on it, and the stations you worked. They open on the
     band with the most DX; placing that band's stations takes a few seconds the first time, and each band is only looked up once. It is a fragment, so choosing another
     band redraws only the maps (not the whole page), and a band that has been drawn is kept, so going back to it is instant."""
-    st.markdown(f"#### {MAPS_HEADING}")
-    if spots_url:
+    has_cw = bool((log["mode"] == "CW").any())
+    st.markdown(f"#### {MAPS_HEADING if has_cw else MAPS_HEADING_NO_CW}")
+    if spots_url and has_cw:
         st.link_button("Open this activation on the My spots map", spots_url, icon=":material/open_in_new:",
                        help="Opens My spots in a new tab, on the day of this log and the hours of this session, with your callsign and RBN spots loaded.")
-    st.caption("Skimmers only hear CW, so the maps start with your CW contacts. Where your contacts were is looked up in the background, so each band should be ready when you click it."
+    st.caption(("RBN is compared with your CW contacts, so the maps start with them. " if has_cw else "RBN is compared with CW contacts and this log has none, so there is no skimmer map. ")
+               + "Where your contacts were is looked up in the background, so each band should be ready when you click it."
                + (f" {callbook.ATTRIBUTION}." if log.attrs.get("call_places") else ""))
     if result is not None:
         shown = set(result["bands"]["band"])
@@ -700,11 +705,10 @@ def _maps_section(log, result, spots, locs, home, label, who, tiles, units, dige
     else:                       # no RBN to compare with: the stations you worked are still mapped, for every band of the log
         bands = lc.bands_top_down(log)
         first = _busiest_dx_band(log, bands)
-    has_cw = bool((log["mode"] == "CW").any())
     c1, c2 = st.columns([3, 2])
     pick = c1.radio("Band", bands, index=first, horizontal=True, key="log_map_band_" + "_".join(bands), label_visibility="collapsed")
     cw_only = c2.checkbox("CW contacts only", value=has_cw and result is not None, key="log_map_cw",
-                          help="Skimmers only hear CW, so the CW contacts are the ones to hold against the left map. Untick to see every contact.")
+                          help="RBN is compared with your CW contacts, so these are the ones to hold against the left map. Untick to see every contact.") if has_cw else False
     key = (digest, pick, bool(cw_only), tiles, units, len(spots), result is not None)
     kept = st.session_state.get("log_map_cache")
     if not kept or kept["digest"] != digest:
@@ -723,7 +727,8 @@ def _maps_section(log, result, spots, locs, home, label, who, tiles, units, dige
         view = _view_points(home, heard, worked, locs)
         missing = shown_log["call"].nunique() - worked["call"].nunique()
         drawn = {
-            "left": build_map(heard, locs, home, label, who, False, tiles, units, None, title=f"{who} \u00b7 RBN heard you on {pick}", view=view, show_legend=False).get_root().render(),
+            "left": (build_map(heard, locs, home, label, who, False, tiles, units, None, title=f"{who} \u00b7 RBN heard you on {pick}", view=view, show_legend=False).get_root().render()
+                     if has_cw else ""),
             "right": build_map(spots.iloc[0:0], locs, home, label, who, False, tiles, units, None, title=f"{who} \u00b7 worked on {pick}",
                                contacts=worked if len(worked) else None, show_spots=False, contact_paths=False, view=view, show_legend=False).get_root().render(),
             "left_caption": (f"{n_heard} skimmer{'s' if n_heard != 1 else ''} reported you on {pick} in the {half_hours} half hour{'s' if half_hours != 1 else ''} with your logged CW "
@@ -733,12 +738,17 @@ def _maps_section(log, result, spots, locs, home, label, who, tiles, units, dige
                                                  f"There are no logged CW contacts on {pick}, so there are no half hours to look at." if not half_hours and result is not None else
                                                  "The RBN spots are not available, so there is no skimmer map. The stations you worked are on the right.")),
             "right_caption": (f"{worked['call'].nunique()} stations from {len(shown_log)} contact{'s' if len(shown_log) != 1 else ''}" + (f" ({missing} could not be placed)" if missing else "")
-                              + (f", {int((shown_log['mode'] != 'CW').sum())} of them in other modes, which skimmers cannot hear" if (shown_log["mode"] != "CW").any() else "")
+                              + (f", {int((shown_log['mode'] != 'CW').sum())} of them in other modes, which are not compared with RBN" if has_cw and (shown_log["mode"] != "CW").any() else "")
                               + ". Colour is the report they gave you, from weak (green) to strong (red), grey where the log has none. "
                                 "A black ring marks a station that worked you on more than one band. Click one for the contacts. "
                                 "Each is at the centre of its grid square, state or country."),
         }
         kept["maps"][key] = drawn
+    if not has_cw:                   # no skimmer map for a log with no CW: the stations worked, once, at full width
+        st.markdown(f"**{WORKED_TITLE.format(band=pick)}**")
+        st.iframe(drawn["right"], height=520)
+        st.caption(drawn["right_caption"])
+        return
     left, right = st.columns(2)      # a one line title above each map and the notes below them, so the two maps start level
     left.markdown(f"**{HEARD_TITLE.format(band=pick)}**")
     right.markdown(f"**{WORKED_TITLE.format(band=pick)}**")
@@ -896,6 +906,9 @@ def log_page():
     call0, grid0 = lc.log_origin(log)
 
     _mixed_log_warning(log)
+    if cw.empty:
+        st.info(icon=":material/info:", body="This log has no CW contacts, which is what RBN is compared with, so the RBN parts of this page are left out. "
+                                             "Everything else comes from your log and the WSPR stations near you.")
     with st.expander("Change the callsign, the place or the nearby radius", expanded=not call0):
         c1, c2, c3 = st.columns(3)
         call = c1.text_input("Your callsign", value=call0, key=f"log_call_{digest[:10]}",
@@ -934,9 +947,12 @@ def log_page():
     (overview_head, pota_slot, share_slot, followers_slot, highlights_slot, heard_head, chart_slot, maps_slot, reach_slot, open_head, conditions_slot, space_slot, signal_head,
      reports_slot, work, compare_slot, ref_slot) = (st.container() for _ in range(17))
     for slot, ident, title, note in ((overview_head, "sec-overview", "Session overview", "What happened: the park, who worked you on more than one band, the highlights and how fast the contacts came in."),
-                                     (heard_head, "sec-heard", "Who heard you", "Your session against the RBN skimmers that spotted you, and the stations you worked."),
-                                     (open_head, "sec-reach", "Openings and reach", "Where nearby WSPR showed a path, and the space weather around your session."),
-                                     (signal_head, "sec-signals", "Signal comparison", "How the reports you gave and got compare, and how the skimmers heard you against the WSPR stations near you.")):
+                                     (heard_head, "sec-heard", "Who heard you" if not cw.empty else "Your session and who you worked",
+                                      "Your session against the RBN skimmers that spotted you, and the stations you worked." if not cw.empty
+                                      else "Your session band by band, and the stations you worked."),
+                                     (open_head, "sec-reach", "Openings and reach", "Where nearby WSPR showed a path, a heat map of where it reached, and the space weather around your session."),
+                                     (signal_head, "sec-signals", "Signal comparison", "How the reports you gave and got compare, and how the skimmers heard you against the WSPR stations near you." if not cw.empty
+                                      else "How the reports you gave and got compare.")):
         with slot:
             st.html(lh.CSS + lh.section_heading_html(ident, title, note))
     home_cont = _home_continent(call)
@@ -1037,9 +1053,6 @@ def log_page():
             if weather_html:
                 st.html(lh.CSS + weather_html)
     with work:
-        if cw.empty:
-            st.info(icon=":material/info:", body="There are no CW contacts in this log, so there is nothing to set beside the RBN spots. "
-                                                 "The facts here come from the log alone.")
         if len(days) > MAX_DAYS and not cw.empty:
             st.warning(f"This log spans {len(days)} days. Each day is a large file to read, so only logs of up to {MAX_DAYS} days are compared. "
                        "Export a shorter stretch.")
