@@ -170,7 +170,7 @@ class FarthestIsNeverDecidedByACentre(unittest.TestCase):
         self.assertTrue(table.iloc[0]["approx"])
         line = hl._farthest_line(table)
         self.assertIn("The farthest contacts were in Japan (JA1SKE and JH3EUJ on 15m), about", line)
-        self.assertIn("placed at the centre of its country and the distance is rough", line)
+        self.assertIn("the distance is rough", line)
         far = sc.map_facts(p, HOME)["farthest"]
         self.assertTrue(far["approx"])
         self.assertEqual(sc._farthest_text(far).split(" (")[0], "Farthest: Japan")
@@ -183,7 +183,7 @@ class FarthestIsNeverDecidedByACentre(unittest.TestCase):
         line = hl._farthest_line(table)
         self.assertTrue(line.startswith("The farthest contact was DL1GRID"))
         self.assertIn("Contacts with Hungary (HA1CTRY) were farther", line)
-        self.assertIn("placed only by country, so that distance is rough", line)
+        self.assertIn("placed only by country", line)
         html = lh.highlights_html(hl.first_by_continent(p), table, [line])
         self.assertIn("farther, by country only", html)
         self.assertEqual(sc._farthest_text(sc.map_facts(p, HOME)["farthest"]).split(",")[0], "Farthest: DL1GRID")

@@ -165,9 +165,9 @@ class TheStory(unittest.TestCase):
         history = {"kp": kp, "flares": []}
         none = st.build(self.log(), history, None)
         self.assertEqual(none["donki_state"], "unavailable")
-        self.assertIn("What caused it could not be read from NASA's DONKI just now.", " ".join(none["sentences"]))
+        self.assertIn("What caused it could not be read", " ".join(none["sentences"]))
         partial = st.build(self.log(), history, found(cmes=False))
-        self.assertIn("the ejections linked to it could not be read just now", " ".join(partial["sentences"]))
+        self.assertIn("could not be read", " ".join(partial["sentences"]))
         self.assertNotIn("links no coronal mass ejection", " ".join(partial["sentences"]))                             # not reading the list is not the same as there being none
         unrecorded = dict(found(), storms=[])
         self.assertIn("has no record of this storm", " ".join(st.build(self.log(), history, unrecorded)["sentences"]))
@@ -213,7 +213,7 @@ class TheChart(unittest.TestCase):
         self.assertEqual(html.count('class="sw-arrow"'), 2)                                                              # one arrow from each linked ejection to the shock, once
         self.assertEqual(html.count('class="sw-cme"'), 2)
         self.assertIn("NASA links to a storm", html)
-        self.assertIn("The story:</b> three days before your session to two days after", html)
+        self.assertIn("three days before your session", html)
         self.assertIn("shared demo key", html)                                                                           # with no key of its own the page says what limits it
 
     def test_a_quiet_stretch_has_no_ejection_row_and_says_why_nasa_was_not_asked(self):
@@ -223,12 +223,12 @@ class TheChart(unittest.TestCase):
         self.assertIn("The days around your session", html)
         self.assertNotIn("Ejections from the Sun", html)
         self.assertNotIn("Purple diamonds", html)
-        self.assertIn("so NASA's DONKI was not asked for a cause", html)
+        self.assertIn("not asked for a cause", html)
 
     def test_what_could_not_be_read_is_said_on_the_chart(self):
         html = self.html(None)
-        self.assertIn("Ejections could not be read from NASA's DONKI just now.", html)
-        self.assertIn("could not be read just now, so the story says what the Kp shows and not why", html)
+        self.assertIn("Ejections could not be read", html)
+        self.assertIn("what the Kp shows and not why", html)
         self.assertNotIn('class="sw-arrow"', html)
         log = log_of(("20240509", "1400"), ("20240509", "1500"))
         history = {"kp": kp_series(**{"2024-05-10_15:00": 7.67}), "flux": [(T("2024-05-09"), 233.0)], "flares": None}

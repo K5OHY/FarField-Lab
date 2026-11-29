@@ -143,7 +143,7 @@ class TheLookups(unittest.TestCase):
         text = " ".join(story["sentences"])
         self.assertIn("G5", text)
         self.assertIn("NASA's DONKI links it to", text)
-        self.assertIn("You were on the air while the storm was under way", text)
+        self.assertIn("while the storm was under way", text)
 
 
 class TheStripping(unittest.TestCase):

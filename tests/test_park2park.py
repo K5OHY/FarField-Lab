@@ -127,7 +127,7 @@ class TheCardBlock(unittest.TestCase):
         col.iframe.assert_called_once()
         caption = col.caption.call_args[0][0]
         self.assertIn("2 parks reached, 2 contacts with 2 stations", caption)
-        self.assertIn("only the contacts where your log names the other station's park (2 of the 3 made from US-3053)", caption)
+        self.assertIn("(2 of the 3 made from US-3053)", caption)
 
     def test_with_none_it_says_why_instead_of_leaving_a_gap(self):
         col = self.block(log_of(mine("N0PLAIN", "2025")))

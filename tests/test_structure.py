@@ -24,10 +24,16 @@ def slug(heading):
 
 class Structure(unittest.TestCase):
     def test_every_module_loads_on_its_own(self):
-        """Each one is imported in a fresh Python, so a circular import cannot hide behind what another import loaded first."""
-        for name in MODULES:
-            result = subprocess.run([sys.executable, "-c", f"import {name}"], cwd=HERE, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, f"{name} failed to import:\n{result.stderr[-600:]}")
+        """Each one is imported in a fresh Python, so a circular import cannot hide behind what another import loaded first. Five load
+        at a time: one after another, this was the slowest test of all."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        def load(name):
+            return name, subprocess.run([sys.executable, "-c", f"import {name}"], cwd=HERE, capture_output=True, text=True)
+
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            for name, result in pool.map(load, MODULES):
+                self.assertEqual(result.returncode, 0, f"{name} failed to import:\n{result.stderr[-600:]}")
 
     def test_web_still_offers_the_pages(self):
         sys.path.insert(0, HERE)

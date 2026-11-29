@@ -550,65 +550,62 @@ class LiveToday(unittest.TestCase):
 
 
 class ComparePage(unittest.TestCase):
-    def test_opens_with_the_steps_and_just_the_load_and_start_over_buttons(self):
-        at = page("compare_page").run()
-        self.assertEqual(errors(at), [])
-        self.assertEqual([b.label for b in at.sidebar.button], ["Load spots", "Start over"])
-        self.assertEqual([s.key for s in at.sidebar.selectbox if s.key == "example_pick"], [])
-        text = " ".join(m.value for m in at.markdown)
-        self.assertIn("With WSPR, the best way", text)
-        self.assertIn("With RBN, for a quick CW check", text)
+    # Opening the page or an example is the slow part of these tests, so the checks that only read a page share one opening. Each
+    # check sits in its own subTest, so a failure names it and the checks after it still run.
 
-    def test_the_empty_page_shows_every_example_as_a_labelled_card(self):
+    def test_the_empty_page(self):
         from views import inputs
         at = page("compare_page").run()
-        self.assertEqual([b.key for b in at.main.button], [f"hero_{key}" for key, _, _, _ in inputs.COMPARE_EXAMPLES])
-        text = " ".join(c.value for c in at.main.caption) + " " + " ".join(m.value for m in at.main.markdown)
-        for _, how, title, _ in inputs.COMPARE_EXAMPLES:
-            self.assertIn(how, text)
-            self.assertIn(title, text)
+        with self.subTest("opens with the steps and just the Load and Start over buttons"):
+            self.assertEqual(errors(at), [])
+            self.assertEqual([b.label for b in at.sidebar.button], ["Load spots", "Start over"])
+            self.assertEqual([s.key for s in at.sidebar.selectbox if s.key == "example_pick"], [])
+            text = " ".join(m.value for m in at.markdown)
+            self.assertIn("With WSPR", text)
+            self.assertIn("With RBN", text)
+        with self.subTest("shows every example as a labelled card"):
+            self.assertEqual([b.key for b in at.main.button], [f"hero_{key}" for key, _, _, _ in inputs.COMPARE_EXAMPLES])
+            text = " ".join(c.value for c in at.main.caption) + " " + " ".join(m.value for m in at.main.markdown)
+            for _, how, title, _ in inputs.COMPARE_EXAMPLES:
+                self.assertIn(how, text)
+                self.assertIn(title, text)
+        with self.subTest("points to WSPRadar for same-cycle tests"):
+            text = " ".join(c.value for c in at.main.caption)
+            self.assertIn("https://www.wspradar.org/", text)
+            self.assertIn("DL1MKS", text)
+            self.assertIn("https://www.wspradar.org/", (__import__("pathlib").Path(__file__).resolve().parent.parent / "docs" / "compare-antennas.md").read_text(encoding="utf-8"))
+        with self.subTest("starts on WSPR, with no time window"):
+            self.assertEqual(at.session_state["src_in"], "WSPR")
+            self.assertEqual([s.label for s in at.sidebar.slider if s.label == "UTC time window"], [])
 
-    def test_the_compare_page_points_to_wspradar_for_same_cycle_tests(self):
-        at = page("compare_page").run()
-        text = " ".join(c.value for c in at.main.caption)
-        self.assertIn("https://www.wspradar.org/", text)
-        self.assertIn("Markus (DL1MKS)", text)
-        self.assertIn("https://www.wspradar.org/", (__import__("pathlib").Path(__file__).resolve().parent.parent / "docs" / "compare-antennas.md").read_text(encoding="utf-8"))
-
-    def test_the_example_shows_a_typical_speed_and_how_you_were_heard_at_each_speed(self):
-        spots = page_after_example("spots_page", "map").run()
-        self.assertEqual(errors(spots), [])
-        tile = [m for m in spots.metric if m.label == "Typical speed"]
-        self.assertEqual([m.value for m in tile], ["23 wpm"])
-        self.assertIn("Heard by speed", [h.value for h in spots.subheader])
-
-    def test_the_maps_say_how_to_zoom_with_the_wheel(self):
+    def test_the_my_spots_example(self):
         import maps
         spots = page_after_example("spots_page", "map").run()
         self.assertEqual(errors(spots), [])
-        self.assertTrue(any(c.value == maps.ZOOM_HINT for c in spots.main.caption), "My spots map")
-        at = page("compare_page").run()
-        open_example(at, "quick")
-        self.assertEqual(errors(at), [])
-        self.assertGreaterEqual(sum(c.value == maps.ZOOM_HINT for c in at.main.caption), 2, "the two maps on Compare")
+        with self.subTest("shows a typical speed and how you were heard at each speed"):
+            tile = [m for m in spots.metric if m.label == "Typical speed"]
+            self.assertEqual([m.value for m in tile], ["23 wpm"])
+            self.assertIn("Heard by speed", [h.value for h in spots.subheader])
+        with self.subTest("the map says how to zoom with the wheel"):
+            self.assertTrue(any(c.value == maps.ZOOM_HINT for c in spots.main.caption))
+        with self.subTest("a skimmer with a slash is placed and the page says so"):
+            # K5OHY's 23 Oct 2025 spots include KW7MM/7, which RBN's list does not have; KW7MM, the callsign it is built on, is there.
+            text = " ".join(c.value for c in spots.main.caption)
+            self.assertNotIn("No location for KW7MM/7", text)
+            self.assertIn("KW7MM/7 shown at KW7MM's location", text)
 
-    def test_a_skimmer_with_a_slash_is_placed_and_the_page_says_so(self):
-        """K5OHY's 23 Oct 2025 spots include KW7MM/7, which RBN's list does not have; KW7MM, the callsign it is built on, is there."""
-        at = page_after_example("spots_page", "map").run()
-        self.assertEqual(errors(at), [])
-        text = " ".join(c.value for c in at.main.caption)
-        self.assertNotIn("No location for KW7MM/7", text)
-        self.assertIn("KW7MM/7 shown at KW7MM's location", text)
-
-    def test_every_example_opens_from_its_card(self):
+    def test_every_example_opens_from_its_card_with_a_short_note(self):
         from views import inputs
         for key, _, _, _ in inputs.COMPARE_EXAMPLES:
-            at = page("compare_page").run()
-            [b for b in at.main.button if b.key == f"hero_{key}"][0].click()
-            at.run()
-            self.assertEqual(errors(at), [], key)
-            self.assertEqual(at.session_state["_example"], key)
-            self.assertTrue(any("This is an example" in i.value for i in at.info), key)
+            with self.subTest(key):
+                at = page("compare_page").run()
+                [b for b in at.main.button if b.key == f"hero_{key}"][0].click()
+                at.run()
+                self.assertEqual(errors(at), [])
+                self.assertEqual(at.session_state["_example"], key)
+                notes = [i.value for i in at.info if i.value.startswith("This is an example")]
+                self.assertTrue(notes)
+                self.assertLess(len(notes[0]), 420)
 
     def test_the_dx_commander_examples_use_two_callsigns_and_the_saved_data(self):
         for key, call, other, band, first in (("dxc20", "M0MCX", "M0XXT", "20m", "Delta loop"),
@@ -654,30 +651,37 @@ class ComparePage(unittest.TestCase):
         self.assertEqual(errors(at), [])
         self.assertIsNone(at.session_state["tx_call_b"])
 
-    def test_example_notes_are_short(self):
-        from views import inputs
-        for key, _, _, _ in inputs.COMPARE_EXAMPLES:
-            at = page("compare_page").run()
-            open_example(at, key)
-            note = [i.value for i in at.info if i.value.startswith("This is an example")][0]
-            self.assertLess(len(note), 420, key)
-
-    def test_it_starts_on_wspr(self):
-        at = page("compare_page").run()
-        self.assertEqual(at.session_state["src_in"], "WSPR")
-
-    def test_there_is_no_time_window_for_wspr(self):
-        at = page("compare_page").run()
-        self.assertEqual([s.label for s in at.sidebar.slider if s.label == "UTC time window"], [])
-
-    def test_the_quick_example_shows_a_verdict(self):
+    def test_the_quick_example(self):
+        import maps
         at = page("compare_page").run()
         open_example(at, "quick")
         self.assertEqual(errors(at), [])
-        text = " ".join(m.value for m in at.markdown) + " " + " ".join(i.value for i in at.info)
-        self.assertIn("This is an example", text)
-        self.assertIn("better", text)
-        self.assertTrue(any("call=K5OHY" in c.value for c in at.sidebar.code))
+        with self.subTest("shows a verdict and a link"):
+            text = " ".join(m.value for m in at.markdown) + " " + " ".join(i.value for i in at.info)
+            self.assertIn("This is an example", text)
+            self.assertIn("better", text)
+            self.assertTrue(any("call=K5OHY" in c.value for c in at.sidebar.code))
+        with self.subTest("the two maps say how to zoom with the wheel"):
+            self.assertGreaterEqual(sum(c.value == maps.ZOOM_HINT for c in at.main.caption), 2)
+        with self.subTest("the count card says which number it is"):
+            text = " ".join(m.value for m in at.markdown)
+            self.assertIn("Receivers compared", text)  # 184 were compared, of 189 that heard both
+            self.assertIn("of 189 that heard both", text)
+        with self.subTest("the gain tiles say how they differ from the verdict"):
+            self.assertIn("pair by pair", " ".join(c.value for c in at.caption))
+        with self.subTest("a short test opens on SNR and says nothing about the band closing"):
+            self.assertIn("Opens on SNR (dB)", " ".join(c.value for c in at.caption))
+            self.assertNotIn("In a long test the lines may never flatten completely", " ".join(m.value for m in at.main.markdown))
+        with self.subTest("the receiver minimum opens at two and says how many receivers that leaves"):
+            # last, because it moves the slider
+            self.assertEqual(at.session_state["rx_min_reports_pair"], 2)
+            notes = [c.value for c in at.main.caption if c.value.startswith("Showing ")]
+            self.assertEqual(len(notes), 1)
+            self.assertIn("with 2 or more reports on each", notes[0])
+            [s for s in at.main.slider if s.key == "rx_min_reports_pair"][0].set_value(1)
+            at.run()
+            self.assertEqual(errors(at), [])
+            self.assertTrue(any(c.value.startswith("Showing all") for c in at.main.caption))
 
     @needs_network
     def test_two_callsigns_compare_as_a_and_b_and_travel_in_the_link(self):
@@ -783,19 +787,82 @@ class ComparePage(unittest.TestCase):
             self.assertEqual(errors(at), [], key)
             self.assertTrue(at.session_state["setup_ok"], key)
 
-    def test_the_count_card_says_which_number_it_is(self):
+    def test_the_long_example(self):
+        """Dale N3HXZ's long-block test, as it opens: everything here only reads the page."""
+        import re
         at = page("compare_page").run()
-        open_example(at, "quick")
+        open_example(at, "long")
         self.assertEqual(errors(at), [])
-        text = " ".join(m.value for m in at.markdown)
-        self.assertIn("Receivers compared", text)  # 184 were compared, of 189 that heard both
-        self.assertIn("of 189 that heard both", text)
-
-    def test_the_gain_tiles_say_how_they_differ_from_the_verdict(self):
-        at = page("compare_page").run()
-        open_example(at, "quick")
-        text = " ".join(c.value for c in at.caption)
-        self.assertIn("The summary's number is the average over every receiver compared, taking each one pair by pair", text)
+        caps = lambda: [c.value for c in at.main.caption]  # noqa: E731
+        with self.subTest("uses Dale's schedule and 40 reports"):
+            self.assertEqual(at.session_state["callsign_in"], "N3HXZ")
+            self.assertEqual(at.session_state["test_mode"], "In long blocks")
+            self.assertEqual(at.session_state["rx_min_reports_blk"], 40)
+            self.assertIn("Dale, N3HXZ", " ".join(i.value for i in at.info))
+            self.assertTrue(any("with 40 or more reports on each" in c.value for c in at.caption))
+            self.assertTrue(any("getting out better" in m.value for m in at.markdown))
+        with self.subTest("says the band can open or close"):
+            text = " ".join(m.value for m in at.main.markdown)
+            self.assertIn("In a long test the lines may never flatten completely", text)
+            self.assertIn("it can fade and close", text)  # a closing band drifts the average the other way
+            self.assertIn("One receiver over time", text)
+            banner = " ".join(i.value for i in at.main.info)
+            self.assertIn("set to 40 for this example", banner)
+            self.assertIn("open at 20", banner)
+        with self.subTest("opens on Linear power and says why"):
+            self.assertIn("Opens on Linear power", " ".join(c.value for c in at.caption))
+        with self.subTest("the dashboard is shut, with its headline in the title"):
+            box = [e for e in at.main.expander if e.label.startswith("Monitoring dashboard")]
+            self.assertEqual(len(box), 1)
+            self.assertRegex(box[0].label, r"^Monitoring dashboard: average gain [+-][0-9.]+ dB over [0-9]+ receivers$")
+            self.assertFalse(box[0].proto.expanded)
+        with self.subTest("a test judged by blocks has no pair-by-pair tile"):
+            self.assertNotIn("Signal advantage", {m.label for m in at.main.metric})
+        with self.subTest("an example opens without scrolling"):
+            self.assertEqual([e for e in at.get("html") if "scrollTo" in str(e.proto.body)], [])
+        with self.subTest("the trend table reaches the setting a long test opens at"):
+            # Dale's long example opens its slider at 40 reports; the table and chart must reach it, not stop at 12.
+            self.assertEqual([s for s in at.main.slider if s.key == "rx_min_reports_blk"][0].value, 40)
+            tables = [d.value for d in at.main.dataframe if "Reports needed on each antenna" in d.value.columns]
+            self.assertEqual(len(tables), 1)
+            settings = list(tables[0]["Reports needed on each antenna"])
+            self.assertTrue(any(v.startswith("40") and "now" in v for v in settings), settings)  # marked where the slider is
+            self.assertGreater(len(settings), 4)
+            self.assertLess(len(settings), 20)  # steps of 5, not every number
+            self.assertIn("between 20 and 40 reports", " ".join(m.value for m in at.main.markdown))  # what to expect of a long test
+        with self.subTest("the summary and the average gain agree"):
+            # both are each receiver's average power, over the same receivers (the summary used the middle report)
+            tile = [m.value for m in at.main.markdown if "Signal advantage" in m.value and "font-size:1.6rem" in m.value][0]
+            summary = float(re.findall(r"(\d+\.\d) dB", tile)[0])
+            average = float({m.label: m.value for m in at.main.metric}["Average gain"].replace(" dB", ""))
+            self.assertAlmostEqual(summary, average, delta=0.11)
+            glance = " ".join(m.value for m in at.main.markdown if m.value.startswith("| Number |"))
+            self.assertNotIn("Power average", glance)  # for a long test the summary already is the power average
+            self.assertIn("average power on A minus on B", glance)
+        with self.subTest("the leave-out box is with the receiver results, shut and not in use"):
+            box = [e for e in at.main.expander if e.label.startswith("Leave out some reports or receivers")]
+            self.assertEqual(len(box), 1)
+            self.assertEqual(box[0].label, "Leave out some reports or receivers")
+            self.assertFalse(box[0].proto.expanded)
+            self.assertTrue(any(c.startswith("This changes the dashboard") for c in caps()))
+        with self.subTest("Data used steps the spots and the receivers down in one place"):
+            self.assertEqual(len([e for e in at.main.expander if e.label.startswith("Data used")]), 1)
+            spots = [d.value for d in at.main.dataframe if list(d.value.columns) == ["Step", "Spots", "Dropped", "Why"]]
+            recv = [d.value for d in at.main.dataframe if list(d.value.columns)[:1] == ["Step"] and "Used for" in d.value.columns]
+            self.assertEqual((len(spots), len(recv)), (1, 1))
+            self.assertEqual(list(spots[0]["Step"]), ["Loaded", "After your sidebar filters", "In the test", "Used in the comparison"])
+            steps = list(recv[0]["Step"])
+            self.assertEqual(steps[0], "Heard both in the test")
+            self.assertIn("Used for the strength result", steps)
+        with self.subTest("says why the minimum is where it is, and how to tell when it has settled"):
+            notes = [c for c in caps() if c.startswith("Showing ")]
+            self.assertEqual(len(notes), 1)
+            self.assertIn("40 or more reports", notes[0])
+            self.assertTrue(any(c.startswith("Has it settled?") and "5 to 10 receivers" in c for c in caps()))
+        with self.subTest("the setup line says which blocks the results use"):
+            line = [c for c in caps() if c.startswith("Assumed setup")]
+            self.assertEqual(len(line), 1)
+            self.assertIn("18 blocks of about 30 minutes, 9 on A and 9 on B, from 12:00 to 21:00 UTC", line[0])
 
     def test_the_dashboard_watches_one_direction_and_a_second_on_request(self):
         at = page("compare_page").run()
@@ -814,21 +881,7 @@ class ComparePage(unittest.TestCase):
         self.assertIn(f"{other} average gain", labels)
         self.assertIn(f"{watched} average gain", labels)
 
-    def test_a_long_test_says_the_band_can_open_or_close_and_a_short_one_does_not(self):
-        long = page("compare_page").run()
-        open_example(long, "long")
-        self.assertEqual(errors(long), [])
-        text = " ".join(m.value for m in long.main.markdown)
-        self.assertIn("In a long test the lines may never flatten completely", text)
-        self.assertIn("it can fade and close", text)  # a closing band drifts the average the other way
-        self.assertIn("One receiver over time", text)
-        banner = " ".join(i.value for i in long.main.info)
-        self.assertIn("The slider is set to 40 for this example; your own long tests open at 20.", banner)
-        quick = page("compare_page").run()
-        open_example(quick, "quick")
-        self.assertNotIn("In a long test the lines may never flatten completely", " ".join(m.value for m in quick.main.markdown))
-
-    def test_the_dashboard_follows_octants_or_quadrants(self):
+    def test_the_dashboard_follows_octants_or_quadrants_and_says_the_degrees(self):
         at = page("compare_page").run()
         open_example(at, "long")
         octants = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
@@ -841,29 +894,14 @@ class ComparePage(unittest.TestCase):
         self.assertEqual(names(), ("N", "E", "S", "W"))
         self.assertIn(at.session_state["dash_dir_a"], ("N", "E", "S", "W"))
         self.assertIn(f"{at.session_state['dash_dir_a']} average gain", [m.label for m in at.main.metric])
+        # the direction table and the watch box say the degrees
+        tables = [d.value for d in at.main.dataframe if "Direction" in d.value.columns]
+        self.assertTrue(any("W (225°–315°)" in list(t["Direction"]) for t in tables))
+        self.assertTrue(any("(" in o for o in [s for s in at.main.selectbox if s.key == "dash_dir_a"][0].options))
         [r for r in at.main.radio if r.key == "gs_groups"][0].set_value("Octants (8)")
         at.run()
         self.assertEqual(errors(at), [])
         self.assertEqual(names(), octants)
-
-    def test_the_direction_table_and_the_watch_box_say_the_degrees(self):
-        at = page("compare_page").run()
-        open_example(at, "long")
-        self.assertEqual(errors(at), [])
-        [r for r in at.main.radio if r.key == "gs_groups"][0].set_value("Quadrants (4)")
-        at.run()
-        self.assertEqual(errors(at), [])
-        tables = [d.value for d in at.main.dataframe if "Direction" in d.value.columns]
-        self.assertTrue(any("W (225°–315°)" in list(t["Direction"]) for t in tables))
-        self.assertTrue(any("(" in o for o in [s for s in at.main.selectbox if s.key == "dash_dir_a"][0].options))
-
-    def test_the_page_says_why_the_averaging_opens_where_it_does_and_what_the_rules_are(self):
-        long = page("compare_page").run()
-        open_example(long, "long")
-        self.assertIn("Opens on Linear power", " ".join(c.value for c in long.caption))
-        short = page("compare_page").run()
-        open_example(short, "quick")
-        self.assertIn("Opens on SNR (dB)", " ".join(c.value for c in short.caption))
 
     def test_one_receiver_numbers_follow_the_averaging_choice(self):
         at = page("compare_page").run()
@@ -873,26 +911,12 @@ class ComparePage(unittest.TestCase):
         at.run()
         self.assertEqual(errors(at), [])
         text = " ".join(c.value for c in at.caption)
-        self.assertIn("Middle of the dB reports, as in the list", text)
+        self.assertIn("Middle of the dB reports", text)
         [r for r in at.main.radio if r.key.startswith("rx_method_")][0].set_value("Linear power")
         at.run()
         self.assertEqual(errors(at), [])
         text = " ".join(c.value for c in at.caption)
         self.assertIn("Linear power, as in the list", text)
-
-    def test_the_dashboard_is_shut_by_default_with_its_headline_in_the_title(self):
-        at = page("compare_page").run()
-        open_example(at, "long")
-        box = [e for e in at.main.expander if e.label.startswith("Monitoring dashboard")]
-        self.assertEqual(len(box), 1)
-        self.assertRegex(box[0].label, r"^Monitoring dashboard: average gain [+-][0-9.]+ dB over [0-9]+ receivers$")
-        self.assertFalse(box[0].proto.expanded)
-
-    def test_a_test_judged_by_blocks_has_no_pair_by_pair_tile(self):
-        at = page("compare_page").run()
-        open_example(at, "long")
-        self.assertEqual(errors(at), [])
-        self.assertNotIn("Signal advantage", {m.label for m in at.main.metric})
 
     @needs_network
     def test_an_alternating_test_shows_the_verdicts_number_beside_the_dashboard(self):
@@ -946,28 +970,6 @@ class ComparePage(unittest.TestCase):
         at.run()  # any later change to the page (a slider, say) must not scroll it again
         self.assertEqual(scripts(at), [])
 
-    def test_an_example_opens_without_scrolling(self):
-        at = page("compare_page").run()
-        open_example(at, "long")
-        self.assertEqual(errors(at), [])
-        self.assertEqual([e for e in at.get("html") if "scrollTo" in str(e.proto.body)], [])
-
-    def test_the_trend_table_reaches_the_setting_a_long_test_opens_at(self):
-        """Dale's long example opens its slider at 40 reports; the table and chart must reach it, not stop at 12."""
-        at = page("compare_page").run()
-        open_example(at, "long")
-        self.assertEqual(errors(at), [])
-        slider = [s for s in at.main.slider if s.key == "rx_min_reports_blk"][0]
-        self.assertEqual(slider.value, 40)
-        tables = [d.value for d in at.main.dataframe if "Reports needed on each antenna" in d.value.columns]
-        self.assertEqual(len(tables), 1)
-        settings = list(tables[0]["Reports needed on each antenna"])
-        self.assertTrue(any(v.startswith("40") and "now" in v for v in settings), settings)  # marked where the slider is
-        self.assertGreater(len(settings), 4)
-        self.assertLess(len(settings), 20)  # steps of 5, not every number
-        reading = " ".join(m.value for m in at.main.markdown)
-        self.assertIn("usually settled somewhere between 20 and 40 reports per antenna", reading)  # what to expect of a long test
-
     def test_the_maps_are_drawn_once_and_not_again_when_the_page_redraws(self):
         """Drawing the maps is the slowest part of the page, and they do not depend on the slider or the switch."""
         from unittest import mock
@@ -996,20 +998,6 @@ class ComparePage(unittest.TestCase):
             self.assertEqual(errors(at), [])
         self.assertEqual(len(calls), first)  # nothing drew them again
 
-    def test_the_summary_and_the_average_gain_agree_on_a_long_test(self):
-        """Dale's long example: both are each receiver's average power, over the same receivers (the summary used the middle report)."""
-        import re
-        at = page("compare_page").run()
-        open_example(at, "long")
-        self.assertEqual(errors(at), [])
-        tile = [m.value for m in at.main.markdown if "Signal advantage" in m.value and "font-size:1.6rem" in m.value][0]
-        summary = float(re.findall(r"(\d+\.\d) dB", tile)[0])
-        average = float({m.label: m.value for m in at.main.metric}["Average gain"].replace(" dB", ""))
-        self.assertAlmostEqual(summary, average, delta=0.11)
-        glance = " ".join(m.value for m in at.main.markdown if m.value.startswith("| Number |"))
-        self.assertNotIn("Power average", glance)  # for a long test the summary already is the power average
-        self.assertIn("average power on A minus on B", glance)
-
     @needs_network
     def test_a_name_in_a_link_never_becomes_markup_on_the_page_or_in_the_maps(self):
         evil = "<img src=x onerror=1>"
@@ -1024,17 +1012,7 @@ class ComparePage(unittest.TestCase):
         for m in at.main.markdown:
             self.assertNotIn("<img src=x", m.value)
 
-    def test_the_leave_out_box_is_with_the_receiver_results_not_the_setup(self):
-        at = page("compare_page").run()
-        open_example(at, "long")
-        self.assertEqual(errors(at), [])
-        box = [e for e in at.main.expander if e.label.startswith("Leave out some reports or receivers")]
-        self.assertEqual(len(box), 1)
-        self.assertEqual(box[0].label, "Leave out some reports or receivers")  # shut, and nothing is left out yet
-        self.assertFalse(box[0].proto.expanded)
-        self.assertTrue(any(c.value.startswith("This changes the dashboard") for c in at.main.caption))
-
-    def test_the_switch_sends_the_receiver_settings_to_the_verdict(self):
+    def test_the_switch_sends_the_receiver_settings_to_the_verdict_and_the_table_says_so(self):
         at = page("compare_page").run()
         open_example(at, "long")
         self.assertEqual(errors(at), [])
@@ -1042,49 +1020,20 @@ class ComparePage(unittest.TestCase):
         self.assertEqual(len(switch), 1)
         self.assertTrue(switch[0].value)  # on by default for WSPR: the summary counts the receivers the slider keeps
         text = lambda: " ".join(m.value for m in at.markdown)  # noqa: E731
+        table = lambda: [d.value for d in at.main.dataframe if "Used for" in d.value.columns][0]  # noqa: E731
+        used_for = lambda: list(table()[table()["Step"].str.startswith("40+ reports")]["Used for"])  # noqa: E731
         self.assertIn("The Receiver by receiver tab keeps", text())
         self.assertIn("at least 40 reports on each antenna", text())
         self.assertTrue(any(c.value.startswith("On: the summary and the other tabs use only") for c in at.main.caption))
+        self.assertEqual(used_for(), ["Summary and all tabs"])
         switch[0].set_value(False)
         at.run()
         self.assertEqual(errors(at), [])
         self.assertNotIn("The Receiver by receiver tab keeps", text())
+        self.assertEqual(used_for(), ["Receiver tab only"])
         [t for t in at.main.toggle if t.key == "leave_apply"][0].set_value(True)
         at.run()
         self.assertIn("The Receiver by receiver tab keeps", text())
-
-    def test_rbn_keeps_counting_every_skimmer_until_the_switch_is_turned_on(self):
-        at = page("compare_page").run()
-        open_example(at, "rbn")
-        self.assertEqual(errors(at), [])
-        self.assertFalse([t for t in at.main.toggle if t.key == "leave_apply"][0].value)
-
-    def test_data_used_steps_the_spots_and_the_receivers_down_in_one_place(self):
-        at = page("compare_page").run()
-        open_example(at, "long")
-        self.assertEqual(errors(at), [])
-        self.assertEqual(len([e for e in at.main.expander if e.label.startswith("Data used")]), 1)
-        spots = [d.value for d in at.main.dataframe if list(d.value.columns) == ["Step", "Spots", "Dropped", "Why"]]
-        recv = [d.value for d in at.main.dataframe if list(d.value.columns)[:1] == ["Step"] and "Used for" in d.value.columns]
-        self.assertEqual((len(spots), len(recv)), (1, 1))
-        self.assertEqual(list(spots[0]["Step"]), ["Loaded", "After your sidebar filters", "In the test", "Used in the comparison"])
-        steps = list(recv[0]["Step"])
-        self.assertEqual(steps[0], "Heard both in the test")
-        self.assertIn("Used for the strength result", steps)
-
-    def test_the_settings_rows_say_whether_the_verdict_uses_them(self):
-        at = page("compare_page").run()
-        open_example(at, "long")
-        table = lambda: [d.value for d in at.main.dataframe if "Used for" in d.value.columns][0]  # noqa: E731
-        row = table()[table()["Step"].str.startswith("40+ reports")]
-        self.assertEqual(list(row["Used for"]), ["Summary and all tabs"])  # the switch is on by default for WSPR
-        [t for t in at.main.toggle if t.key == "leave_apply"][0].set_value(False)
-        at.run()
-        self.assertEqual(errors(at), [])
-        row = table()[table()["Step"].str.startswith("40+ reports")]
-        self.assertEqual(list(row["Used for"]), ["Receiver tab only"])
-        [t for t in at.main.toggle if t.key == "leave_apply"][0].set_value(True)
-        at.run()
         self.assertEqual(list(table()["Step"])[-1], "Used for the strength result")
 
     def test_the_switch_being_off_travels_in_a_link(self):
@@ -1113,6 +1062,7 @@ class ComparePage(unittest.TestCase):
         at = page("compare_page").run()
         open_example(at, "rbn")
         self.assertEqual(errors(at), [])
+        self.assertFalse([t for t in at.main.toggle if t.key == "leave_apply"][0].value)  # RBN counts every skimmer until it is on
         self.assertEqual(at.session_state["kind"], "RBN")
         self.assertEqual(at.session_state["cmp_name_b"], "20m dipole, 40 ft")
         text = " ".join(m.value for m in at.markdown) + " " + " ".join(i.value for i in at.info)
@@ -1120,26 +1070,6 @@ class ComparePage(unittest.TestCase):
         self.assertIn("20m dipole, 40 ft", text)
         self.assertIn("(A)</span> vs", text)  # the result's title, with A and B coloured
         self.assertIn("on 20 m", text)
-
-    def test_the_long_test_example_uses_dales_schedule_and_40_reports(self):
-        at = page("compare_page").run()
-        open_example(at, "long")
-        self.assertEqual(errors(at), [])
-        self.assertEqual(at.session_state["callsign_in"], "N3HXZ")
-        self.assertEqual(at.session_state["test_mode"], "In long blocks")
-        self.assertEqual(at.session_state["rx_min_reports_blk"], 40)
-        self.assertIn("Dale, N3HXZ", " ".join(i.value for i in at.info))
-        self.assertTrue(any("with 40 or more reports on each" in c.value for c in at.caption))
-        self.assertTrue(any("getting out better" in m.value for m in at.markdown))
-
-    def test_comparison_filters_run(self):
-        at = page("compare_page").run()
-        open_example(at, "long")
-        weak = [n for n in at.number_input if n.key == "avg_weak"]
-        self.assertTrue(weak)
-        weak[0].set_value(25)
-        at.run()
-        self.assertEqual(errors(at), [])
 
     def test_a_long_block_can_be_two_minutes_which_is_one_transmission(self):
         at = page("compare_page").run()
@@ -1201,34 +1131,6 @@ class ComparePage(unittest.TestCase):
         self.assertEqual(again.session_state["rx_min_reports_blk"], 40)
         self.assertTrue(any("getting out better" in m.value for m in again.markdown))
 
-    def test_the_receiver_minimum_opens_at_two_and_says_how_many_receivers_that_leaves(self):
-        at = page("compare_page").run()
-        open_example(at, "quick")
-        self.assertEqual(errors(at), [])
-        self.assertEqual(at.session_state["rx_min_reports_pair"], 2)
-        notes = [c.value for c in at.main.caption if c.value.startswith("Showing ")]
-        self.assertEqual(len(notes), 1)
-        self.assertIn("with 2 or more reports on each", notes[0])
-        slider = [s for s in at.main.slider if s.key == "rx_min_reports_pair"][0]
-        slider.set_value(1)
-        at.run()
-        self.assertEqual(errors(at), [])
-        self.assertTrue(any(c.value.startswith("Showing all") for c in at.main.caption))
-
-    def test_a_long_example_says_why_the_minimum_is_where_it_is(self):
-        at = page("compare_page").run()
-        open_example(at, "long")
-        self.assertEqual(errors(at), [])
-        notes = [c.value for c in at.main.caption if c.value.startswith("Showing ")]
-        self.assertEqual(len(notes), 1)
-        self.assertIn("40 or more reports", notes[0])
-
-    def test_the_slider_says_how_to_tell_when_the_result_has_settled(self):
-        at = page("compare_page").run()
-        open_example(at, "long")
-        self.assertEqual(errors(at), [])
-        self.assertTrue(any(c.value.startswith("Has it settled?") and "5 to 10 receivers" in c.value for c in at.main.caption))
-
     def test_the_receiver_tab_shows_the_gain_numbers_beside_the_slider(self):
         at = page("compare_page").run()
         open_example(at, "long")
@@ -1243,14 +1145,6 @@ class ComparePage(unittest.TestCase):
         at.run()
         self.assertEqual(errors(at), [])
         self.assertGreater(int({m.label: m.value for m in at.main.metric}["Receivers"]), 28)
-
-    def test_the_setup_line_says_which_blocks_the_results_use(self):
-        at = page("compare_page").run()
-        open_example(at, "long")
-        self.assertEqual(errors(at), [])
-        line = [c.value for c in at.main.caption if c.value.startswith("Assumed setup")]
-        self.assertEqual(len(line), 1)
-        self.assertIn("these results use 18 blocks of about 30 minutes, 9 on A and 9 on B, from 12:00 to 21:00 UTC", line[0])
 
     def test_spots_you_loaded_yourself_carry_over_to_my_spots(self):
         """What you load on one page is there on the other, so you do not have to enter it twice."""

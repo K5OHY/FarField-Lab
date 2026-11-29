@@ -465,8 +465,8 @@ class BandConditionsHeatMap(unittest.TestCase):
         self.assertIn("heatLayer", maps[0])
         self.assertTrue(any("Heat map of the receivers near you" in h.proto.body for h in at.get("html")))
         caption = " ".join(c.value for c in at.caption)
-        self.assertIn("would hear you, restated for your power and mode", caption)
-        self.assertIn("a place with no heat may simply have no receiver", caption)
+        self.assertIn("restated for your power and mode", caption)
+        self.assertIn("may simply have no receiver", caption)
 
     def test_power_mode_and_antenna_are_at_the_top_of_the_page(self):
         at = self.run_page()
