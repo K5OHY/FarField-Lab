@@ -190,13 +190,15 @@ def short_highlights(result, power_w, mode, margin_db, units="mi", window_min=60
         out.append(("DX likely: " + ", ".join(f"{b} {_where(r)}" for b, r, _ in good[:4]),
                     f"Best: {good[0][0]} to {_where(good[0][1])}, {result['chance'].at[good[0][0], good[0][1]]:.0%} of "
                     f"{int(result['regions_n'].at[good[0][0], good[0][1]])} receivers."))
+    elif solid:                    # a region with enough receivers comes before the thin hints, as the top card's "DX evidence good" does
+        band, region, _ = max(solid, key=lambda c: c[2])
+        hinted = (" Only hints beyond that, from 1 or 2 receivers each (" + ", ".join(f"{b} {_where(r)}" for b, r, _ in hints[:3]) + ")."
+                  if hints else "")
+        out.append((f"DX is hard at {power_w:g} W {mode}", f"Best chance is {band} to {_where(region)}, needing about "
+                    f"{_watts(float(need.at[band, region]))}.{hinted}"))
     elif hints:
         out.append(("No solid DX yet", "Only hints, from 1 or 2 receivers each (" + ", ".join(
             f"{b} {_where(r)}" for b, r, _ in hints[:3]) + "). Expect a hard contact."))
-    elif solid:
-        band, region, _ = max(solid, key=lambda c: c[2])
-        out.append((f"DX is hard at {power_w:g} W {mode}", f"Best chance is {band} to {_where(region)}, needing about "
-                    f"{_watts(float(need.at[band, region]))}."))
     else:
         out.append(("No DX paths yet", "Check again later or widen the area."))
     if len(dx):
@@ -240,15 +242,18 @@ def headline(result, power_w, mode, margin_db, units="mi", window_min=60):
         if hints:
             lines.append("Thin evidence (1 or 2 receivers, so only a hint): "
                          + ", ".join(f"{b} to {_where(r)}" for b, r, m in hints[:4]) + ".")
+    elif solid:                    # a region with enough receivers comes before the thin hints, as the top card does
+        band, region, m = max(solid, key=lambda c: c[2])
+        lines.append(f"🌍 **DX is hard at {power_w:g} W {mode} right now.** The best chance is {band} to {_where(region)}, "
+                     f"which would need about {_watts(float(need.at[band, region]))}.")
+        if hints:
+            lines.append("Thin evidence (1 or 2 receivers, so only a hint): "
+                         + ", ".join(f"{b} to {_where(r)}" for b, r, m in hints[:4]) + ".")
     elif hints:
         lines.append(f"🌍 **DX shows only thin evidence right now:** "
                      + ", ".join(f"{b} to {_where(r)}" for b, r, m in hints[:4])
                      + ". Each rests on 1 or 2 receivers, and in a week of checks only about 4 in 10 such regions were really "
                      "spotted, so treat these as hints.")
-    elif solid:
-        band, region, m = max(solid, key=lambda c: c[2])
-        lines.append(f"🌍 **DX is hard at {power_w:g} W {mode} right now.** The best chance is {band} to {_where(region)}, "
-                     f"which would need about {_watts(float(need.at[band, region]))}.")
     elif cells:
         lines.append(f"🌍 **DX is hard at {power_w:g} W {mode} right now.** The only receivers outside North America that heard "
                      "the stations near you are 1 or 2 per region, too few to say how much power would be needed.")

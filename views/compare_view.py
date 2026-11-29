@@ -632,11 +632,15 @@ def _sector_detail(shared, adv, label, width_deg, names, noun):
 
 
 def _shared_counts_note(an, noun):
-    """Why 'heard both' and 'compared' are different numbers: pairing, and counting one place once."""
+    """Why 'heard both' and 'compared' are different numbers: the Receiver by receiver settings, then pairing, each step named with its own count."""
     both, every, n = an["reach"]["both"], len(an["shared_all"]), an["strength"]["n"]
+    cut = an.get("leave_out")
+    kept = cut["kept"] if cut and 0 < cut["kept"] < both else None
     text = f"**{both} {noun}s heard both sides in the comparison.**"
-    if an["paired"] and every != both:
-        text += (f" {every} of them heard both in the same pair of neighbouring transmissions, which is what the strength "
+    if kept:
+        text += f" The Receiver by receiver settings keep {kept} of them."
+    if an["paired"] and every != (kept or both):
+        text += (f" {every} of {'those' if kept else 'them'} heard both in the same pair of neighbouring transmissions, which is what the strength "
                  "comparison needs.")
     if n != both:
         text += f" The strength result rests on {n}."
@@ -817,7 +821,7 @@ def _glance_rows(an, names, noun, glance, pm):
     s, rows = an["strength"], []
     if s["n"]:
         how = (f"Pair by pair: at each {noun}, only an A transmission and the B one right after it count. Averaged over the "
-               f"{s['n']} {noun}s that heard both." if an["paired"] else
+               f"{s['n']} {noun}s that heard both in the same pair." if an["paired"] else
                f"Each {noun}'s average power on A minus on B (a long test gives each {noun} many reports), averaged over the "
                f"{s['n']} {noun}s that heard both.")
         rows.append(("**Signal advantage** (the summary's number)", _lead_text(names, s["mean"]), how))
@@ -1507,11 +1511,12 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
 
         if leave_out and an["leave_out"]["kept"] < an["leave_out"]["total"]:
             cut = an["leave_out"]
+            pair_note = (f" {an['strength']['n']} of those heard both in the same pair of neighbouring transmissions, which the strength comparison needs, "
+                         f"so the strength figures rest on {an['strength']['n']}." if an["paired"] and an["strength"]["n"] < cut["kept"] else "")
             verdict["caveats"].append(
-                f"The strength figures count only {cut['kept']} of the {cut['total']} {noun}s that heard both, as set on the "
-                f"Receiver by receiver tab: " + "; ".join(
+                f"The Receiver by receiver tab keeps {cut['kept']} of the {cut['total']} {noun}s that heard both: " + "; ".join(
                     ([f"at least {applied_min} reports on each antenna"] if applied_min > 1 else []) + ([leave_text] if leave_text else []))
-                + f". How many {noun}s heard each side is not changed.")
+                + f".{pair_note} How many {noun}s heard each side is not changed.")
 
         other_row = None
         if other is not None:
@@ -1522,12 +1527,13 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                         else _range_text(names, x["lo"], x["hi"]))
                 return f"{_lead_text(names, x['mean'])} (95% range {span})"
             if leave_out:
-                verdict["caveats"].append(f"On all {so['n']} {noun}s that heard both it is {counting(so)}; the extra {noun}s were heard "
-                                          f"only once or twice, so they swing more.")
+                in_pair = " in the same pair" if an["paired"] else ""
+                extra = (f"the extra {noun}s had fewer than {applied_min} reports on at least one antenna, so they swing more" if applied_min > 1 and not leave_text
+                         else f"the extra {noun}s are the ones those settings leave out")
+                verdict["caveats"].append(f"On all {so['n']} {noun}s that heard both{in_pair} it is {counting(so)}; {extra}.")
                 other_row = (f"**Signal advantage, all {noun}s**", _lead_text(names, so["mean"]),
-                             f"The same figure on all {so['n']} {noun}s that heard both, instead of the {sa['n']} the Receiver by "
-                             "receiver settings keep, which this summary uses. The extra ones were heard only once or twice, so they "
-                             "swing more.")
+                             f"The same figure on all {so['n']} {noun}s that heard both{in_pair}, instead of the {sa['n']} the Receiver by "
+                             f"receiver settings keep, which this summary uses. {extra[0].upper()}{extra[1:]}.")
             else:
                 verdict["caveats"].append(
                     f"On the {so['n']} {noun}s the slider keeps ({m_o} or more reports on each antenna) it is {counting(so)}. Turn on "

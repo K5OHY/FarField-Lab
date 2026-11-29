@@ -1042,16 +1042,16 @@ class ComparePage(unittest.TestCase):
         self.assertEqual(len(switch), 1)
         self.assertTrue(switch[0].value)  # on by default for WSPR: the summary counts the receivers the slider keeps
         text = lambda: " ".join(m.value for m in at.markdown)  # noqa: E731
-        self.assertIn("The strength figures count only", text())
+        self.assertIn("The Receiver by receiver tab keeps", text())
         self.assertIn("at least 40 reports on each antenna", text())
         self.assertTrue(any(c.value.startswith("On: the summary and the other tabs use only") for c in at.main.caption))
         switch[0].set_value(False)
         at.run()
         self.assertEqual(errors(at), [])
-        self.assertNotIn("The strength figures count only", text())
+        self.assertNotIn("The Receiver by receiver tab keeps", text())
         [t for t in at.main.toggle if t.key == "leave_apply"][0].set_value(True)
         at.run()
-        self.assertIn("The strength figures count only", text())
+        self.assertIn("The Receiver by receiver tab keeps", text())
 
     def test_rbn_keeps_counting_every_skimmer_until_the_switch_is_turned_on(self):
         at = page("compare_page").run()

@@ -178,5 +178,79 @@ class AMapOfNobodyDoesNotBreakThePage(unittest.TestCase):
                 self.assertIn(column, worked.columns)
 
 
+class TheSkimmerCardCountsAsTheText(unittest.TestCase):
+    def test_a_station_with_several_receivers_is_one_skimmer_on_the_my_spots_card(self):
+        from maps import compute_stats
+        spots = pd.DataFrame({"spotter": ["W3LPL", "W3LPL-2", "DL1AAA-1", "K9XYZ"], "snr": [10.0] * 4})
+        self.assertEqual(compute_stats(spots, {}, (32.0, -97.0))["skimmers"], 3)
+
+
+class BandConditionsSaysOneThingAboutDx(unittest.TestCase):
+    """A region with enough receivers (which makes the top card say 'DX evidence good') is never followed by 'No solid DX yet' in the highlights."""
+
+    def result(self):
+        bands = pd.DataFrame({"Trend": ["steady", "steady"], "Status": ["Local", "Quiet"]}, index=["20m", "15m"])
+        grid = lambda v: pd.DataFrame({"Asia": [v, v], "Europe": [v, v]}, index=["20m", "15m"])
+        return {"regions": grid(-5.0), "regions_n": pd.DataFrame({"Asia": [8, 0], "Europe": [0, 2]}, index=["20m", "15m"]), "power_needed": grid(40.0),
+                "chance": pd.DataFrame({"Asia": [0.3, 0.0], "Europe": [0.0, 1.0]}, index=["20m", "15m"]), "bands": bands,
+                "dx": pd.DataFrame(columns=["rx", "region", "km", "band"]), "receivers": pd.DataFrame({"rx": [f"JA{i}AAA" for i in range(8)], "region": ["Asia"] * 8})}
+
+    def test_a_solid_region_comes_before_the_hints(self):
+        import conditions as cond
+        from views import conditions_view
+        result = self.result()
+        cells, solid, good, hints = cond._dx_cells(result)
+        self.assertEqual((len(solid), len(good), len(hints)), (1, 0, 1))                     # 20m Asia is solid but unlikely; 15m Europe is a 2-receiver hint
+        self.assertEqual(conditions_view._dx_badge(result, "mi", 1.6)[0], "DX evidence good")
+        heads = [h for h, _ in cond.short_highlights(result, 5, "CW", 0)]
+        self.assertNotIn("No solid DX yet", heads)
+        self.assertTrue(heads[0].startswith("DX is hard at 5 W CW"), heads)
+        self.assertIn("Only hints beyond that", cond.short_highlights(result, 5, "CW", 0)[0][1])
+        lines = cond.headline(result, 5, "CW", 0)
+        self.assertTrue(lines[0].startswith("🌍 **DX is hard at 5 W CW"), lines[0])
+        self.assertTrue(any(l.startswith("Thin evidence") for l in lines))
+
+
+class TheMapAndTheHighlightsPlaceAStationAlike(unittest.TestCase):
+    def test_a_station_abroad_in_a_log_with_no_country_is_placed_from_the_callbook_answer(self):
+        import data_sources as ds
+        dx = {"JH1OCC": {"lat": 36.045185, "lon": 140.588943, "source": "home", "where": "QM06HB"},
+              "HI7S": {"lat": 18.46, "lon": -69.31, "source": "area", "where": "San Pedro de Macoris"}}
+        with mock.patch.object(ds, "_found", side_effect=AssertionError("looked up again")):
+            places = ds.load_contact_places([("JH1OCC", "", ""), ("HI7S", "", "")], None, dx_places=dx)
+        self.assertEqual(tuple(places.loc["JH1OCC", ["lat", "lon"]]), (36.5, 141.0))           # the centre of its 4 character grid, as the highlights use
+        self.assertEqual(tuple(places.loc["HI7S", ["lat", "lon"]]), (18.46, -69.31))
+
+    def test_every_example_log_puts_a_station_abroad_at_the_same_place_on_the_map_and_in_the_highlights(self):
+        import frozen_data as fd
+        import log_examples
+        from rbn_data import maidenhead_to_latlon
+        for key in [c["key"] for c in log_examples.manifest()]:
+            saved = fd._lookups(key)
+            if "dx_places" not in saved or "places" not in saved:
+                continue
+            places, dx = fd._dec(saved["places"][0][1]), fd._dec(saved["dx_places"][0][1])
+            log = lc.parse_adif((fd.DIR / f"{key}.adi").read_bytes())
+            log.attrs["call_places"] = dx
+            where = lc.contact_places(log, maidenhead_to_latlon(log["my_grid"].iloc[0][:6])).drop_duplicates("call").set_index("call")
+            for call in dx:
+                if call in places.index:
+                    self.assertAlmostEqual(where.at[call, "c_lat"], places.at[call, "lat"], places=2, msg=(key, call))
+                    self.assertAlmostEqual(where.at[call, "c_lon"], places.at[call, "lon"], places=2, msg=(key, call))
+
+
+class CompareNamesEachCountItGives(unittest.TestCase):
+    def test_the_counts_note_says_what_the_settings_keep_and_what_was_paired(self):
+        from views import compare_view
+        an = {"reach": {"both": 189}, "shared_all": pd.DataFrame(index=range(158)), "strength": {"n": 158}, "paired": True,
+              "leave_out": {"kept": 160, "total": 189}}
+        text = compare_view._shared_counts_note(an, "receiver")
+        self.assertIn("**189 receivers heard both sides in the comparison.**", text)
+        self.assertIn("settings keep 160 of them", text)
+        self.assertIn("158 of those heard both in the same pair", text)
+        an["leave_out"] = None
+        self.assertIn("158 of them heard both in the same pair", compare_view._shared_counts_note(an, "receiver"))
+
+
 if __name__ == "__main__":
     unittest.main()

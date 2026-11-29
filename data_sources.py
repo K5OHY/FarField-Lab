@@ -512,7 +512,8 @@ def load_contact_places(rows, skimmers, progress=None, workers=6, grids=None, dx
     (call, state, country). Exact answers are shown at the centre of the 4 character grid square, a miss falls back to the centre of
     the state in the log, and a call that cannot be placed at all is left out. Stations the log puts outside North America are placed at
     the centre of their country without a lookup. `grids` maps a call to the grid square the log gives it: such a contact is placed from that, with no
-    lookup at all. `dx_places` is callbook.load_places' answer for the stations outside North America, and `ref_grids` maps a call to the (grid, 'park' or 'summit') of the park or summit the log says it was at, which places it there (not at its own grid). A few lookups run at once; `progress(done, total)` is called as they finish."""
+    lookup at all. `dx_places` is callbook.load_places' answer for the stations outside North America (a station in it is placed from it even when the log gives no
+    country, so the map puts it where the log's highlights do), and `ref_grids` maps a call to the (grid, 'park' or 'summit') of the park or summit the log says it was at, which places it there (not at its own grid). A few lookups run at once; `progress(done, total)` is called as they finish."""
     from concurrent.futures import ThreadPoolExecutor, as_completed
     done, out = 0, {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -522,8 +523,8 @@ def load_contact_places(rows, skimmers, progress=None, workers=6, grids=None, dx
             if from_log:
                 out[call] = from_log
                 done += 1
-            elif country in _NORTH_AMERICA:
-                futures[pool.submit(_found, call, skimmers)] = (call, state, country)
+            elif country in _NORTH_AMERICA and call not in (dx_places or {}):    # a log with no COUNTRY field: a station its callsign puts abroad is in `dx_places`,
+                futures[pool.submit(_found, call, skimmers)] = (call, state, country)      # and is placed from that, as the highlights place it, not looked up again
             else:
                 placed = _place_without_lookup(call, state, country, dx_places)
                 if placed:
