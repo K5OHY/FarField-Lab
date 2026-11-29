@@ -210,7 +210,7 @@ GUIDES = {
                "reports on a band means nothing was heard, not that the band is closed. Reports arrive a few minutes late."),
     "log": dict(
         purpose="What happened in this session, and who heard you? Upload your log (a POTA or SOTA activation works too) and see it beside "
-                "the skimmers and WSPR stations that reported you. Three sources are used: your log says who you worked, WSPR near you shows which paths "
+                "your RBN reports and the WSPR activity near you. Three sources are used: your log says who you worked, WSPR near you shows which paths "
                 "were reported, and RBN shows which skimmers decoded your CW.",
         steps=["Set your power first. This page does not read it from the log, and the work starts as soon as a log is loaded.",
                "Upload your ADIF log (most logging programs can export one) and check the callsign and grid square taken from it.",
@@ -236,7 +236,7 @@ QUICK = [
          steps=["Type your callsign and pick a day. Use RBN for CW or WSPR for a WSPR transmitter.", "Click **Load spots**.", "Look at the map and the band buttons above it. Click a station's dot to see its SNR over time, band by band."],
          note="No data handy? Click **Try an example** on that page."),
     dict(key="compare", goal="Compare two antennas", icon=":material/balance:", page="Compare antennas",
-         need="Reports from a test where you switched between two antennas. A WSPR transmitter is the recommended test; RBN is a quick check for CW.",
+         need="Reports from a test where you switched between two antennas. WSPR is the recommended test; RBN is a quick check for CW.",
          steps=["Load the spots from your test.", "Say how you switched, and check which antenna is A and which is B.", "Read the **Summary** card."],
          note="Real example tests open from the page, so you can see a result first."),
     dict(key="conditions", goal="Check which bands are open", icon=":material/public:", page="Band conditions",

@@ -10,7 +10,7 @@ It was made with POTA and SOTA activations in mind, and it works for any ADIF lo
 
 ## Before you begin
 
-- **An ADIF file** (.adi or .adif) exported from your logging program, up to 5 MB. Each contact needs a call, date, time and band. Or skip this and open an example: no file needed.
+- **An ADIF file** (.adi or .adif) exported from your logging program, up to 5 MB. **Up to 4 days of contacts are compared with RBN**; for a longer log, export a shorter stretch. Each contact needs a call, date, time and band. Or skip this and open an example: no file needed.
 - **The power you used, in watts.** The page does not read it from the log, and it uses one power for the whole log. Set it first: the work starts as soon as a log is loaded, and changing it later starts the calculations again.
 - **You do not need a WSPR transmitter.** The WSPR evidence on this page comes from other stations' transmissions near your operating location.
 
@@ -38,13 +38,14 @@ To try another log or example, click **Clear this log and start over**.
 
 Open the **Bush House** example. **Look for:** the station that worked all five bands. *Who followed you* shows the stations that worked you on more than one band (some call them multiband hunters). Then pick a band under the two maps and compare the skimmers that spotted you with the stations you worked.
 
-The page runs top to bottom in four parts:
+The page runs top to bottom in five parts:
 
 | Part | What is in it |
 |---|---|
 | **Session overview** | The park or summit card, who followed you, highlights, how fast the contacts came in. |
 | **Who heard you** | Your session chart, a map of the skimmers that spotted you beside a map of the stations you worked, and *Where RBN heard you* in numbers. |
 | **Openings and reach** | Where nearby WSPR showed a path, your contacts against it, and the space weather around your session. |
+| **Signal comparison** | How the reports you gave and got compare, and how the skimmers heard you against the WSPR stations near you. |
 | **Reference** | The long lists, folded away. |
 
 A contact in your log shows the path worked. A skimmer spot or a nearby WSPR path is evidence the band was open toward that place. A band with no reports does not mean the band was closed: nobody may have been listening there.

@@ -42,7 +42,7 @@ For a long test with one antenna for 30 minutes or an hour at a time, or for a q
 Open the first example (a 40m loop against a 20m dipole, 12 transmissions on 20m). The Summary says the dipole was stronger by **4.8 dB** (95% range 3.9 to 5.8 dB), measured at 158 receivers, and it won all 6 rounds. Read it like this:
 
 - **How much:** the number and its range. Here the whole range is above zero, so the dipole really was stronger in this test. A range that crosses zero means too close to call.
-- **How many receivers:** 189 receivers heard both antennas, and 158 of them were compared. The rest heard an antenna only once or twice, so they swing more. A handful of receivers can mislead; a hundred or more give the number weight.
+- **How many receivers:** 189 receivers heard both antennas. The slider kept 160 of them (at least 2 reports on each antenna), and 158 of those heard both in the same pair of transmissions, so 158 were compared. A handful of receivers can mislead; a hundred or more give the number weight.
 - **How consistent:** the dipole won 6 of 6 rounds (an A transmission and the B one after it). An antenna that wins only some rounds points to changing conditions.
 - **What it covers:** this test and the paths it sampled (here toward N, NE, E and NW). It does not mean the dipole is better in every direction or in every condition. Repeat the test on another day.
 
@@ -94,18 +94,26 @@ The app asks WSPR or RBN sources for spots of your callsign (or callsigns), and 
 
 ## Reference: what every part of the page shows
 
+<details>
+<summary><b>Compare two antennas: the first version of this guide, with a worked example</b></summary>
+
 ### Compare two antennas
 
 Open **Compare antennas** in the menu. It shows three steps: load your spots, say how you switched, and read the result. What you load on **My spots** is already there, and the other way round. Name your antennas under *Name your antennas* if you like.
 
 **For your first test:** use the same transmitter, band and power. Run at least 8 to 12 transmissions, though 16 to 28 is better, switching between transmissions in A, B, B, A order (each antenna gets the same mix of earlier and later turns, so a steady change in the band cancels out). Note the start time, wait about five minutes after the last transmission, then load the spots. Repeat on another day before you trust the result. Shorter tests can be analysed, down to 4 transmissions, but may be inconclusive. More data narrows the uncertainty, and a long test also shows how changing band conditions affect the result. You can also switch after a set time, for example every 10 to 30 minutes (see *How do I run a long-block test?* below). The page tells you how small a difference your number of transmissions can reliably show.
 
-**Reading a result, for example.** In the real example test (a 40m loop against a 20m dipole, 12 transmissions on 20m), the summary says the dipole was stronger by **4.8 dB** (95% range 3.9 to 5.8 dB) at the 158 receivers compared (189 heard both antennas; the rest heard one only once or twice, so they swing more), and it won all 6 rounds. Read it like this:
+**Reading a result, for example.** In the real example test (a 40m loop against a 20m dipole, 12 transmissions on 20m), the summary says the dipole was stronger by **4.8 dB** (95% range 3.9 to 5.8 dB) at the 158 receivers compared (189 heard both antennas; the slider kept 160, and 158 of those heard both in the same pair), and it won all 6 rounds. Read it like this:
 
 - **How much:** the number and its range. Here the whole range is above zero, so the dipole really was stronger in this test. A range that crosses zero means too close to call.
 - **How many receivers:** 158 gives the number weight. A handful of receivers can mislead.
 - **How consistent:** the dipole won 6 of 6 rounds. An antenna that wins only some rounds points to changing conditions.
 - **What it covers:** this test and the paths it sampled (here toward N, NE, E and NW). It does not mean the dipole is better in every direction or in every condition. Check the direction tab, and repeat the test on another day.
+
+</details>
+
+<details>
+<summary><b>Recommended WSPR setup, step by step</b></summary>
 
 ### Recommended WSPR setup
 
@@ -122,6 +130,8 @@ The numbered steps below are for the **After every transmission** option. For **
 
 For **After every transmission**, use an even number of transmissions: an odd one has no partner and is left out. (In long blocks nothing is paired, so this does not apply.)
 
+</details>
+
 <details>
 <summary><b>How do I run a long-block test?</b></summary>
 
@@ -129,15 +139,25 @@ For **After every transmission**, use an even number of transmissions: an odd on
 
 </details>
 
+<details>
+<summary><b>A quick CW check with RBN</b></summary>
+
 ### With RBN
 
 Call CQ with the first antenna on one frequency, then with the other antenna on a nearby frequency, back to back (a minute or two apart). Under **How to get them**, choose **Download a day** for a finished day (today too when live spots are available) or paste the spots from reversebeacon.net, then click **Load spots**. The two biggest frequency groups become A and B; change them with the dropdowns, then click **This matches what I did: show the result**. Skimmers report slightly different frequencies for the same signal, so spots closer than 0.5 kHz count as one (it looks closer if your two tests are nearer than that). RBN is compared by frequency only, because skimmers report a spot a minute or more after you send, which is too blurry to separate A and B by the clock.
 
 Send plenty of CQs on each side, at the same power and speed (or enter the power under **Power**).
 
+</details>
+
+<details>
+<summary><b>A different way to test: WSPRadar</b></summary>
+
 ### A different way to test: WSPRadar
 
 FarField Lab compares two antennas one after the other: one transmitter, an A/B switch, and the same receivers hearing both. If you can send both antennas at the same time, on two transmitters in the same WSPR cycle, [WSPRadar](https://www.wspradar.org/) by Markus (DL1MKS) is built for that: synchronized, same-cycle benchmarking, with its own method and documentation. The two go about the same job in different ways, so use whichever suits your equipment.
+
+</details>
 
 <details>
 <summary><b>What happens to each receiver, and why are some left out?</b></summary>
@@ -161,7 +181,7 @@ The picture follows five receivers through one A transmission and the B transmis
 
 **Where the slider opens.** On a short test with alternating transmissions it opens at the lowest setting where one more step moves the average gain, and the summary's pair-by-pair figure, by less than 0.25 dB, with at least 30 receivers left. If nothing settles it opens at 2. On a long-blocks test it opens at 20 reports (Dale's method), falling back to 10, 5 or 2 when too few receivers remain. The table *How the result changes as the slider rises*, in the dashboard, shows every setting for a test of up to about 40 transmissions (steps of 5 for a longer one), so you can see for yourself where it settles. The numbers can keep rising as the slider goes up: the receivers dropped first are the weak, far ones, where reports near WSPR's floor are partly missing, which squeezes the gap toward zero.
 
-**The summary and the slider.** For WSPR tests the summary uses the receivers the slider keeps, so the headline and the dashboard count the same receivers. Turn off *Use these settings for the summary and the other tabs too* to make the summary count every receiver that heard both antennas. Either way a line under the summary gives the other number, and *Numbers at a glance* gives both with the reason they differ: the extra receivers were heard only once or twice, so they swing more. RBN tests keep counting every skimmer.
+**The summary and the slider.** For WSPR tests the summary uses the receivers the slider keeps, so the headline and the dashboard count the same receivers. Turn off *Use these settings for the summary and the other tabs too* to make the summary count every receiver that heard both antennas. Either way a line under the summary gives the other number, and *Numbers at a glance* gives both with the reason they differ: the extra receivers had fewer reports than the slider asks for (2 on the short example, 40 on the long one), so they swing more. RBN tests keep counting every skimmer.
 
 **Has it settled?** Raise the slider one step at a time and watch the average, biggest and smallest gain at the top of the tab. When they stop moving, the result has settled (it has *converged*) and you can trust it more. If they keep moving, the test is too short or too few receivers heard it. Keep at least 5 to 10 receivers: with fewer, a handful of stations decide the answer, and it can look settled only because almost nothing is left. The **Data used** box on the Result tab shows how many receivers each setting leaves.
 

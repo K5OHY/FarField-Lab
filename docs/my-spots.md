@@ -32,7 +32,7 @@ If you were portable, type the place you operated from in **Grid square (optiona
 
 - **The map.** A line from you to every station that decoded you, coloured by band. Each station is a dot, coloured and sized by SNR. The farthest one is circled. Click a dot to see its SNR over time, band by band.
 - **The two tabs.** **Map & direction** has the map, a compass chart of which directions you were decoded in, a world view from your station and a sortable spot table. **Session report** covers the whole day across every band: when you were decoded on each band, a band-by-hour grid, a scorecard, and how many stations decoded you in each region.
-- **What to look for.** The farthest station and its band, which bands were decoded at all, and in the Session report, when each band opened and closed.
+- **What to look for.** The farthest station and its band, which bands were decoded at all, and in the Session report, when you were first and last reported on each band.
 
 The Session report counts the time you were *decoded*, not the time you were on the air, because a spot only exists when a receiver decoded you.
 
