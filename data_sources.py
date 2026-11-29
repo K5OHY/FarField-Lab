@@ -17,7 +17,7 @@ import frozen_data
 from conditions import fetch_nearby
 from log_check import LISTENING_SLOT, _NORTH_AMERICA, finish_place, listening_day, listening_from_zip, listening_rows, listening_table
 from wspr_data import HEADERS
-from rbn_data import country_location, get_band, load_skimmers, lookup_callsign_location, maidenhead_to_latlon, refresh_skimmer_cache
+from rbn_data import add_callbook_places, country_location, get_band, load_skimmers, lookup_callsign_location, maidenhead_to_latlon, refresh_skimmer_cache
 from wspr_data import clean_callsign, fetch_listening, fetch_wspr_spots, grid_from_spots, latest_tx_grid
 
 
@@ -146,6 +146,13 @@ def skimmer_data():
     long-running server keeps itself up to date. Returns (skimmers, status message)."""
     _, msg = refresh_skimmer_cache()
     return load_skimmers(), msg
+
+
+def place_old_skimmers(skimmers, spotters):
+    """Places the skimmers that heard you and are on no skimmer list (they have left RBN since) at their callbook home grid square, changing `skimmers` in
+    place, and returns {spotter: (grid, source)} for them. The first time takes a few seconds; the answers are kept, so a page drawn again does not wait."""
+    with st.spinner("Looking up skimmers that are no longer on RBN's list…"):
+        return add_callbook_places(skimmers, spotters)
 
 
 def find_home(callsign, grid_override, skimmers, spot_grid=None):

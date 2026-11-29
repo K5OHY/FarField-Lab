@@ -103,7 +103,7 @@ WSPR differs from RBN in a few ways: SNR is mostly negative (about -30 to +5 dB)
 4. [HamQTH](https://www.hamqth.com)'s callbook, for any callsign: its grid square, or else its call area (the page says that one is approximate).
 5. The centre of your callsign's country, as a last resort. The page warns you, because that can be hundreds of km off.
 
-Stations are placed from the RBN skimmer list (HamQTH's copy fills any gaps) and, for WSPR, from the grid in each receiver's own spots.
+Stations are placed from the RBN skimmer list (HamQTH's copy fills any gaps) and, for WSPR, from the grid in each receiver's own spots. A skimmer that has left RBN since (common on older days) is shown at its callbook home grid square, and the note under the map names it. One that no callbook places is left off the map, and the note names it too.
 
 ### Sharing a view
 

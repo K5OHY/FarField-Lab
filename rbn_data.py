@@ -8,7 +8,9 @@ Run `python rbn_data.py` to force a skimmer refresh from the command line.
 """
 import hashlib
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pandas as pd
@@ -320,6 +322,100 @@ def lookup_callsign_location(callsign, skimmers=None):
         return lat, lon, None, f"center of {country} (approximate - enter a grid for accuracy)"
 
     return None
+
+
+# ------------------------------------------------------------------ skimmers no list has: their callbook home
+
+CALLBOOK_SKIMMERS_FILE = Path(__file__).with_name("skimmer_callbook.csv")
+CALLBOOK_FOUND_DAYS = 180     # a skimmer placed from a callbook is asked about again after this long (an operator can move)
+CALLBOOK_MISSING_DAYS = 7     # one no callbook placed is asked about again after this long (a service may only have been down)
+CALLBOOK_WORKERS = 8
+_callbook_lock = threading.Lock()
+_callbook_memory = {}         # {callsign: (place or None, when asked)}, read from the file once
+_callbook_read = []
+
+
+def _skimmer_base(spotter):
+    """The callsign to look a skimmer up by: 'DK1MAX' for 'DK1MAX-2', 'KW7MM' for 'KW7MM/7'; None for a prefix form such as 'F/W6ELA', a station abroad."""
+    name = str(spotter).strip().upper().split("-")[0]
+    head, slash, tail = name.partition("/")
+    if not slash:
+        return name or None
+    if tail and len(head) > len(tail) and any(c.isdigit() for c in head) and any(c.isalpha() for c in head):
+        return head
+    return None
+
+
+def _callbook_home(base):
+    """(lat, lon, grid, source) for a callsign's home grid square in a callbook, or None. Only a grid square counts: a call area or a country's centre would put a
+    skimmer where it is not. The place is the centre of the grid square (6 characters at most), never a street."""
+    steps = (_fcc_location, _hamdb_location, _hamqth_location) if _US_CALL.match(base) else (_hamqth_location, _hamdb_location)
+    for step in steps:
+        try:
+            found = step(base)
+            grid = str((found and found[2]) or "").strip()[:6]
+            if GRID_RE.match(grid):
+                lat, lon = maidenhead_to_latlon(grid)
+                return lat, lon, grid, found[3]
+        except Exception:
+            continue
+    return None
+
+
+def _callbook_saved():
+    """The remembered answers, read from skimmer_callbook.csv the first time."""
+    if not _callbook_read:
+        _callbook_read.append(True)
+        try:
+            for r in pd.read_csv(CALLBOOK_SKIMMERS_FILE, dtype={"callsign": str, "grid": str, "source": str}).itertuples():
+                place = (float(r.latitude), float(r.longitude), r.grid, r.source) if pd.notna(r.latitude) else None
+                _callbook_memory[r.callsign] = (place, float(r.checked))
+        except Exception:
+            pass
+    return _callbook_memory
+
+
+def _callbook_save():
+    rows = [(call, *(place or (None, None, None, None)), when) for call, (place, when) in sorted(_callbook_memory.items())]
+    try:
+        temp = CALLBOOK_SKIMMERS_FILE.with_suffix(".tmp")
+        pd.DataFrame(rows, columns=["callsign", "latitude", "longitude", "grid", "source", "checked"]).to_csv(temp, index=False)
+        temp.replace(CALLBOOK_SKIMMERS_FILE)
+    except OSError:
+        pass                  # the answers are still remembered while the app runs
+
+
+def add_callbook_places(skimmers, spotters):
+    """Places the skimmers in `spotters` that the skimmer lists in `skimmers` have no place for at the home grid square their callsign has in a callbook (the FCC,
+    HamDB or HamQTH). A skimmer that has left RBN drops off the lists, so an older day's spots have some. `skimmers` is changed in place, and the skimmers placed
+    this way are returned as {spotter: (grid, source)}. Each callsign is asked about once and the answer kept in skimmer_callbook.csv, so a page drawn again does
+    not wait for it. A skimmer no callbook places stays without a place."""
+    from compare_stats import locate
+    todo = {}
+    for spotter in dict.fromkeys(str(s) for s in spotters):
+        base = _skimmer_base(spotter)
+        if base and locate(spotter, skimmers) is None:
+            todo.setdefault(base, []).append(spotter)
+    if not todo:
+        return {}
+    now = time.time()
+    with _callbook_lock:
+        saved = _callbook_saved()
+        ask = [b for b in todo if b not in saved or now - saved[b][1] > (CALLBOOK_FOUND_DAYS if saved[b][0] else CALLBOOK_MISSING_DAYS) * 86400]
+    if ask:
+        with ThreadPoolExecutor(max_workers=min(CALLBOOK_WORKERS, len(ask))) as pool:
+            answers = dict(zip(ask, pool.map(_callbook_home, ask)))
+        with _callbook_lock:
+            saved.update((b, (place, now)) for b, place in answers.items())
+            _callbook_save()
+    placed = {}
+    for base, names in todo.items():
+        place = saved[base][0]
+        if place:
+            for spotter in names:
+                skimmers[spotter] = (place[0], place[1])
+                placed[spotter] = (place[2], place[3])
+    return placed
 
 
 if __name__ == "__main__":

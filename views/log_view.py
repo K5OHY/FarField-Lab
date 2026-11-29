@@ -26,7 +26,7 @@ import share_card as sc
 import space_weather as sw
 from compare_stats import locate as skimmer_location
 from data_sources import (_settled, download_rbn_day, load_contact_places, load_nearby, load_pota_park, load_rbn_listening, load_reference_places, load_sota_roll,
-                          load_sota_summit, sota_activator,
+                          load_sota_summit, place_old_skimmers, sota_activator,
                           skimmer_data)
 from maps import build_map, great_circle, p2p_map, park_map, reach_map
 from rbn_data import lookup_callsign_location, maidenhead_to_latlon
@@ -1220,6 +1220,7 @@ def log_page():
             spots, missing = no_spots, []
         else:
             spots, missing, failed = _rbn_spots(digest, call, days)
+            place_old_skimmers(skimmers, spots["spotter"].unique())          # skimmers that have left RBN: their callbook home
         if failed:                                  # RBN's site did not answer: said plainly, and those days are left out like a day with no file
             names_failed = ", ".join(f"{pd.Timestamp(d):%d %b}" for d, _ in failed)
             st.warning(f"RBN's file for {names_failed} could not be read just now ({', '.join(sorted({why for _, why in failed}))}), so the parts of this page that "

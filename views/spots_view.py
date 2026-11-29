@@ -6,7 +6,7 @@ import cw_speed
 import session_report as sr
 from charts import _scorecard_display, bearing_chart
 from compare_stats import locate as skimmer_location, placed_by_base
-from data_sources import skimmer_data
+from data_sources import place_old_skimmers, skimmer_data
 from maps import ZOOM_HINT, _single_points, build_map, compute_stats
 from pdfs import single_report_pdf
 from ui_common import BANNER, BAND_COLORS, KM_PER_MILE, RBN_SNR_SCALE, WSPR_SNR_SCALE, _views, page_guide, preview, task_chooser
@@ -216,6 +216,7 @@ def spots_page():
 
     wspr = ss.kind == "WSPR"
     locs = ss.locs if wspr else skimmers
+    from_callbook = {} if wspr else place_old_skimmers(skimmers, ss.raw["spotter"].unique())      # skimmers that have left RBN: their callbook home
     scale = WSPR_SNR_SCALE if wspr else RBN_SNR_SCALE
     noun = "receiver" if wspr else "skimmer"
     spots = ss.raw
@@ -242,6 +243,7 @@ def spots_page():
         stats = compute_stats(spots, locs, home)
         missing = {s for s in spots["spotter"].unique() if skimmer_location(s, locs) is None}
         placed = sorted((s, b) for s in spots["spotter"].unique() if (b := placed_by_base(s, locs)))  # shown at the base callsign's place
+        homes = sorted(s for s in spots["spotter"].unique() if s in from_callbook)
 
         k = KM_PER_MILE if units == "mi" else 1
         speed = cw_speed.summary(spots)           # RBN's CW spots carry the speed the skimmer measured; WSPR spots do not
@@ -258,7 +260,9 @@ def spots_page():
         st.caption(f":material/location_on: {who} · {label}"
                    + (f" · ⚠️ No location for {', '.join(sorted(missing)[:5])}"
                       f"{f' and {len(missing) - 5} more' if len(missing) > 5 else ''}"
-                      f" (not in the RBN or HamQTH skimmer lists), so not shown on the map" if missing else "")
+                      f" (not in the skimmer lists or a callbook), so not shown on the map" if missing else "")
+                   + (f" · ℹ️ {', '.join(homes[:5])}{f' and {len(homes) - 5} more' if len(homes) > 5 else ''} no longer on RBN's skimmer list, so shown at "
+                      f"{'its' if len(homes) == 1 else 'their'} callbook home grid square" if homes else "")
                    + (f" · ℹ️ {', '.join(f'{s} shown at {b}' + chr(39) + 's location' for s, b in placed[:3])}"
                       f"{f' and {len(placed) - 3} more' if len(placed) > 3 else ''}" if placed else ""))
 

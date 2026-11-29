@@ -4,6 +4,8 @@ venv/
 .venv/
 settings.json
 .spotters_refreshed
+skimmer_callbook.csv
+skimmer_callbook.tmp
 RBN_Map-main/
 .claude/
 collector/out/

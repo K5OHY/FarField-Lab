@@ -1,7 +1,7 @@
 """The Compare antennas page: load one station's spots, say how the antennas were switched, and read which got out better."""
 import streamlit as st
 
-from data_sources import skimmer_data
+from data_sources import place_old_skimmers, skimmer_data
 from ui_common import RBN_SNR_SCALE, brand_strip, page_guide, preview, SPLIT_FREQ, SPLIT_LOG, WSPR_SNR_SCALE, WSPR_SOURCE
 import live_rbn
 from views import inputs, test_link
@@ -127,6 +127,8 @@ def _result(ss, skimmers, where, view):
 
     wspr = ss.kind == "WSPR"
     locs = ss.locs if wspr else skimmers
+    if not wspr:
+        place_old_skimmers(skimmers, ss.raw["spotter"].unique())           # skimmers that have left RBN: their callbook home
     scale = WSPR_SNR_SCALE if wspr else RBN_SNR_SCALE
     noun = "receiver" if wspr else "skimmer"
     spots = ss.raw
