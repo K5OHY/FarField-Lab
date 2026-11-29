@@ -133,5 +133,17 @@ class OneReceiverIsStriped(unittest.TestCase):
             self.assertEqual(log_view._lane_colours()["15m"], "#444444")
 
 
+class WhereRbnHeardYouIsFolded(unittest.TestCase):
+    def test_the_skimmer_counts_sit_in_a_closed_box_with_the_title_on_the_box(self):
+        import inspect
+        from views import log_view
+        source = inspect.getsource(log_view._reach_card)
+        self.assertIn("st.expander(REACH_TITLE, expanded=False)", source)
+        self.assertEqual(log_view.REACH_TITLE, "Where RBN heard you: skimmer counts by band")
+        row = {"band": "20m", "farthest": None}
+        with mock.patch.object(lh, "_reach_band_html", return_value=""), mock.patch.object(lh, "reach_takeaway", return_value=""):
+            self.assertNotIn("<h4>", lh.reach_html([row], {}, title=False))                  # the box carries the title, so the card does not repeat it
+            self.assertIn("<h4>Where RBN heard you</h4>", lh.reach_html([row], {}))
+
 if __name__ == "__main__":
     unittest.main()

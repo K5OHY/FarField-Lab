@@ -1457,9 +1457,10 @@ def reach_takeaway(rows):
     return text
 
 
-def reach_html(rows, colours, total_spots=0, total_skimmers=0):
+def reach_html(rows, colours, total_spots=0, total_skimmers=0, title=True):
     """The "Where RBN heard you" card: for each band with logged CW contacts, how many skimmers reported you, how far, and where, from RBN, counted over the half hours that
-    hold a logged CW contact on the band (log_reach.reach_by_band). The band with the farthest report is open. Empty text when there are no rows."""
+    hold a logged CW contact on the band (log_reach.reach_by_band). The band with the farthest report is open. Empty text when there are no rows. `title=False` leaves the
+    heading out, for a card inside a box that already carries it."""
     if not rows:
         return ""
     best = max((x for x in rows if x["farthest"]), key=lambda x: x["farthest"][0], default=None)
@@ -1469,8 +1470,8 @@ def reach_html(rows, colours, total_spots=0, total_skimmers=0):
            "a skimmer is counted once per band." + (f" Over the whole log, {total_spots:,} RBN spots of you came from {total_skimmers} skimmers." if total_spots else ""))
     foot = ("These counts show where RBN skimmers reported you, not everywhere you could be heard. A skimmer is active when it reported any station on the band in those half hours, "
             "you included. A spot says a skimmer decoded you and a contact says you logged someone: neither says when you were calling or listening. Times are UTC.")
-    return ('<div class="lc"><div class="lc-card"><h4>Where RBN heard you</h4>'
-            f'<p class="sub">{escape(sub)}</p>' + (f'<div class="lc-take">{escape(take)}</div>' if take else "")
+    return ('<div class="lc"><div class="lc-card">' + ('<h4>Where RBN heard you</h4>' if title else '')
+            + f'<p class="sub">{escape(sub)}</p>' + (f'<div class="lc-take">{escape(take)}</div>' if take else "")
             + "".join(_reach_band_html(r, colours, r is best) for r in rows) + f'<p class="lc-rfoot">{escape(foot)}</p></div></div>')
 
 

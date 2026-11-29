@@ -38,6 +38,7 @@ MAX_DAYS = 4                    # each day is a large file to read, so a log is 
 MAPS_HEADING = "Maps for CW: where RBN heard you, and who you worked"
 MAPS_HEADING_NO_CW = "Stations you worked"                 # a log with no CW contacts has no skimmer map, so the section is just the stations you worked
 HEARD_TITLE, WORKED_TITLE = "Where RBN heard you on {band}", "Stations you worked on {band}"
+REACH_TITLE = "Where RBN heard you: skimmer counts by band"
 
 
 def _kept(digest, name, make):
@@ -375,9 +376,10 @@ def _reach_card(cw, log, spots, locs, home, days, missing):
         listening = None
     rows = lreach.reach_by_band(log, spots, listening, locs, home, set(missing))
     base = spots["spotter"].map(lc._base) if len(spots) else pd.Series(dtype=str)
-    html = lh.reach_html(rows, BAND_COLORS, len(spots), int(base.nunique()))
-    if html:
-        st.html(lh.CSS + lh.with_id(html, "sec-rbn"))
+    html = lh.reach_html(rows, BAND_COLORS, len(spots), int(base.nunique()), title=False)
+    if html:                    # folded: the findings row and the maps for CW already say who heard you and where; the counts against the skimmers listening are here
+        with st.expander(REACH_TITLE, expanded=False):
+            st.html(lh.CSS + lh.with_id(html, "sec-rbn"))
 
 
 NEARBY_KEEP_MAX = 250_000      # a stretch of WSPR this big might have been cut at wspr.live's row limit, so it is not served in pieces (a smaller question could get more)
