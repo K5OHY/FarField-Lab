@@ -57,6 +57,16 @@ class PotaDupes(unittest.TestCase):
         log = log_of(rec("W1AW", mode="SSB", submode="USB"), rec("W1AW", hhmm="1810", mode="SSB", submode="USB"))
         self.assertEqual(lc.counted(log).attrs["dupes"], 1)
 
+    def test_the_contacts_card_says_how_many_dupes_are_left_out(self):
+        import log_check_html as lh
+        log = log_of(rec("W1AW", hhmm="1800"), rec("W1AW", hhmm="1830"), rec("K2XX", hhmm="1840"))
+        counted = lc.counted(log)
+        card = lambda lg, n, pota: lh.tiles_html(dict(lc.summary(lg), dupes=n, pota=pota, states=0), 0)
+        self.assertIn("1 dupe not counted", card(counted, counted.attrs["dupes"], True))
+        self.assertIn(">2<", card(counted, counted.attrs["dupes"], True).replace(" ", ""))          # the number already leaves the dupe out
+        self.assertIn("no dupes", card(lc.counted(log_of(rec("W1AW"))), 0, True))                    # a POTA log with none says so
+        self.assertNotIn("dupe", card(log, 0, False))                                                 # not a POTA log: nothing said
+
     def test_a_log_not_made_from_a_park_keeps_every_contact(self):
         log = log_of(rec("W1AW", park=""), rec("W1AW", hhmm="1830", park=""))
         self.assertEqual(len(lc.counted(log)), 2)

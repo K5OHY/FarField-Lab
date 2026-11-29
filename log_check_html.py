@@ -203,10 +203,14 @@ RATE_NOTE = ("Contacts divided by the time between them, counting only gaps of 3
 
 
 def tiles_html(s, repeats):
-    """Four tiles: contacts, the estimated active rate, the bands worked, and the stations that came back on another band."""
+    """Four tiles: contacts, the estimated active rate, the bands worked, and the stations that came back on another band. For a POTA log the contacts tile
+    also says how many dupes POTA's rules leave out of its number ("no dupes" when there are none, so it is clear the check was made)."""
     where = f"{s['stations']} stations"
     if s["states"]:
         where += f" · {s['states']} states or provinces"
+    if s.get("pota"):
+        dupes = int(s.get("dupes", 0))
+        where += f" · {dupes} dupe{'s' if dupes != 1 else ''} not counted" if dupes else " · no dupes"
     bands = s["bands"]
     span = bands[0] if len(bands) == 1 else f"{bands[0]} down to {bands[-1]}"
     return ('<div class="lc"><div class="lc-tiles">'
