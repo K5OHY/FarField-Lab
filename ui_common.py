@@ -212,7 +212,7 @@ GUIDES = {
         purpose="What happened in this session, and who heard you? Upload your log (a POTA or SOTA activation works too) and see it beside "
                 "your RBN reports and the WSPR activity near you. Three sources are used: your log says who you worked, WSPR near you shows which paths "
                 "were reported, and RBN shows which skimmers decoded your CW.",
-        steps=["Set your power first. This page does not read it from the log, and the work starts as soon as a log is loaded.",
+        steps=["Set your power first, unless your log gives it (TX_PWR): the work starts as soon as a log is loaded.",
                "Upload your ADIF log (most logging programs can export one) and check the callsign and grid square taken from it.",
                "Read the row of findings under the numbers: each one is a link to the part of the page it comes from.",
                "In the openings, pick a destination from the tabs (only those with something to show are listed), read the lines worth a look, then open *Details for one band and time* and switch on *Show what is behind this window* to see the stations, spots and contacts behind a bar. *Nearby WSPR shows* switches between what was decoded and an estimate for your station. *Regional* shows the eight compass directions."],
@@ -246,7 +246,7 @@ QUICK = [
          note="It uses WSPR stations near you, so you don't need a transmitter."),
     dict(key="log", goal="Make sense of a session", icon=":material/fact_check:", page="Log analysis",
          need="An ADIF file (.adi or .adif) exported from your logging program, and the power you used. Made with POTA and SOTA activations in mind; any log works.",
-         steps=["Set your power.", "Upload your ADIF file.", "Start with the row of findings under the numbers."],
+         steps=["Set your power, unless your log gives it.", "Upload your ADIF file.", "Start with the row of findings under the numbers."],
          note="Example logs open from the page: a POTA activation, a SOTA summit, a solar-storm day."),
 ]
 

@@ -618,24 +618,38 @@ def band_timeline(grid, log, places, spots, locs, home, min_km=lc.DX_KM, metric=
 
 # ------------------------------------------------------------------------------------------------- the destination view
 
-STRIP_MIN = 15      # the 'you were on' strip names the band with the most contacts in each quarter hour
+STRIP_GAP_MIN = 15      # the 'you were on' strip: a band runs on to the next contact unless no contact was logged for this long
+STRIP_TAIL_MIN = 2      # and the last contact before a gap (or a contact alone) is drawn this long, so it can be seen
 
 
-def _band_runs(contacts, start, end, strip_min=STRIP_MIN):
-    """Runs of the band you were on, for the strip above the lanes: [(from, to, band or None)] over [start, end), the band with the most contacts in each
-    `strip_min` minutes, runs of the same band joined, None where no contact was logged."""
+def _band_runs(contacts, start, end, gap_min=STRIP_GAP_MIN, tail_min=STRIP_TAIL_MIN):
+    """Runs of the band you were on, for the strip above the lanes: [(from, to, band or None)] over [start, end), from the contacts themselves, so every band you
+    logged shows, however few its contacts. A run starts at a band's first contact and goes on to the next contact on another band; when no contact was logged for
+    more than `gap_min` minutes it stops `tail_min` minutes after its last contact and the rest is None (nothing logged)."""
     if not contacts:
         return [(start, end, None)]
-    d = pd.DataFrame(contacts, columns=["time", "band"])
-    d["slot"] = pd.to_datetime(d["time"]).dt.floor(f"{strip_min}min")
-    q = d.groupby(["slot", "band"]).size().reset_index(name="n").sort_values(["slot", "n"], ascending=[True, False]).drop_duplicates("slot").set_index("slot")["band"]
+    d = sorted(((pd.Timestamp(t), b) for t, b in contacts), key=lambda x: x[0])
+    gap, tail = pd.Timedelta(minutes=gap_min), pd.Timedelta(minutes=tail_min)
     runs = []
-    for s in pd.date_range(start.floor(f"{strip_min}min"), end - pd.Timedelta(minutes=strip_min), freq=f"{strip_min}min"):
-        b, e = q.get(s), s + pd.Timedelta(minutes=strip_min)
-        if runs and runs[-1][2] == b:
-            runs[-1] = (runs[-1][0], e, b)
+
+    def add(a, b, band):
+        a, b = max(a, start), min(b, end)
+        if b <= a:
+            return
+        if runs and runs[-1][2] == band and runs[-1][1] >= a:
+            runs[-1] = (runs[-1][0], max(runs[-1][1], b), band)
         else:
-            runs.append((s, e, b))
+            runs.append((a, b, band))
+
+    if d[0][0] > start:
+        add(start, d[0][0], None)
+    for i, (t, band) in enumerate(d):
+        nxt = d[i + 1][0] if i + 1 < len(d) else None
+        if nxt is not None and nxt - t <= gap:
+            add(t, nxt if nxt > t else t + tail, band)
+        else:
+            add(t, t + tail, band)
+            add(t + tail, nxt if nxt is not None else end, None)
     return runs
 
 

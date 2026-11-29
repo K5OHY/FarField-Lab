@@ -770,7 +770,7 @@ class TheDestinationView(Session):
                      rec("W1CCC", "2100", band="15m", gridsquare="FN31"))
         runs = lo._band_runs([(T("2026-11-18 20:00"), "20m"), (T("2026-11-18 20:10"), "20m"), (T("2026-11-18 21:00"), "15m")], T("2026-11-18 20:00"), T("2026-11-18 21:15"))
         self.assertEqual([(a.strftime("%H:%M"), b.strftime("%H:%M"), band) for a, b, band in runs],
-                         [("20:00", "20:15", "20m"), ("20:15", "21:00", None), ("21:00", "21:15", "15m")])
+                         [("20:00", "20:12", "20m"), ("20:12", "21:00", None), ("21:00", "21:02", "15m"), ("21:02", "21:15", None)])
         self.assertEqual(lo._band_runs([], T("2026-11-18 20:00"), T("2026-11-18 20:30")), [(T("2026-11-18 20:00"), T("2026-11-18 20:30"), None)])
 
     def test_a_skimmer_alone_is_enough_for_a_destination_and_says_so(self):
@@ -795,7 +795,7 @@ class TheDestinationView(Session):
         views, empty = lo.destination_views(tl)
         html = lh.destination_html(views[0], tl, {"20m": "#800080", "15m": "#444444"}, empty, "Inside the 3,000 mile limit, so not counted as DX: Aruba.")
         for text in ("Europe: reported paths and your contacts", "Nearby WSPR stations act as test signals", "Logged activity", "DL1AAA",
-                     "a receiver in Europe decoded another transmitter near you (pale: one receiver)", "you completed a contact with Europe", "a skimmer in Europe decoded your signal",
+                     "a receiver in Europe decoded another transmitter near you (striped: one receiver)", "you completed a contact with Europe", "a skimmer in Europe decoded your signal",
                      "<b>Your log</b>", "<b>RBN</b>", "<b>Nearby WSPR</b>",
                      "Not shown: Africa, Oceania and South America (no nearby WSPR path, no RBN skimmer and no contact there).", "not counted as DX: Aruba.", 'id="sec-openings"'):
             self.assertIn(text, html)

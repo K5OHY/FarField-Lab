@@ -252,14 +252,44 @@ def _pota_cards(log, call):
     return cards
 
 
-def _where(grid, call, skimmers):
-    """(lat, lon, label) of where you operated: the grid square when there is one, otherwise where the callsign is registered."""
+def _lane_colours():
+    """The band colours for the destination view. On a dark page 15m's colour (RBN's dark grey) is drawn light grey, the grey the maps use for 15m, so its bars
+    do not look like empty lanes; a light page keeps RBN's colours."""
+    try:
+        dark = st.context.theme.type == "dark"
+    except Exception:
+        dark = False
+    return dict(BAND_COLORS, **{"15m": "#d9d9d9"}) if dark else BAND_COLORS
+
+
+def _own_place(log):
+    """(lat, lon, label) of where the log says you were when it gives no grid square: its own latitude and longitude (MY_LAT, MY_LON), else the summit or park it was
+    made from, as SOTA's or POTA's data places it (the summit or park with the most contacts when there are two). None when the log says none of these."""
+    if {"my_lat", "my_lon"} <= set(log.columns):
+        both = log[log["my_lat"].notna() & log["my_lon"].notna()]
+        if len(both):
+            return float(both["my_lat"].median()), float(both["my_lon"].median()), "the latitude and longitude in the log"
+    for refs, program, noun in ((lc.sota_refs(log), "SOTA", "summit"), (lc.pota_refs(log), "POTA", "park")):
+        if refs:
+            ref = refs[0]
+            point = _reference_places((ref,) if program == "POTA" else (), (ref,) if program == "SOTA" else ()).get(ref)
+            if point:
+                name = f"{point[2]} ({ref})" if point[2] else ref
+                return point[0], point[1], f"{name}, from {program}" + (f", the {noun} with the most contacts" if len(refs) > 1 else "")
+    return None
+
+
+def _where(grid, call, skimmers, own=None):
+    """(lat, lon, label) of where you operated: the grid square when there is one, else where the log itself says (`own`, from _own_place), otherwise where the
+    callsign is registered."""
     if grid:
         try:
             lat, lon = maidenhead_to_latlon(grid)
         except ValueError:
-            raise RuntimeError(f"\"{grid}\" is not a grid square. Use something like DM81wx, or leave it empty to use where the callsign is registered.")
+            raise RuntimeError(f"\"{grid}\" is not a grid square. Use something like DM81wx, or leave it empty to use the log's summit or park, or where the callsign is registered.")
         return lat, lon, grid
+    if own:
+        return own
     found = lookup_callsign_location(call, skimmers)
     if not found:
         raise RuntimeError(f"The log does not say where you were and no location was found for {call}. Type your grid square above.")
@@ -540,8 +570,8 @@ def _reach_map(grid, places, home, metric, f_band_default=None, digest=""):
     was decoded, or what looked strong enough for your power), hotter where a place decoded them in more half hours, with your station and your contacts on that band. It can be
     limited to the half hours you logged a contact on the band, to set the reach beside where you were, and to receivers farther than ground-wave distance."""
     with st.container(border=True):
-        st.markdown("#### Heat map: where nearby WSPR reached")
-        st.caption("Pick a band to see which receiving stations decoded the WSPR transmitters near you, and where. The hotter a place, the more half hours of your session its stations did so.")
+        st.markdown("#### Heat map: where WSPR from near you was heard")
+        st.caption("Pick a band. The map shows where the WSPR stations near you were heard during your session. Red: heard often. Blue: heard only now and then.")
         bands = list(dict.fromkeys(grid["band"]))
         if not bands:
             st.caption("There is no WSPR picture for this log.")
@@ -560,10 +590,10 @@ def _reach_map(grid, places, home, metric, f_band_default=None, digest=""):
             st.caption(f"No receiving station decoded WSPR near you on {band} in that time" + (", with the distance set above." if far else "."))
             return
         st.iframe(reach_map(points, mine, home, band).get_root().render(), height=470)
-        what = "decoded WSPR transmitters near you" if metric == "heard" else "decoded WSPR transmitters near you and, restated to your power, looked strong enough to hear you"
-        st.caption(f"Heat: receiving stations that {what} on {band}. The hotter a place, the more half hours of the session its stations did so ({len(points)} receiving stations; "
-                   f"at most {int(points['windows'].max())} half hours). The star is you and the white dots are your {band} contacts. Heat says where a path was reported, "
-                   "not where you could have worked, and a place with no heat may simply have no receiver.")
+        strong = "" if metric == "heard" else " Only reports that, restated to your power, looked strong enough to hear you are counted."
+        most = int(points["windows"].max())
+        st.caption(f"{len(points)} receiving stations. \"Often\" means up to {most} of the session's half hour{'s' if most != 1 else ''}.{strong} The star is you and the white "
+                   f"dots are your {band} contacts. Heat shows where a path was reported, not where you could have worked, and a blank area may simply have no receiver.")
 
 
 @st.fragment
@@ -667,7 +697,7 @@ def _openings_section(grid, log, home, power, mode, zone, radius_km, skimmers, d
                 extra = [v["name"] for v in tabs if v["code"] not in options]
                 if extra:                          # a destination only the RBN spots found: it has no tab, so it is said here
                     note = (note + " " if note else "") + f"RBN skimmers in {', '.join(extra)} spotted you, though the nearby WSPR showed no path and you logged no contact there."
-                grid_slot.html(lh.CSS + lh.destination_html(current, timeline, BAND_COLORS, empty, note, (band, pd.Timestamp(slot))))
+                grid_slot.html(lh.CSS + lh.destination_html(current, timeline, _lane_colours(), empty, note, (band, pd.Timestamp(slot))))
                 first = current["panels"][0]["short"][0] if current["panels"] and current["panels"][0]["short"] else None
                 headline = f"{first[0]} to {current['name']}: {first[1]}" if first else ""      # the findings row's short form; the openings keep the full sentence
             table_slot.empty()
@@ -944,16 +974,29 @@ def log_page():
                 unsafe_allow_html=True)
     guide = st.container()
     skimmers, _ = skimmer_data()
-    # The power sits beside the uploader and is set first: the work starts the moment a log is uploaded, so it has to be known by then. A log does not say it.
+    # The power sits beside the uploader. A log that gives its power (TX_PWR) sets it: the new file is read for it and the page is drawn again, because the box cannot
+    # be changed once it is on the page. Without one, the box keeps what was typed (100 W at first).
     power_box, file_box = st.columns([1, 3])
     st.session_state.setdefault("log_power", 100)         # an example log sets it too, so the box has no default of its own
-    plan_steps = st.session_state.get("log_power_plan") if st.session_state.get("log_example") else None       # an example whose power changed during the log
-    power = power_box.number_input("Your power (watts)", min_value=1, max_value=1500, step=5, key="log_power", disabled=bool(plan_steps),
-                                   help="This page does not read the power from the log, so enter what you ran. Set it before you upload: the calculations start as soon as a log is "
-                                        "loaded, and they use it to restate the WSPR stations' signals to your power. Changing it later works, but starts them again.")
+    from_file = st.session_state.pop("log_power_from_file", None)
+    if from_file:
+        st.session_state["log_power"] = min(1500, max(1, int(round(from_file[0][1]))))
+        st.session_state["log_power_note"] = "From the log."
+        if len(from_file) > 1:
+            st.session_state["log_power_plan"] = list(from_file)
+        else:
+            st.session_state.pop("log_power_plan", None)
+    example = bool(st.session_state.get("log_example"))
+    plan_steps = st.session_state.get("log_power_plan")     # an example's or a log's power that changed during the log
+    power = power_box.number_input("Your power (watts)", min_value=1, max_value=1500, step=5, key="log_power", disabled=bool(plan_steps) and example,
+                                   on_change=lambda: [st.session_state.pop(k, None) for k in ("log_power_plan", "log_power_note")],
+                                   help="Taken from the log when it gives one (TX_PWR); otherwise enter what you ran. It is used to restate the WSPR stations' signals to your power. "
+                                        "Changing it starts the calculations again, and a power typed here replaces the log's.")
     if plan_steps:
         power = lf.PowerPlan(plan_steps)
-        power_box.caption(f"Changes during this log: {power.words()}.")
+        power_box.caption(f"{'' if example else 'From the log: '}{'Changes during this log: ' if example else ''}{power.words()}.")
+    elif st.session_state.get("log_power_note") and not example:
+        power_box.caption(st.session_state["log_power_note"])
     # No file-type filter on purpose: iPhones and iPads do not know .adi, so a filter greys out every log in the picker. A file that is not a log is caught below.
     file = file_box.file_uploader("Your log (ADIF file, .adi or .adif)", key=f"log_file_{st.session_state.get('log_upload_n', 0)}",
                                   help="Most logging programs can export one. Contacts need a call, date, time and band. A file can be up to 5 MB, "
@@ -963,6 +1006,14 @@ def log_page():
         st.session_state["log_file_id"] = file.file_id
         st.session_state.pop("log_example", None)
         st.session_state.pop("log_power_plan", None)
+        st.session_state.pop("log_power_note", None)
+        try:
+            steps = lc.power_steps(lc.parse_adif(file.getvalue()))
+        except ValueError:
+            steps = ()
+        if steps:                                       # the log gives its power: set the box to it and draw the page again
+            st.session_state["log_power_from_file"] = steps
+            st.rerun()
     saved = st.session_state.get("log_saved")
     with guide:
         page_guide("log")
@@ -970,8 +1021,8 @@ def log_page():
         # One block for everything below the uploader, so the moment a log is loaded the first thing the page draws for it takes the block's place: drawn as
         # separate pieces, the example cards and the sample picture stayed on screen, greyed out, until the slow work of the new page reached their place.
         with st.container():
-            st.info(icon=":material/upload_file:", body="Upload an ADIF log to begin. Set your power above first if you ran something other than 100 W: "
-                                                               "the calculations start as soon as a log is loaded and use it.")
+            st.info(icon=":material/upload_file:", body="Upload an ADIF log to begin. If your log does not give its power, set it above first if you ran something other "
+                                                               "than 100 W: the calculations start as soon as a log is loaded and use it.")
             _example_picker()
             preview("log", "What you get: where the skimmers heard you on a band, beside the stations you worked on it. Here, a POTA activation on 20m.")
         return
@@ -1012,7 +1063,7 @@ def log_page():
         call = c1.text_input("Your callsign", value=call0, key=f"log_call_{digest[:10]}",
                              help="Taken from the log. RBN spots are looked up under this callsign, exactly as it was sent (K5OHY/P is not K5OHY).").strip().upper()
         grid = c2.text_input("Where you operated (grid square)", value=grid0, key=f"log_grid_{digest[:10]}",
-                             help="Taken from the log. Leave it empty to use where your callsign is registered.").strip()
+                             help="Taken from the log. Leave it empty to use where the log says you were (its summit or park), or else where your callsign is registered.").strip()
         radius_km = c3.selectbox("Nearby WSPR stations", lf.RADIUS_CHOICES_KM, index=lf.RADIUS_CHOICES_KM.index(lf.DEFAULT_RADIUS_KM),
                                  key="log_radius_km", format_func=lf.radius_text,
                                  help="How far from you a WSPR transmitter counts as near you. The band conditions are worked out from the stations this close, so a smaller "
@@ -1021,7 +1072,7 @@ def log_page():
         st.warning("The log does not say which callsign it is for. Type yours above.")
         return
     try:
-        lat, lon, label = _where(grid, call, skimmers)
+        lat, lon, label = _where(grid, call, skimmers, None if grid else _own_place(log))
     except RuntimeError as exc:
         st.error(str(exc))
         return
@@ -1044,7 +1095,7 @@ def log_page():
     # where it was, folded: a picture and a text to post are one click away from the top, not a scroll to the bottom.
     (overview_head, pota_slot, share_slot, followers_slot, highlights_slot, heard_head, chart_slot, maps_slot, reach_slot, open_head, conditions_slot, space_slot, signal_head,
      reports_slot, work, compare_slot, ref_slot) = (st.container() for _ in range(17))
-    for slot, ident, title, note in ((overview_head, "sec-overview", "Session overview", "What happened: the park, who worked you on more than one band, the highlights and how fast the contacts came in."),
+    for slot, ident, title, note in ((overview_head, "sec-overview", "Session overview", "What happened: the park or summit, who worked you on more than one band, the highlights and how fast the contacts came in."),
                                      (heard_head, "sec-heard", "Who heard you" if not cw.empty else "Your session and who you worked",
                                       "Your session against the RBN skimmers that spotted you, and the stations you worked." if not cw.empty
                                       else "Your session band by band, and the stations you worked."),

@@ -104,6 +104,40 @@ def _when(date, time):
         return None
 
 
+_SOTA_SHAPE = re.compile(r"^[A-Z0-9]{1,4}/[A-Z]{2}-[0-9O]{3}$")
+_POTA_SHAPE = re.compile(r"^[A-Z0-9]{1,4}-\d{4,6}$")
+
+
+def program_of(ref):
+    """'SOTA' or 'POTA' for a reference told by its shape alone, or ''. W4V/BR-006 is a summit (association/region-number) and US-3053 a park (country-number);
+    a two-fer (US-3053,US-3054) is a park when every part is. WWFF's KFF-1234 is not a park, and anything else (IOTA's NA-001, a typed note) is neither."""
+    parts = [p for p in re.split(r"[,\s]+", str(ref or "").strip().upper()) if p]
+    if not parts:
+        return ""
+    if all(_SOTA_SHAPE.match(p) for p in parts):
+        return "SOTA"
+    if all(_POTA_SHAPE.match(p) and "FF-" not in p for p in parts):
+        return "POTA"
+    return ""
+
+
+def _sig_ref(f, program, own):
+    """The SOTA or POTA reference of a record: your own (own=True: MY_SOTA_REF, MY_POTA_REF, MY_SIG/MY_SIG_INFO) or the other station's (SOTA_REF, POTA_REF, SIG/SIG_INFO).
+    SIG_INFO counts when SIG names the program, and also when SIG is missing and the reference has the program's shape: N3FJP writes MY_SIG_INFO W4V/BR-006 with no MY_SIG."""
+    mine = "MY_" if own else ""
+    direct = f.get(f"{mine}{program}_REF", "")
+    if direct:
+        return direct
+    info, sig = f.get(f"{mine}SIG_INFO", ""), f.get(f"{mine}SIG", "").strip().upper()
+    return info if sig == program or (not sig and program_of(info) == program) else ""
+
+
+def _watts(text):
+    """TX_PWR as watts (ADIF gives a number of watts; '10W' or '5 w' are read too), or None when it is missing, not a number or not above zero."""
+    m = re.match(r"^\s*(\d+(?:\.\d+)?)\s*(?:W|WATTS?)?\s*$", str(text or ""), flags=re.IGNORECASE)
+    return float(m.group(1)) if m and float(m.group(1)) > 0 else None
+
+
 def parse_adif(text):
     """The contacts in an ADIF file as a table: call, time (UTC), band, mode, state, country, cont, pota_ref, and the reports
     (rst_sent: what you gave them, rst_rcvd: what they gave you). Raises ValueError
@@ -136,14 +170,15 @@ def parse_adif(text):
         if mode == "MFSK" and submode:
             mode = submode
         rows.append({"call": f["CALL"].upper(), "time": when, "band": band, "mode": mode, "submode": submode, "state": f.get("STATE", "").upper(),
-                     "country": f.get("COUNTRY", ""), "cont": f.get("CONT", "").upper(), "pota_ref": f.get("POTA_REF", ""),
-                     "my_sota": (f.get("MY_SOTA_REF") or (f.get("MY_SIG_INFO", "") if f.get("MY_SIG", "").upper() == "SOTA" else "")).upper(),
-                     "sota_ref": f.get("SOTA_REF", "").strip().upper(), "their_grid": f.get("GRIDSQUARE", "").strip().upper(),
+                     "country": f.get("COUNTRY", ""), "cont": f.get("CONT", "").upper(), "pota_ref": _sig_ref(f, "POTA", False),
+                     "my_sota": _sig_ref(f, "SOTA", True).upper(),
+                     "sota_ref": _sig_ref(f, "SOTA", False).strip().upper(), "their_grid": f.get("GRIDSQUARE", "").strip().upper(),
                      "their_lat": adif_coordinate(f.get("LAT", "")), "their_lon": adif_coordinate(f.get("LON", "")),
                      "dxcc": f.get("DXCC", "").strip(), "cqz": f.get("CQZ", "").strip(), "ituz": f.get("ITUZ", "").strip(),
-                     "my_pota": (f.get("MY_POTA_REF") or (f.get("MY_SIG_INFO", "") if f.get("MY_SIG", "").upper() == "POTA" else "")).upper(),
+                     "my_pota": _sig_ref(f, "POTA", True).upper(),
                      "rst_sent": f.get("RST_SENT", ""), "rst_rcvd": f.get("RST_RCVD", ""),
-                     "station": (f.get("STATION_CALLSIGN") or f.get("OPERATOR") or "").upper(), "my_grid": f.get("MY_GRIDSQUARE", "")})
+                     "station": (f.get("STATION_CALLSIGN") or f.get("OPERATOR") or "").upper(), "my_grid": f.get("MY_GRIDSQUARE", ""),
+                     "my_lat": adif_coordinate(f.get("MY_LAT", "")), "my_lon": adif_coordinate(f.get("MY_LON", "")), "tx_pwr": _watts(f.get("TX_PWR"))})
     if not rows:
         raise ValueError("No contacts with a call, a date, a time and a band were found in that file.")
     log = pd.DataFrame(rows).sort_values("time").reset_index(drop=True)
@@ -399,7 +434,7 @@ def _cell_refs(cell, program):
 
 
 def pota_refs(log):
-    """The parks the log was made from (MY_POTA_REF, or MY_SIG_INFO when MY_SIG is POTA), most contacts first. A two-fer lists two."""
+    """The parks the log was made from (MY_POTA_REF, or MY_SIG_INFO when MY_SIG is POTA or missing and it looks like a park), most contacts first. A two-fer lists two."""
     counts = {}
     for cell in log["my_pota"]:
         for ref in _cell_refs(cell, "POTA"):
@@ -408,8 +443,20 @@ def pota_refs(log):
     return sorted(counts, key=lambda r: -counts[r])
 
 
+def power_steps(log):
+    """The power the log gives (TX_PWR) as ((time the power starts, watts), ...) in order of time, one step each time it changes, or () when no contact gives one.
+    A contact with no power keeps the one before it."""
+    if "tx_pwr" not in log:
+        return ()
+    steps = []
+    for t, w in log[["time", "tx_pwr"]].dropna().sort_values("time", kind="stable").itertuples(index=False):
+        if not steps or steps[-1][1] != float(w):
+            steps.append((pd.Timestamp(t), float(w)))
+    return tuple(steps)
+
+
 def sota_refs(log):
-    """The summits the log was made from (MY_SOTA_REF, or MY_SIG_INFO when MY_SIG is SOTA), most contacts first."""
+    """The summits the log was made from (MY_SOTA_REF, or MY_SIG_INFO when MY_SIG is SOTA or missing and it looks like a summit), most contacts first."""
     counts = {}
     if "my_sota" in log:
         for cell in log["my_sota"]:

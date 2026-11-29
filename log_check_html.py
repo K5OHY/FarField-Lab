@@ -148,7 +148,7 @@ CSS = """<style>
 .dv-seg.none{background:repeating-linear-gradient(45deg,transparent 0 6px,rgba(128,128,128,.14) 6px 12px);color:inherit;opacity:.6;font-weight:500;text-shadow:none}
 .dv-track{position:relative;height:28px;background:var(--lane);border-radius:7px}
 .dv-tk{position:absolute;top:0;bottom:0;width:1px;background:var(--line)}
-.dv-bar{position:absolute;top:4px;height:20px;border-radius:5px;box-shadow:inset 0 0 0 1px rgba(128,128,128,.6)}.dv-bar.pale{opacity:.4}
+.dv-bar{position:absolute;top:4px;height:20px;border-radius:5px;box-shadow:inset 0 0 0 1px rgba(128,128,128,.6)}.dv-bar.pale{background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.55) 0 3px,transparent 3px 7px)}
 .dv-tri{position:absolute;top:2px;width:0;height:0;transform:translateX(-50%);z-index:2;cursor:default}
 .dv-tri::before{content:"\\25b3";position:absolute;left:-10px;top:-1px;font-size:20px;line-height:24px;font-weight:700;color:#fff;text-shadow:0 0 2px #000,0 0 3px #000}
 .dv-sel{position:absolute;top:1px;bottom:1px;border:1.5px dashed rgba(255,255,255,.8);border-radius:6px;box-shadow:0 0 0 1px rgba(0,0,0,.5);pointer-events:none;z-index:1}
@@ -166,7 +166,7 @@ CSS = """<style>
 .dv-track.two{height:56px}.dv-track.two .dv-bar{top:4px;height:48px}.dv-track.two .dv-tri{top:2px}.dv-track.two .dv-dot{top:31px}
 .dv-track.two.lab{height:80px}.dv-track.two.lab .dv-bar{height:72px}.dv-track.two.lab .dv-call{top:57px;margin-left:0;transform:translateX(-50%)}
 .dv-legend{display:flex;gap:22px;flex-wrap:wrap;font-size:13px;opacity:.8;margin-top:10px;align-items:center}.dv-legend i{display:inline-block;vertical-align:middle;margin-right:7px}
-.dv-sw{width:26px;height:12px;border-radius:4px;background:linear-gradient(90deg,#8a8f98 0 60%,#4a4e55 60%)}.dv-ld{width:14px;height:14px;border-radius:50%;background:#fff;border:3px solid #8a8f98}
+.dv-sw{width:26px;height:12px;border-radius:4px;background:repeating-linear-gradient(45deg,rgba(255,255,255,.6) 0 3px,transparent 3px 7px) 14px 0/12px 100% no-repeat,#8a8f98}.dv-ld{width:14px;height:14px;border-radius:50%;background:#fff;border:3px solid #8a8f98}
 .dv-lt{display:inline-block;width:16px;height:16px;position:relative;vertical-align:middle;margin-right:7px}
 .dv-lt::before{content:"\\25b3";position:absolute;left:-1px;top:-4px;font-size:20px;line-height:24px;font-weight:700;color:#fff;text-shadow:0 0 2px #000,0 0 3px #000}
 .lc-sec{margin:30px 0 6px;padding-top:14px;border-top:1px solid var(--line)}.lc-sec h3{margin:0;font-size:23px;line-height:1.25}.lc-sec p{margin:3px 0 0;font-size:14px;opacity:.7}
@@ -812,7 +812,7 @@ def source_key_html(name):
     return ('<div class="dv-key">'
             f'<div class="dv-ki"><span class="mk"><i class="dv-ld"></i></span><div><b>Your log</b><span>you completed a contact with {n}</span></div></div>'
             f'<div class="dv-ki"><span class="mk"><i class="dv-lt"></i></span><div><b>RBN</b><span>a skimmer in {n} decoded your signal</span></div></div>'
-            f'<div class="dv-ki"><span class="mk"><i class="dv-sw"></i></span><div><b>Nearby WSPR</b><span>a receiver in {n} decoded another transmitter near you (pale: one receiver)</span></div></div>'
+            f'<div class="dv-ki"><span class="mk"><i class="dv-sw"></i></span><div><b>Nearby WSPR</b><span>a receiver in {n} decoded another transmitter near you (striped: one receiver)</span></div></div>'
             '</div>')
 
 
@@ -840,7 +840,7 @@ def panel_notes_html(panel, colours, keep=NOTES_SHOWN):
 
 def destination_html(view, tl, colours=None, empty=(), limit_note="", selected=None):
     """One destination as a picture of the reported paths and your contacts: the plain idea in a sentence, the few lines worth a look and, for each stretch of the log, a
-    strip of your logged activity above a lane for each band that has something to show: a bar where the nearby WSPR showed a path to the destination (pale for one
+    strip of your logged activity above a lane for each band that has something to show: a bar where the nearby WSPR showed a path to the destination (striped for one
     receiving station), a filled circle for a contact with it, a hollow triangle where an RBN skimmer there spotted you. `view` is one of log_openings.destination_views,
     `tl` the timeline it came from; `selected` is the (band, time) the details below the chart describe, drawn as a dashed outline. Under it, what has nothing to
     show and why."""
@@ -863,7 +863,7 @@ def destination_html(view, tl, colours=None, empty=(), limit_note="", selected=N
         for a, b, band in panel["strip"]:
             w = pct(b) - pct(a)
             if band:
-                strip += f'<div class="dv-seg" style="left:{pct(a):.2f}%;width:{w:.2f}%;background:{colours.get(band, "#888")}" title="Logged contacts on {band}, {a:%H:%M}\u2013{b:%H:%M} UTC">{band if w > 4 else ""}</div>'
+                strip += f'<div class="dv-seg" style="left:{pct(a):.2f}%;width:{w:.2f}%;min-width:4px;background:{colours.get(band, "#888")}" title="Logged contacts on {band}, {a:%H:%M}\u2013{b:%H:%M} UTC">{band if w > 4 else ""}</div>'
             else:
                 strip += f'<div class="dv-seg none" style="left:{pct(a):.2f}%;width:{w:.2f}%" title="No contact logged, {a:%H:%M}\u2013{b:%H:%M} UTC">{"no contacts logged" if w > 14 else ""}</div>'
         lanes = ""
@@ -875,7 +875,7 @@ def destination_html(view, tl, colours=None, empty=(), limit_note="", selected=N
                 if x["n"] >= 1:
                     what = (f"{x['n']} receiving station{'s' if x['n'] != 1 else ''} in {name} decoded WSPR near you" if observed else
                             f"{x['n']} receiving station{'s' if x['n'] != 1 else ''} in {name} looked strong enough to hear {power_w:g} W")
-                    marks += (f'<i class="dv-bar{"" if x["n"] >= 2 else " pale"}" style="left:{left:.2f}%;width:calc({width:.2f}% - 2px);background:{colour}" '
+                    marks += (f'<i class="dv-bar{"" if x["n"] >= 2 else " pale"}" style="left:{left:.2f}%;width:calc({width:.2f}% - 2px);background-color:{colour}" '
                               f'title="{band}, {x["slot"]:%H:%M}\u2013{x["slot"] + step:%H:%M} UTC: {what}"></i>')
                 if x["rbn"]:
                     marks += f'<i class="dv-tri" style="left:{left + width / 2:.2f}%" title="{band}, {x["slot"]:%H:%M}\u2013{x["slot"] + step:%H:%M} UTC: RBN skimmers in {escape(name)} spotted you"></i>'
@@ -896,14 +896,14 @@ def destination_html(view, tl, colours=None, empty=(), limit_note="", selected=N
                               f'title="{len(group)} contacts on {band}, {first:%H:%M}\u2013{last:%H:%M} UTC\n{escape(who)}">{len(group) if len(group) < 100 else "99+"}</i>')
             if selected is not None and selected[0] == band and start <= pd.Timestamp(selected[1]) < end:
                 marks += f'<i class="dv-sel" style="left:{pct(selected[1]):.2f}%;width:calc({100 / len(slots):.2f}% - 2px)" title="The window the details below describe"></i>'
-            note = "" if lane["worked_band"] else f' <span class="dv-lab" style="font-size:11px;font-weight:400">not worked</span>'
+            note = "" if lane["worked_band"] else '<span class="dv-lab" style="display:block;font-size:11px;font-weight:400;white-space:nowrap;margin-top:2px">not worked</span>'
             on = selected is not None and selected[0] == band
             two = bool(lane["contacts"]) and any(x["rbn"] for x in lane["cells"])          # a lane with contacts and skimmers has a row for each, so a dot never covers a triangle
             labelled = two and len(clusters) <= 3 and any(len(g) == 1 for _, g in clusters)   # and a row of its own for the callsign labels, so one never covers a neighbour
             lanes += (f'<div class="dv-row{" sel" if on else ""}"><div class="dv-name">{band_chip(band, colour)}{note}</div>'
                       f'<div class="dv-track{" two" if two else ""}{" lab" if labelled else ""}">{ticks}{marks}</div></div>')
         head = f'<p class="sub" style="margin:10px 0 4px"><b>{pd.Timestamp(slots[0]):%a %d %b %Y}</b> (UTC)</p>' if many else ""
-        out.append(head + f'<div class="dv-row top"><div class="dv-lab" title="The band with the most logged contacts in each quarter hour. A gap means no contact was logged, not that you were off the air.">Logged activity</div><div class="dv-strip">{strip}</div></div>{lanes}<div class="dv-axis">{axis}</div>' + panel_notes_html(panel, colours))
+        out.append(head + f'<div class="dv-row top"><div class="dv-lab" title="The band of each contact you logged, every band shown. A gap means no contact was logged for more than 15 minutes, not that you were off the air.">Logged activity</div><div class="dv-strip">{strip}</div></div>{lanes}<div class="dv-axis">{axis}</div>' + panel_notes_html(panel, colours))
     nothing = ""
     if empty:
         nothing += f"Not shown: {_join(empty)} (no nearby WSPR path, no RBN skimmer and no contact there). "
