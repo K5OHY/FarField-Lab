@@ -245,7 +245,7 @@ def spots_page():
 
         k = KM_PER_MILE if units == "mi" else 1
         speed = cw_speed.summary(spots)           # RBN's CW spots carry the speed the skimmer measured; WSPR spots do not
-        c = st.columns(6 if speed else 5)
+        c = st.columns(3) + st.columns(3)     # two rows of three: six in one row cut the numbers off ("6,...") on all but wide screens
         c[0].metric("Spots", f"{stats['spots']:,}")
         c[1].metric(f"{noun.capitalize()}s", f"{stats['skimmers']:,}")
         c[2].metric(f"Farthest ({units})", f"{stats['max_km'] / k:,.0f}", help=stats["farthest"])

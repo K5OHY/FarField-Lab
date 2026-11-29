@@ -132,8 +132,8 @@ class TheSignalCardIsLabelled(unittest.TestCase):
 
     def test_the_card_near_the_top_says_it_is_experimental_and_counts_skimmers(self):
         src = self.source()
-        self.assertIn("Experimental: about", src)
-        self.assertIn("skimmers.", src)
+        self.assertIn("(experimental).", src)
+        self.assertIn("skimmer{'s' if n != 1 else ''}", src)
         self.assertNotIn("receiving stations.\", \"sec-signal\"", src)
 
     def test_the_page_has_its_own_title_like_the_other_analysis_pages(self):

@@ -639,6 +639,24 @@ def _band_runs(contacts, start, end, strip_min=STRIP_MIN):
     return runs
 
 
+def short_finding(mine, bins, at_time, activity, step):
+    """The finding for one band and destination in a few words, for the findings row at the top of the page (the openings keep the full sentence): whether you
+    worked it, and whether and when the nearby WSPR showed a path there."""
+    if mine and at_time:
+        text = "worked, with a nearby WSPR path there at the time."
+    elif mine and bins:
+        text = f"worked; nearby WSPR showed a path there {_when(bins, [pd.Timestamp(k['time']) for k in mine], step)}."
+    elif mine:
+        text = ("worked, but nearby WSPR showed no path there." if activity is None or activity.get("reports")
+                else "worked; there was no nearby WSPR on the band then.")
+    elif bins:
+        text = "nearby WSPR showed a path there; no contact logged."
+    else:
+        text = "RBN spotted you there; no WSPR path or contact."
+    assert not unsupported_claims(text), unsupported_claims(text)
+    return text
+
+
 def _rbn_only_line(band, name):
     text = f"RBN skimmers in {name} spotted you on {band}; the nearby WSPR showed no path there and you logged no contact with {name} on {band}."
     assert not unsupported_claims(text), unsupported_claims(text)
@@ -685,14 +703,15 @@ def destination_views(tl, max_lines=3):
                 at_time = bool(mine and bins and _when(bins, [pd.Timestamp(k["time"]) for k in mine], step).startswith("at the time"))
                 cb = pd.Timestamp(mine[0]["time"]).floor(floor) if mine else None          # the window the details should open on: where a path was nearest your contact, else the first path
                 focus = (min(bins, key=lambda t: abs(pd.Timestamp(t) - cb)) if bins else cb) if cb is not None else (bins[0] if bins else rbn_bins[0])
-                lines.append((0 if at_time else 1 if mine else 2, -outside, -len(bins), lc._rank(card["band"]) * -1, card["band"], text, focus))
+                lines.append((0 if at_time else 1 if mine else 2, -outside, -len(bins), lc._rank(card["band"]) * -1, card["band"], text, focus,
+                              short_finding(mine, bins, at_time, card.get("activity"), step)))
                 v = views[c]
                 v["contacts"] += len(mine)
                 v["paths"] += 1 if bins else 0
                 v["rbn"] = v["rbn"] or bool(rbn_bins)
             lines.sort()
             views[c]["panels"].append({"panel": panel["panel"], "slots": slots, "bin_min": panel["bin_min"], "strip": runs, "lanes": lanes,
-                                       "lines": [(x[4], x[5]) for x in lines[:max_lines]],
+                                       "lines": [(x[4], x[5]) for x in lines[:max_lines]], "short": [(x[4], x[7]) for x in lines[:max_lines]],
                                        "focus": (lines[0][4], pd.Timestamp(lines[0][6])) if lines else None})
     shown = [v for v in views.values() if v["contacts"] or v["paths"] or v["rbn"]]
     shown.sort(key=lambda v: (-v["contacts"], -v["paths"], not v["rbn"]))

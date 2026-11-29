@@ -72,7 +72,7 @@ _LOCATE = st.components.v2.component(
 MAP_INCHES = 4.8  # the band conditions map, square; about 480 pixels
 
 
-_STATUS = {"Open": "\U0001F7E2 Open", "Marginal": "\U0001F7E1 Marginal", "Local": "\U0001F535 Local only", "Quiet": "\u26AA Quiet"}
+_STATUS = {"Open": "\U0001F7E2 Open", "Marginal": "\U0001F7E1 Marginal", "Local": "\U0001F535 Local only", "Quiet": "\u26AA Quiet", "Few": "\u26AA Too few receivers"}
 
 
 _TREND = {"opening": "\u2197 opening", "fading": "\u2198 fading", "steady": "\u2192 steady", "new": "\u2197 just started", "unclear": "– too few to tell"}
@@ -106,13 +106,13 @@ def _dx_badge(result, units, k):
     """A short label and tone for the top card: how many receivers outside North America heard the stations near you."""
     n = result["receivers"][result["receivers"]["region"].isin(cond.DX_REGIONS)]["rx"].nunique()
     if n < 5:
-        return ("Thin DX evidence", "ta", f"Only {n} receiver{'s' if n != 1 else ''} outside the US and Canada heard these WSPR "
+        return ("DX coverage: very thin", "ta", f"Only {n} receiver{'s' if n != 1 else ''} outside the US and Canada heard these WSPR "
                 "signals, so the DX figures rest on very little data. A wider area (up to about 900 miles) or a longer look-back "
                 "can add some.")
     if not cond._dx_cells(result)[1]:                 # reports from afar, but no one region has enough receivers for a solid reading: the highlights below say "No solid DX yet"
-        return ("DX reports available · regional evidence sparse", "ta", f"{n} receivers outside the US and Canada heard these WSPR signals, but no single region has enough "
+        return ("DX coverage: thin in each region", "ta", f"{n} receivers outside the US and Canada heard these WSPR signals, but no single region has enough "
                 "of them yet for a solid reading. The DX highlights below say which regions have only hints.")
-    return ("DX evidence good", "tg", f"{n} receivers outside the US and Canada heard these WSPR signals, and at least one region has enough of them for a solid reading.")
+    return ("DX coverage: good", "tg", f"{n} receivers outside the US and Canada heard these WSPR signals, and at least one region has enough of them for a solid reading.")
 
 
 MAP_STYLES = ["Receivers that would hear you", "Heat map"]
@@ -276,6 +276,9 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
             _space_weather_card(boxed=False)
         if est:
             _muf_card(lat, lon, boxed=False)
+        else:
+            st.caption(f"No MUF figure right now: no working ionosonde (a station that sounds the ionosphere) is within "
+                       f"{iono.MAX_KM / k:,.0f} {units} of you.")
     with t_far:
         dx = result["dx"]
         if dx.empty:

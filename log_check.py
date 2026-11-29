@@ -528,13 +528,29 @@ def pota_compare(log, ref, park, acts, call, stats=None, program="POTA"):
         standing = {k: (1 + int((by_who[k] > mine[k]).sum()), int((by_who[k] > 0).sum()), int(mine[k])) for k in ("qsos", "activations", "cw") if mine[k] > 0}
     p = park or {}
     where = ", ".join(x for x in (p.get("regionName"), p.get("associationName")) if x) if sota else p.get("locationName", "")
-    return {"ref": ref, "name": p.get("name", ""), "kind": "Summit" if sota else p.get("parktypeDesc", ""), "where": where,
+    return {"ref": ref, "name": place_name(p, sota), "kind": "Summit" if sota else p.get("parktypeDesc", ""), "where": where,
             "program": program, "noun": "summit" if sota else "park",
             "known": bool(park), "n_acts": len(acts), "n_activators": int(acts["who"].nunique()) if len(acts) else 0, "yours_listed": len(mine_listed),
             "first": (str(first["call"]), first["date"]) if first is not None else None, "rows": rows, "me": me,
             "my_totals": {d: int(t) for d, t in mine_listed["total"].items()}, "park": park or {}, "stats": stats, "standing": standing,
             "top_activators": by_who.sort_values(["qsos", "activations"], ascending=False).head(5),
             "top": acts.sort_values(["total", "date"], ascending=[False, True]).head(5)[["date", "call", "total", "cw", "phone", "data", "who"]]}
+
+
+def place_name(park, sota=False):
+    """A park's or summit's name, or "" for a summit SOTA lists without one: its "name" is then only its height in feet (W5T/GU-018 is "7916"), which read as a
+    name says nothing, so the reference is used in its place."""
+    name = str((park or {}).get("name", "") or "").strip()
+    return "" if sota and name.replace(",", "").isdigit() else name
+
+
+def place_title(ref, park, sota=False):
+    """The reference and the name, as a card or a map labels the place: "US-10272 Bush Family Home", or for a summit with no name "W5T/GU-018 (no name, 7,916 ft)"."""
+    name = place_name(park, sota)
+    if name or not sota or not (park or {}).get("name"):
+        return f"{ref} {name}".strip()
+    feet = (park or {}).get("altFt") or str(park["name"]).replace(",", "")
+    return f"{ref} (no name, {int(feet):,} ft)"
 
 
 def pota_headline(card):

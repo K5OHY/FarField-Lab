@@ -1757,8 +1757,9 @@ class LogCheckReportsAndPlaces(unittest.TestCase):
         self.assertNotIn("10m", bal.index)                                                          # digital dB reports are not S reports
         html = lh.balance_html(bal.reset_index())
         self.assertIn("Do they hear you as well as you hear them?", html)
-        self.assertIn("+12 dB", html)
-        self.assertIn("-12 dB", html)
+        self.assertIn("+2.0 S-units", html)                                                     # shown in S-units, not dB
+        self.assertIn("-2.0 S-units", html)
+        self.assertNotIn(" dB</td>", html)
         self.assertEqual(html.count("&ndash;"), 2)                                                  # no difference shown for 40m or 15m
         self.assertEqual(lh.balance_html(lc.reports_balance(lc.parse_adif("<CALL:5>W1AAA <QSO_DATE:8>20261118 <TIME_ON:4>2000 <BAND:3>20m <MODE:2>CW <EOR>"))), "")
 

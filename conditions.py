@@ -190,7 +190,7 @@ def short_highlights(result, power_w, mode, margin_db, units="mi", window_min=60
         out.append(("DX likely: " + ", ".join(f"{b} {_where(r)}" for b, r, _ in good[:4]),
                     f"Best: {good[0][0]} to {_where(good[0][1])}, {result['chance'].at[good[0][0], good[0][1]]:.0%} of "
                     f"{int(result['regions_n'].at[good[0][0], good[0][1]])} receivers."))
-    elif solid:                    # a region with enough receivers comes before the thin hints, as the top card's "DX evidence good" does
+    elif solid:                    # a region with enough receivers comes before the thin hints, as the top card's "DX coverage: good" does
         band, region, _ = max(solid, key=lambda c: c[2])
         hinted = (" Only hints beyond that, from 1 or 2 receivers each (" + ", ".join(f"{b} {_where(r)}" for b, r, _ in hints[:3]) + ")."
                   if hints else "")
@@ -211,8 +211,8 @@ def short_highlights(result, power_w, mode, margin_db, units="mi", window_min=60
             near = [b for b in avg.index[1:3] if avg[b] >= avg.iloc[0] - 2]
             out.append((f"US and Canada: {avg.index[0]}" + (f" (also {', '.join(near)})" if near else ""),
                         f"Strongest, about {avg.iloc[0]:+.0f} dB over the threshold."))
-    rising = [b for b in bands.index if bands.at[b, "Trend"] == "opening" and bands.at[b, "Status"] not in ("Quiet", "Local")]
-    falling = [b for b in bands.index if bands.at[b, "Trend"] == "fading" and bands.at[b, "Status"] not in ("Quiet", "Local")]
+    rising = [b for b in bands.index if bands.at[b, "Trend"] == "opening" and bands.at[b, "Status"] not in ("Quiet", "Local", "Few")]
+    falling = [b for b in bands.index if bands.at[b, "Trend"] == "fading" and bands.at[b, "Status"] not in ("Quiet", "Local", "Few")]
     if rising:
         out.append((f"{', '.join(rising)} rising", f"These figures average the last {window_min} minutes, so expect it a little "
                     "stronger now."))
@@ -270,7 +270,7 @@ def headline(result, power_w, mode, margin_db, units="mi", window_min=60):
             band, region, m = max(need_more, key=lambda c: c[2])
             lines.append(f"With more power: {band} to {_where(region)} would need about {_watts(float(need.at[band, region]))}.")
     status = bands["Status"]
-    open_, marg, local, quiet = (list(status[status == s].index) for s in ("Open", "Marginal", "Local", "Quiet"))
+    open_, marg, local, quiet, few = (list(status[status == s].index) for s in ("Open", "Marginal", "Local", "Quiet", "Few"))
     parts = []
     if open_:
         parts.append(f"**open:** {', '.join(open_)}")
@@ -280,9 +280,11 @@ def headline(result, power_w, mode, margin_db, units="mi", window_min=60):
         parts.append(f"**local only** (heard nearby, no skip yet): {', '.join(local)}")
     if quiet:
         parts.append(f"**quiet:** {', '.join(quiet)}")
+    if few:
+        parts.append(f"**too few receivers to say:** {', '.join(few)}")
     lines.append("Bands " + "; ".join(parts) + ".")
-    rising = [b for b in bands.index if bands.at[b, "Trend"] == "opening" and bands.at[b, "Status"] not in ("Quiet", "Local")]
-    falling = [b for b in bands.index if bands.at[b, "Trend"] == "fading" and bands.at[b, "Status"] not in ("Quiet", "Local")]
+    rising = [b for b in bands.index if bands.at[b, "Trend"] == "opening" and bands.at[b, "Status"] not in ("Quiet", "Local", "Few")]
+    falling = [b for b in bands.index if bands.at[b, "Trend"] == "fading" and bands.at[b, "Status"] not in ("Quiet", "Local", "Few")]
     moves = ([f"{', '.join(rising)} {'is' if len(rising) == 1 else 'are'} opening up"] if rising else []) +             ([f"{', '.join(falling)} {'is' if len(falling) == 1 else 'are'} fading"] if falling else [])
     if moves:
         lines.append("Right now " + " and ".join(moves) + ".")
@@ -371,7 +373,7 @@ def analyze(spots, home, power_w, mode, end, window_min=60, antenna_db=0.0, marg
         skip_km = MIN_SKIP_MILES.get(band, 0) * 1.609344
         good_far, marginal_far = good[good["km"] >= skip_km], marginal[marginal["km"] >= skip_km]
         status = ("Open" if len(good_far) >= 3 else "Marginal" if len(good_far) + len(marginal_far) >= 2
-                  else "Local" if len(good) >= 3 or len(good) + len(marginal) >= 2 else "Quiet")
+                  else "Local" if len(good) >= 3 or len(good) + len(marginal) >= 2 else "Few" if len(r) < 2 else "Quiet")   # 1 receiver says too little to call a band quiet
         far = good.sort_values("km", ascending=False).head(1)
         bands.append({"Band": band, "Status": status, "Spots": len(sb), "Stations near you": sb["tx"].nunique(),
                       "Receivers": len(r), "Good": len(good), "Marginal": len(marginal), "Trend": trend,

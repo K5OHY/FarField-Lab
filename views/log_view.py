@@ -234,14 +234,21 @@ def _pota_cards(log, call):
             st.html(lh.CSS + banner)
         if park and park.get("latitude") is not None and park.get("longitude") is not None:
             left, right = st.columns([2, 3])
-            left.iframe(park_map(float(park["latitude"]), float(park["longitude"]), f"{ref} {park.get('name', '')}".strip()).get_root().render(), height=300)
-            facts = lh.summit_facts_html(card) if program == "SOTA" else lh.park_facts_html(card)
-            if facts:
-                left.html(lh.CSS + facts)
-            _p2p_block(left, log, ref, program, (float(park["latitude"]), float(park["longitude"]), f"{ref} {park.get('name', '')}".strip()), noun)
-            right.html(lh.CSS + lh.pota_html(card))
+            title = lc.place_title(ref, park, program == "SOTA")
+            left.iframe(park_map(float(park["latitude"]), float(park["longitude"]), title).get_root().render(), height=300)
+            _p2p_block(left, log, ref, program, (float(park["latitude"]), float(park["longitude"]), title), noun)
+            right.html(lh.CSS + lh.pota_html(card, rankings=False))
         else:
-            st.html(lh.CSS + lh.pota_html(card))
+            st.html(lh.CSS + lh.pota_html(card, rankings=False))
+        facts = (lh.summit_facts_html(card) if program == "SOTA" else lh.park_facts_html(card)) if park else ""
+        rankings = lh.pota_rankings_html(card)
+        if facts or rankings:          # what is known about the place and its leaderboards, folded so they do not push "Who followed you" down the page
+            with st.expander(f"{noun.capitalize()} details and rankings"):
+                f_col, r_col = st.columns([2, 3])
+                if facts:
+                    f_col.html(lh.CSS + facts)
+                if rankings:
+                    r_col.html(lh.CSS + rankings)
     return cards
 
 
@@ -661,8 +668,8 @@ def _openings_section(grid, log, home, power, mode, zone, radius_km, skimmers, d
                 if extra:                          # a destination only the RBN spots found: it has no tab, so it is said here
                     note = (note + " " if note else "") + f"RBN skimmers in {', '.join(extra)} spotted you, though the nearby WSPR showed no path and you logged no contact there."
                 grid_slot.html(lh.CSS + lh.destination_html(current, timeline, BAND_COLORS, empty, note, (band, pd.Timestamp(slot))))
-                first = current["panels"][0]["lines"][0] if current["panels"] and current["panels"][0]["lines"] else None
-                headline = f"{current['name']}, {first[0]}: {first[1]}" if first else ""
+                first = current["panels"][0]["short"][0] if current["panels"] and current["panels"][0]["short"] else None
+                headline = f"{first[0]} to {current['name']}: {first[1]}" if first else ""      # the findings row's short form; the openings keep the full sentence
             table_slot.empty()
             explain_slot.html(lh.CSS + lh.band_cards_explain_html(timeline, grid))
             words_slot.empty()
@@ -849,21 +856,21 @@ def _glance(park_cards, rep, spots, skimmers, home, headline, result):
     who RBN heard you, the openings and the comparison with RBN. A finding that cannot be made yet or at all is left out."""
     items = []                  # the park or summit card follows this row at once, so it is not repeated here
     if len(rep):
-        items.append(("Worked you on more than one band", lh.followers_headline(rep), "sec-hunters"))
+        items.append(("Followed you across bands", lh.followers_short(rep), "sec-hunters"))
     if spots is not None and len(spots):
         sk = lo.skimmer_table(spots, skimmers, home)
         bands = lc.bands_top_down(spots)
-        text = f"{lreach.reporter_count(spots)} RBN skimmers spotted you, on {', '.join(bands)}."
+        text = f"{lreach.reporter_count(spots)} skimmers on {len(bands)} band{'s' if len(bands) != 1 else ''}."
         if len(sk):
-            far = sk.loc[sk["km"].idxmax()]
-            text += f" The farthest was {far['who']}, {far['km']:,.0f} km ({far['km'] / 1.609344:,.0f} mi) away."
-        items.append(("RBN and your contacts", text, "sec-session"))
+            far, units = sk.loc[sk["km"].idxmax()], st.session_state.get("units_in", "mi")
+            text += f" Farthest: {far['who']}, {far['km'] / (1.609344 if units == 'mi' else 1):,.0f} {units}."
+        items.append(("RBN spotted you", text, "sec-session"))
     if headline:
         items.append(("Band openings", headline, "sec-openings"))
     if result is not None and pd.notna(result["overall"]["stronger_db"]):
         o = result["overall"]
-        items.append(("Signal against the WSPR reference", f"Experimental: about {o['stronger_db']:+.0f} dB against the nearby WSPR reference, from "
-                                                                f"{o.get('match_rx', o['matches'])} skimmers.", "sec-signal"))
+        n = o.get("match_rx", o["matches"])
+        items.append(("Signal vs nearby WSPR", f"About {o['stronger_db']:+.0f} dB, from {n} skimmer{'s' if n != 1 else ''} (experimental).", "sec-signal"))
     return lh.glance_html(items)
 
 

@@ -181,8 +181,20 @@ def _ink(colour):
     return "#000" if 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2] > 0.18 else "#fff"
 
 
-def _story_box(story):
-    """The days around your session: the sentences that tell what the sun did, and a chart of Kp, flares and the ejections NASA links to a storm, with your session shaded."""
+def quiet_day(f, story=None):
+    """True when nothing in the session or the days around it is worth leading with: no flare reached R1 (M1) in the session, the magnetic field stayed under storm
+    level (Kp 5) in the session and in the days around it, and NASA links no storm to them. The card then keeps the day's figures and folds the rest."""
+    focus, peak = f.get("focus"), f.get("kp_peak")
+    if (focus and focus.get("level")) or (peak and peak[1] >= 5):
+        return False
+    if story and (story.get("storms") or max((v for _, v in story.get("kp") or []), default=0) >= 5):
+        return False
+    return True
+
+
+def _story_box(story, folded=False):
+    """The days around your session: the sentences that tell what the sun did, and a chart of Kp, flares and the ejections NASA links to a storm, with your session shaded.
+    `folded` (a quiet day) puts it all under a closed heading."""
     start, end = story["start"], story["end"]
     span = (end - start).total_seconds()
     left = lambda t: max(0.0, min(100.0, (pd.Timestamp(t) - start).total_seconds() / span * 100))
@@ -251,18 +263,22 @@ def _story_box(story):
                 f'<div class="sw-plot" style="height:{h}px">{grid}{sess}{body}</div></div>')
     items = "".join(f"<li>{escape(x)}</li>" for x in story["sentences"])
     session_label = f'<span class="sw-slab" style="left:{left(a):.3f}%;top:{kp_h - 14}px">Your session</span>'
-    return ('<div class="sw-box"><h5>The days around your session</h5>'
+    return (('<div class="sw-box"><details><summary>The days around your session</summary>' if folded else '<div class="sw-box"><h5>The days around your session</h5>')
             + (f'<ul class="sw-story">{items}</ul>' if items else "")
             + '<div class="sw-grid">'
             + row("Magnetic activity", "Kp, 3-hour steps", bars + storm_line + labels + session_label, kp_h)
             + row("Flares", "M and X, at their peak", fl, 44)
             + (row("Ejections from the Sun", "CMEs NASA links to a storm", ce, 62) if story["storms"] else "")
             + f'<div></div><div class="sw-axis">{axis}</div></div>'
-            + '<p class="sw-foot">Times are UTC.' + (" Purple diamonds are ejections at the moment they left the Sun, each with an arrow to the shock NASA links to the storm." if story["storms"] else "") + ' The shaded band is your session.</p></div>')
+            + '<p class="sw-foot">Times are UTC.' + (" Purple diamonds are ejections at the moment they left the Sun, each with an arrow to the shock NASA links to the storm." if story["storms"] else "") + ' The shaded band is your session.</p>'
+            + ('</details></div>' if folded else '</div>'))
 
 
 def _focus_box(f, colours):
+    """A box on the strongest flare of the session, or '' when none reached R1 (M1): a smaller one is in its tile already, which says it was too small to affect HF."""
     focus = f["focus"]
+    if f["flares"] is not None and not (focus and focus.get("level")):
+        return ""
     if f["flares"] is None:
         return '<div class="sw-box"><h5>Flare in focus</h5><p class="sw-foot" style="margin:0">The flare list could not be read for these dates, so there is no flare to show.</p></div>'
     if not focus:
@@ -322,12 +338,17 @@ def _details(f, story=None):
     return '<div class="sw-box"><details><summary>Technical details and data coverage</summary><ul>' + "".join(f"<li>{x}</li>" for x in lines) + "</ul></details></div>"
 
 
+def _pair(focus, means):
+    """The flare box beside what it means for HF, or what it means alone, full width, when there is no flare to show."""
+    return f'<div class="sw-2">{focus}{means}</div>' if focus else means
+
+
 def space_html(f, colours, story=None):
     """The card as HTML for st.html (with log_check_html.CSS), or '' when there are no facts."""
     if not f:
         return ""
     return (CSS + '<div class="lc"><div class="lc-card"><h4 class="sw-head">Space weather during your session</h4>'
             '<p class="sw-sub">The solar background, the magnetic field and the events that can affect HF, set beside the hours you were on the air.</p>'
-            f'<div class="sw-line">{escape(f["headline"])}</div>' + _tiles(f, None) + (_story_box(story) if story else "") + _timeline(f, colours)
-            + f'<div class="sw-2">{_focus_box(f, colours)}{_means_box(f)}</div>' + _details(f, story)
+            f'<div class="sw-line">{escape(f["headline"])}</div>' + _tiles(f, None) + (_story_box(story, folded=quiet_day(f, story)) if story else "") + _timeline(f, colours)
+            + _pair(_focus_box(f, colours), _means_box(f)) + _details(f, story)
             + '<p class="sw-foot">Sources: GFZ Potsdam (Kp and solar flux), NOAA SWPC (flares, through NOAA or NASA\'s HEK for past dates). All times UTC.</p></div></div>')

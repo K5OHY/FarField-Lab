@@ -1197,8 +1197,9 @@ class TheGlanceRow(unittest.TestCase):
         self.assertNotIn("sec-session", early)                                                 # RBN not read yet
         spots = pd.DataFrame({"spotter": ["DL1SKM", "JA1SKM"], "band": ["20m", "15m"], "snr": [12.0, 8.0], "time": [T("2026-11-18 20:12"), T("2026-11-18 20:22")]})
         later = _glance([], rep, spots, {"DL1SKM": (50.0, 10.0), "JA1SKM": (36.0, 140.0)}, HOME, "Looking at Europe: WSPR showed a path in 2 of 4 boxes.", None)
-        self.assertIn("2 RBN skimmers spotted you, on 20m, 15m.", later.replace("15m, 20m", "20m, 15m"))
-        self.assertIn("The farthest was JA1SKM", later)
+        self.assertIn("2 skimmers on 2 bands.", later)
+        self.assertIn("Farthest: JA1SKM", later)
+        self.assertIn("1 on two bands.", later)                                                   # the short form of who followed you
         self.assertIn("sec-openings", later)
 
 
@@ -1462,6 +1463,20 @@ class ContactMapsWithoutRbn(unittest.TestCase):
     def test_the_placing_of_contacts_does_not_need_any_rbn_data(self):
         places = lc.contact_places(log_of(rec("DL1AAA", "2010", gridsquare="JN58"), rec("W1AAA", "2040", state="NY", country="United States")), HOME)
         self.assertEqual(places["c_source"].tolist(), ["grid", "state"])                            # the right-hand map's data comes from the log alone
+
+
+class TheShortOpeningsLine(unittest.TestCase):
+    """The findings row says each case of the openings in a few words; the openings section keeps the full sentence."""
+
+    def test_each_case_in_a_few_words(self):
+        step, t = pd.Timedelta(minutes=30), T("2026-11-21 21:42")
+        mine = [{"time": t, "call": "JH1OCC"}]
+        self.assertEqual(lo.short_finding(mine, [t.floor("30min")], True, None, step), "worked, with a nearby WSPR path there at the time.")
+        self.assertEqual(lo.short_finding(mine, [T("2026-11-21 18:00")], False, None, step), "worked; nearby WSPR showed a path there earlier.")
+        self.assertEqual(lo.short_finding(mine, [], False, {"reports": 757, "receivers": 128}, step), "worked, but nearby WSPR showed no path there.")
+        self.assertEqual(lo.short_finding(mine, [], False, {"reports": 0, "receivers": 0}, step), "worked; there was no nearby WSPR on the band then.")
+        self.assertEqual(lo.short_finding([], [t], False, None, step), "nearby WSPR showed a path there; no contact logged.")
+        self.assertEqual(lo.short_finding([], [], False, None, step), "RBN spotted you there; no WSPR path or contact.")
 
 
 if __name__ == "__main__":

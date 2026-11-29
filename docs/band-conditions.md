@@ -27,9 +27,9 @@ It takes the WSPR stations transmitting near you in the last half hour and resta
 
 ## Read the result
 
-- **The top card** says what the figures are for (your power, mode and grid), how many WSPR spots and stations are behind them, and how far to trust DX: **Thin DX evidence**, **DX reports available · regional evidence sparse**, or **DX evidence good**.
+- **The top card** says what the figures are for (your power, mode and grid), how many WSPR spots and stations are behind them, and how far to trust DX: **DX coverage: very thin**, **DX coverage: thin in each region**, or **DX coverage: good**. It is about how many receivers are listening far away, not whether DX is easy.
 - **A tile for each band** shows:
-  - its status: **Open**, **Marginal**, **Local only** (the only receivers hearing you are close by, so nothing has skipped yet) or **Quiet**, with an arrow when it is rising or fading;
+  - its status: **Open**, **Marginal**, **Local only** (the only receivers hearing you are close by, so nothing has skipped yet), **Quiet** or **Too few receivers** (only 1 receiver heard the stations near you on that band), with an arrow when it is rising or fading;
   - how far away the best receiver was;
   - a few small bars for how its strength moved over the look-back;
   - how much data is behind it: **High**, **Moderate** or **Low** confidence.
@@ -78,7 +78,7 @@ The page is a dashboard you can read at a glance. A tile for each band shows its
 
 ### The top card and the tiles
 
-The card at the top says what the figures are for (your power, mode and grid), how many WSPR spots and stations are behind them, and how far to trust DX: **Thin DX evidence** (fewer than 5 receivers outside the US and Canada), **DX reports available · regional evidence sparse** (reports from afar, but no one region has enough receivers for a solid reading), or **DX evidence good**. In each band's tile, the status is **Open**, **Marginal**, **Local only** or **Quiet**, with an arrow when it is rising or fading, and the confidence is **High** (15 or more receivers), **Moderate** (6 or more) or **Low**.
+The card at the top says what the figures are for (your power, mode and grid), how many WSPR spots and stations are behind them, and how far to trust DX: **DX coverage: very thin** (fewer than 5 receivers outside the US and Canada), **DX coverage: thin in each region** (reports from afar, but no one region has enough receivers for a solid reading), or **DX coverage: good** (at least one region has enough). In each band's tile, the status is **Open**, **Marginal**, **Local only**, **Quiet** or **Too few receivers**, with an arrow when it is rising or fading, and the confidence is **High** (15 or more receivers), **Moderate** (6 or more) or **Low**.
 
 ### The sidebar, top to bottom
 

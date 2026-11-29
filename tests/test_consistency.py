@@ -57,7 +57,7 @@ class TheDashboardDoesNotContradictItself(unittest.TestCase):
         from views import conditions_view
         with mock.patch.object(conditions_view.cond, "_dx_cells", return_value=([("20m", "Asia", .5)], [], [], [("20m", "Asia", .5)])):
             label, tone, text = conditions_view._dx_badge(self.result(7), "mi", 1.6)
-        self.assertEqual(label, "DX reports available · regional evidence sparse")
+        self.assertEqual(label, "DX coverage: thin in each region")
         self.assertEqual(tone, "ta")
         self.assertIn("no single region has enough", text)
 
@@ -65,9 +65,9 @@ class TheDashboardDoesNotContradictItself(unittest.TestCase):
         from views import conditions_view
         with mock.patch.object(conditions_view.cond, "_dx_cells", return_value=([], [("20m", "Asia", .8)], [("20m", "Asia", .8)], [])):
             label, tone, text = conditions_view._dx_badge(self.result(7), "mi", 1.6)
-        self.assertEqual((label, tone), ("DX evidence good", "tg"))
+        self.assertEqual((label, tone), ("DX coverage: good", "tg"))
         self.assertIn("at least one region has enough", text)
-        self.assertEqual(conditions_view._dx_badge(self.result(2), "mi", 1.6)[0], "Thin DX evidence")
+        self.assertEqual(conditions_view._dx_badge(self.result(2), "mi", 1.6)[0], "DX coverage: very thin")
 
 
 class AFlaresPeakAndIntervalAreTold(unittest.TestCase):
@@ -186,7 +186,7 @@ class TheSkimmerCardCountsAsTheText(unittest.TestCase):
 
 
 class BandConditionsSaysOneThingAboutDx(unittest.TestCase):
-    """A region with enough receivers (which makes the top card say 'DX evidence good') is never followed by 'No solid DX yet' in the highlights."""
+    """A region with enough receivers (which makes the top card say 'DX coverage: good') is never followed by 'No solid DX yet' in the highlights."""
 
     def result(self):
         bands = pd.DataFrame({"Trend": ["steady", "steady"], "Status": ["Local", "Quiet"]}, index=["20m", "15m"])
@@ -201,7 +201,7 @@ class BandConditionsSaysOneThingAboutDx(unittest.TestCase):
         result = self.result()
         cells, solid, good, hints = cond._dx_cells(result)
         self.assertEqual((len(solid), len(good), len(hints)), (1, 0, 1))                     # 20m Asia is solid but unlikely; 15m Europe is a 2-receiver hint
-        self.assertEqual(conditions_view._dx_badge(result, "mi", 1.6)[0], "DX evidence good")
+        self.assertEqual(conditions_view._dx_badge(result, "mi", 1.6)[0], "DX coverage: good")
         heads = [h for h, _ in cond.short_highlights(result, 5, "CW", 0)]
         self.assertNotIn("No solid DX yet", heads)
         self.assertTrue(heads[0].startswith("DX is hard at 5 W CW"), heads)
@@ -250,6 +250,72 @@ class CompareNamesEachCountItGives(unittest.TestCase):
         self.assertIn("158 of those heard both in the same pair", text)
         an["leave_out"] = None
         self.assertIn("158 of them heard both in the same pair", compare_view._shared_counts_note(an, "receiver"))
+
+
+class ASummitWithNoNameIsCalledByItsReference(unittest.TestCase):
+    SUMMIT = {"summitCode": "W5T/GU-018", "name": "7916", "altFt": 7916, "points": 10}
+
+    def test_its_height_is_not_used_as_a_name(self):
+        self.assertEqual(lc.place_name(self.SUMMIT, sota=True), "")
+        self.assertEqual(lc.place_title("W5T/GU-018", self.SUMMIT, sota=True), "W5T/GU-018 (no name, 7,916 ft)")
+        self.assertEqual(lc.place_title("W5T/GU-001", {"name": "Guadalupe Peak", "altFt": 8751}, sota=True), "W5T/GU-001 Guadalupe Peak")
+        self.assertEqual(lc.place_title("US-10272", {"name": "Bush Family Home"}), "US-10272 Bush Family Home")
+
+    def test_the_headline_and_the_card_use_the_reference(self):
+        log = lc.parse_adif("<ADIF_VER:5>3.1.4 <EOH> " + "".join(
+            f"<CALL:5>W{i}AAA <QSO_DATE:8>20260331 <TIME_ON:4>18{i:02d} <BAND:3>20m <MODE:2>CW <STATION_CALLSIGN:5>K5OHY <MY_SOTA_REF:10>W5T/GU-018 <EOR> " for i in range(4)))
+        acts = pd.DataFrame({"call": ["N5XX"], "date": [T("2025-05-01")], "total": [4], "cw": [0], "phone": [0], "data": [0]})
+        card = lc.pota_compare(log, "W5T/GU-018", self.SUMMIT, acts, "K5OHY", None, "SOTA")
+        self.assertNotIn("7916", lc.pota_headline(card)["title"])
+        self.assertIn("W5T/GU-018", lc.pota_headline(card)["title"])
+        self.assertIn("W5T/GU-018 (no name, 7,916 ft)", lh.pota_html(card))
+
+
+class TheParkRankingsAreFolded(unittest.TestCase):
+    def test_the_card_leaves_the_tables_to_their_own_box(self):
+        log = lc.parse_adif("<ADIF_VER:5>3.1.4 <EOH> " + "".join(
+            f"<CALL:5>W{i}AAA <QSO_DATE:8>20261121 <TIME_ON:4>18{i:02d} <BAND:3>20m <MODE:2>CW <STATION_CALLSIGN:5>K5OHY <MY_POTA_REF:8>US-10272 <EOR> " for i in range(10)))
+        acts = pd.DataFrame({"call": ["N5XX", "K5OHY"], "date": [T("2025-05-01"), T("2026-11-21")], "total": [30, 10], "cw": [30, 10], "phone": [0, 0], "data": [0, 0]})
+        card = lc.pota_compare(lc.counted(log), "US-10272", {"name": "Bush Family Home"}, acts, "K5OHY")
+        full, short, folded = lh.pota_html(card), lh.pota_html(card, rankings=False), lh.pota_rankings_html(card)
+        for table in ("top activators", "biggest activations listed"):
+            self.assertIn(table, full)
+            self.assertNotIn(table, short)
+            self.assertIn(table, folded)
+        self.assertIn("How this park compares", short)
+
+
+class SpaceWeatherOnAQuietDay(unittest.TestCase):
+    def facts(self, level=None, kp=1.7):
+        focus = {"class": "M2.0" if level else "B4.7", "level": level, "bands": [], "overlap": [], "light": "daylight", "peak": T("2026-11-21 19:27"), "detail": {}}
+        return {"focus": focus, "flares": [(T("2026-11-21 19:27"), focus["class"])], "kp_peak": (T("2026-11-21 18:00"), kp)}
+
+    def test_a_small_flare_gets_no_box_and_the_days_around_are_folded(self):
+        import log_space_html as sh
+        quiet = self.facts()
+        self.assertTrue(sh.quiet_day(quiet, {"storms": [], "kp": [(T("2026-11-20"), 4.7)]}))
+        self.assertEqual(sh._focus_box(quiet, {}), "")
+        self.assertFalse(sh.quiet_day(self.facts(level="R1")))                                  # an M flare in the session
+        self.assertIn("Flare in focus", sh._focus_box(self.facts(level="R1"), {}))
+        self.assertFalse(sh.quiet_day(self.facts(kp=5.3)))                                      # a storm in the session
+        self.assertFalse(sh.quiet_day(quiet, {"storms": [], "kp": [(T("2026-11-20"), 6.0)]}))   # a storm in the days around
+
+    def test_what_it_means_takes_the_whole_width_when_there_is_no_flare_box(self):
+        import log_space_html as sh
+        self.assertEqual(sh._pair("", "<div>means</div>"), "<div>means</div>")
+        self.assertIn('class="sw-2"', sh._pair("<div>flare</div>", "<div>means</div>"))
+
+
+class ABandWithOneReceiverIsNotCalledQuiet(unittest.TestCase):
+    def test_the_tile_and_the_summary_say_too_few_receivers(self):
+        import conditions as cond
+        import dashboard
+        self.assertEqual(dashboard.state("Few", "unclear"), ("Too few receivers", "tm"))
+        result = BandConditionsSaysOneThingAboutDx().result()
+        result["bands"] = pd.DataFrame({"Trend": ["steady", "unclear"], "Status": ["Local", "Few"]}, index=["20m", "15m"])
+        text = " ".join(cond.headline(result, 5, "CW", 0))
+        self.assertIn("**too few receivers to say:** 15m", text)
+        self.assertNotIn("**quiet:**", text)
 
 
 if __name__ == "__main__":

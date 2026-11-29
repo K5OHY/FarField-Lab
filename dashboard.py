@@ -79,6 +79,8 @@ def state(status, trend):
         return "Marginal" + (" ↗" if rising else " ↘" if falling else ""), "ta"
     if status == "Local":
         return "Local only", "tm"
+    if status == "Few":
+        return "Too few receivers", "tm"
     return "Quiet", "tm"
 
 

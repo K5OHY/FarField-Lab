@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 import log_foundations as lf
-from log_check import BALANCE_MIN, CONTINENT_NAMES, DX_FIRST, DX_MILES, DXCC_ENTITIES, CQ_ZONES, HABIT_SHARE, HIGH_DB, NEAR_REGIONS, SPLIT_KM, bands_top_down, pota_notes
+from log_check import BALANCE_MIN, CONTINENT_NAMES, DB_PER_S, DX_FIRST, DX_MILES, DXCC_ENTITIES, CQ_ZONES, HABIT_SHARE, HIGH_DB, NEAR_REGIONS, SPLIT_KM, bands_top_down, place_title, pota_notes
 
 BLUE, TEAL, AMBER = "#5B8CFF", "#19B5AE", "#F0A020"
 
@@ -673,17 +673,17 @@ def conditions_html(grid, notes, power_w, mode="CW", tz_name=None):
 
 
 def balance_html(bal):
-    """Who hears whom, by band: the average S they gave you and you gave them, the difference in dB, and a plain reading. Empty when no
-    contact carries a report both ways."""
+    """Who hears whom, by band: the average S they gave you and you gave them, the difference in S-units (not dB: logged reports are often habit, and a dB
+    figure would look more exact than they are), and a plain reading. Empty when no contact carries a report both ways."""
     if bal.empty:
         return ""
     rows = []
     for r in bal.itertuples():
-        diff = f"{r.diff_db:+.0f} dB" if r.n >= BALANCE_MIN and r.habit < HABIT_SHARE else "&ndash;"
+        diff = f"{r.diff_db / DB_PER_S:+.1f} S-units" if r.n >= BALANCE_MIN and r.habit < HABIT_SHARE else "&ndash;"
         label = f"<b>{escape(r.band)}</b>"
         rows.append(f"<tr><td>{label}</td><td>{r.n}</td><td>S{r.got:.1f}</td><td>S{r.gave:.1f}</td><td>{diff}</td><td>{escape(r.reading)}</td></tr>")
     return ('<div class="lc"><div class="lc-card"><h4>Do they hear you as well as you hear them?</h4>'
-            '<p class="sub">From the reports in your log. A report is the S in RST (579 is S7); one S-unit is about 6 dB. A positive difference means the stations '
+            '<p class="sub">From the reports in your log. A report is the S in RST (579 is S7). The difference is in S-units: a positive one means the stations '
             'you worked gave you stronger reports than you gave them. Many operators send a 9 out of habit, and a difference can come from their antenna, their noise or their '
             'habits as easily as from your station, so this is a rough picture, not a measurement. A band needs at least '
             f'{BALANCE_MIN} contacts with a report both ways before it says anything.</p>'
@@ -951,11 +951,11 @@ def pota_banner_html(card):
             + (f'<p class="s">{escape(h["standing"])}</p>' if h["standing"] else "") + "</div></div>")
 
 
-def pota_html(card):
+def pota_html(card, rankings=True):
     """How a park or summit compares: a few counts, one line for each activation in the log and for everything under your callsign, and two short
-    tables: the top activators and the biggest activations. SOTA lists QSOs only, so its tables have no mode columns."""
+    tables: the top activators and the biggest activations. SOTA lists QSOs only, so its tables have no mode columns. With `rankings` False the two tables are
+    left out: the Log page folds them, with the facts about the place, under 'Park details and rankings' (pota_rankings_html)."""
     noun, program = card.get("noun", "park"), card.get("program", "POTA")
-    modes = program == "POTA"
     tiles = ('<div class="lc-tiles">' + _tile(f"{card['n_acts']:,}", "--b", f"activations at this {noun}", f"listed by {program}")
              + _tile(f"{card['n_activators']:,}", "--t", "activators", "different stations")
              + _tile(f"{card['yours_listed']:,}", "--a", "your activations here", f"listed under {escape(card['me'])}") + "</div>")
@@ -966,6 +966,15 @@ def pota_html(card):
         says += (f'<p class="sub" style="margin-top:8px"><b>Your SOTA activator total: {total["total"]:,} points</b> ({total["points"]:,} summit points and '
                  f'{total["bonus"]:,} bonus) from {total["summits"]:,} summit{"s" if total["summits"] != 1 else ""}; {place} of {total["of"]:,} activators on SOTA\'s '
                  f'Roll of Honour, {escape(total["as_of"])}. It counts the logs uploaded to SOTA, so an activation not yet uploaded is not in it.</p>')
+    return (f'<div class="lc"><div class="lc-card"><h4>How this {noun} compares: ' + escape(place_title(card["ref"], card["park"], card.get("program") == "SOTA")) + "</h4>"
+            f'<p class="sub">Counts from {program}\'s public activation list, as the activators uploaded them, so they can be out of date. '
+            f'An activation is one UTC day at the {noun}. Ranks are by QSOs, with the most first; a tie shares a rank.</p>' + tiles + says
+            + (_pota_tables(card) if rankings else "") + '</div></div>')
+
+
+def _pota_tables(card):
+    """The park's or summit's top activators and its biggest activations listed, as two short tables (no mode columns for SOTA, which lists QSOs only)."""
+    noun, modes = card.get("noun", "park"), card.get("program", "POTA") == "POTA"
     act = card["top_activators"]
     rows_a = "".join(f"<tr><td>{escape(str(who))}" + (" <small>(you)</small>" if who == card["me"] else "")
                      + f"</td><td>{int(r.activations):,}</td><td>{int(r.qsos):,}</td>" + (f"<td>{int(r.cw):,}</td>" if modes else "") + "</tr>" for who, r in act.iterrows())
@@ -976,9 +985,13 @@ def pota_html(card):
                    + f"</td><td>{r.total:,}</td>" + (f"<td>{r.cw:,}</td><td>{r.phone:,}</td><td>{r.data:,}</td>" if modes else "") + "</tr>" for r in top.itertuples())
     table = (f'<p class="sub" style="margin-top:12px"><b>The biggest activations listed for this {noun}</b></p><div class="lc-cgw"><table class="lc-reg"><tr><th>Date</th><th>Station</th>'
              '<th>QSOs</th>' + ("<th>CW</th><th>Phone</th><th>Data</th>" if modes else "") + '</tr>' + rows + "</table></div>") if len(top) else ""
-    return (f'<div class="lc"><div class="lc-card"><h4>How this {noun} compares: ' + escape(f"{card['ref']} {card['name']}".strip()) + "</h4>"
-            f'<p class="sub">Counts from {program}\'s public activation list, as the activators uploaded them, so they can be out of date. '
-            f'An activation is one UTC day at the {noun}. Ranks are by QSOs, with the most first; a tie shares a rank.</p>' + tiles + says + table_a + table + '</div></div>')
+    return table_a + table
+
+
+def pota_rankings_html(card):
+    """The two tables pota_html leaves out when asked, in a card of their own. Empty when there are neither."""
+    tables = _pota_tables(card)
+    return f'<div class="lc"><div class="lc-card">{tables}</div></div>' if tables else ""
 
 
 def signal_example(table):
@@ -1336,6 +1349,15 @@ def followers_headline(rep):
         word = _NUMBER_WORDS.get(int(k), str(k))
         parts.append(f"{n} station{'s' if n != 1 else ''} worked you on {word} bands" if i == 0 else f"another {n} on {word}")
     return "; ".join(parts) + "."
+
+
+def followers_short(rep):
+    """The same as followers_headline in fewer words, for the findings row: '1 on five bands, 3 on three, 11 on two.'"""
+    if not len(rep):
+        return "Nobody was worked on more than one band."
+    parts = [f"{n} on {_NUMBER_WORDS.get(int(k), str(k))} bands" if i == 0 else f"{n} on {_NUMBER_WORDS.get(int(k), str(k))}"
+             for i, (k, n) in enumerate(rep["k"].value_counts().sort_index(ascending=False).items())]
+    return ", ".join(parts) + "."
 
 
 def ladder_rest_html(log, first=LADDER_ROWS):
