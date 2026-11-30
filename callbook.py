@@ -11,6 +11,9 @@ Two kinds of answer come from HamQTH.com's public data service (data provided by
 The key is sent in a header to HamQTH and nowhere else: never in an address, a message, a log line or a saved file. A portable callsign (EA8/DF4UE, W1AW/P) is placed by
 the area of the whole callsign, because a callbook entry is the operator's home, not where the portable station was.
 
+A position of 0 degrees north, 0 degrees east is never used: it is what HamQTH sends when the station never filled in a position, and it put an Ontario station in
+the sea off Africa. The call's area is used instead, which the page calls approximate.
+
 Nothing here raises: a call that cannot be found is simply left out, and the caller falls back to the centre of the country. Answers are saved in the disk cache (an
 area for good, a home for the cache's usual life), and a miss is remembered for an hour so the same call is not asked twice."""
 import os
@@ -32,6 +35,11 @@ _CALL = re.compile(r"^[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,4}[A-Z](/[A-Z0-9]{1,4})?$|^[A
 _RECENT = {}                  # call -> (answer, when): kept for an hour
 RECENT_SECONDS = 3600
 _KEY_REFUSED = False          # a key HamQTH has said is not valid is not tried again while the app runs, so the user is not locked out for trying
+
+
+def no_position(lat, lon):
+    """True for the 0 N, 0 E a service sends when it has no position (a real station is never within a few km of it: it is open sea)."""
+    return abs(lat) < 0.05 and abs(lon) < 0.05
 
 
 def _setting(name):
@@ -92,7 +100,7 @@ def area_of(call):
     if lat is None or lon is None:
         entity = data.get("entity") or {}
         lat, lon = _number(entity.get("lat")), _number(entity.get("lon"))
-    if lat is None or lon is None:
+    if lat is None or lon is None or no_position(lat, lon):
         return None
     details = [p.strip() for p in str(data.get("details") or "").split(",") if p.strip()]
     place = details[0] if details else ""                                  # the country (or entity) and, when the second part names a region (it has a bracket), the region: never
@@ -112,7 +120,7 @@ def home_of(call):
         return None
     loc = data.get("location") or {}
     lat, lon = _number(loc.get("lat")), _number(loc.get("lon"))
-    if lat is None or lon is None:
+    if lat is None or lon is None or no_position(lat, lon):
         return None
     return {"lat": lat, "lon": lon, "source": "home", "where": str(loc.get("grid") or "")}
 
@@ -121,7 +129,8 @@ def _saved(kind, call):
     hit = disk_cache.get_frame(kind, call)
     if hit and len(hit[0]):
         row = hit[0].iloc[0]
-        return {"lat": float(row["lat"]), "lon": float(row["lon"]), "source": str(row["source"]), "where": "" if pd.isna(row["where"]) else str(row["where"])}
+        if not no_position(float(row["lat"]), float(row["lon"])):          # one saved before 0 N, 0 E was refused is not used
+            return {"lat": float(row["lat"]), "lon": float(row["lon"]), "source": str(row["source"]), "where": "" if pd.isna(row["where"]) else str(row["where"])}
     return None
 
 
@@ -135,8 +144,8 @@ def locate(call):
     call = str(call).strip().upper()
     if not plausible(call):
         return None
-    portable = "/" in call
-    if key_in_use() and not portable:
+    keyed = key_in_use() and "/" not in call
+    if keyed:
         saved = _saved("hqhome", call)
         if saved:
             return saved
@@ -144,8 +153,8 @@ def locate(call):
     recent = _RECENT.get(call)
     if not area and recent and time.time() - recent[1] < RECENT_SECONDS:
         return recent[0]
-    if key_in_use() and not portable:
-        home = home_of(call)
+    if keyed:
+        home = home_of(call)                      # None for a home of 0 N, 0 E: the area is used then
         if home:
             _save("hqhome", call, home)
             _RECENT[call] = (home, time.time())

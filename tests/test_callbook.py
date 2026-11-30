@@ -30,8 +30,9 @@ AREAS = {"JA1ABC": ("Japan (Kanto)", 35.7, 139.8), "JH3EUJ": ("Japan (Kinki)", 3
 class FakeHamQTH:
     """Stands in for requests.get: records every call made and answers like the service does."""
 
-    def __init__(self, key_ok=True):
+    def __init__(self, key_ok=True, home=None):
         self.calls, self.key_ok = [], key_ok
+        self.home = home or {"lat": 34.7, "lon": 135.5, "grid": "PM74QR"}
 
     def __call__(self, url, params=None, headers=None, timeout=None):
         self.calls.append((url, dict(params or {}), dict(headers or {})))
@@ -47,7 +48,7 @@ class FakeHamQTH:
                 resp.status_code, resp.json.return_value = 401, {}
             else:
                 resp.status_code = 200
-                resp.json.return_value = {"location": {"lat": 34.7, "lon": 135.5, "grid": "PM74QR"}}
+                resp.json.return_value = {"location": dict(self.home)}
         return resp
 
 
@@ -130,6 +131,18 @@ class TheLookup(unittest.TestCase):
             self.assertFalse(cb.key_in_use())
         self.assertEqual((first["source"], second["source"]), ("area", "area"))
         self.assertEqual(sum("/callbook/" in c[0] for c in fake.calls), 1)                            # asked once, then left alone
+
+    def test_a_callbook_home_with_no_position_is_not_a_place_and_the_area_is_used(self):
+        # A station that never filled in a position gets 0 N, 0 E from the callbook: an Ontario station was put in the sea off Africa.
+        with mock.patch.dict(os.environ, {"HAMQTH_API_KEY": "hqk_x"}), mock.patch("callbook.requests.get", FakeHamQTH(home={"lat": 0.0, "lon": 0.0, "grid": ""})):
+            got = cb.locate("JA1ABC")
+        self.assertEqual((got["source"], got["lat"], got["lon"]), ("area", 35.7, 139.8))
+
+    def test_a_no_position_answer_saved_before_is_not_used(self):
+        cb._save("hqarea", "JA1ABC", {"lat": 0.0, "lon": 0.0, "source": "area", "where": "Japan"})
+        with mock.patch("callbook.requests.get", FakeHamQTH()):
+            got = cb.locate("JA1ABC")
+        self.assertEqual((got["lat"], got["lon"]), (35.7, 139.8))
 
     def test_the_secret_is_never_part_of_what_a_lookup_returns(self):
         with mock.patch.dict(os.environ, {"HAMQTH_API_KEY": "hqk_secretvalue"}), mock.patch("callbook.requests.get", FakeHamQTH()):
@@ -249,3 +262,21 @@ class TheShareCardMap(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NeverOffAfrica(unittest.TestCase):
+    """Any lookup that answers 0 N, 0 E is skipped, so the next one is used: the call's area, or the centre of its country."""
+
+    def test_a_no_position_answer_from_any_lookup_is_skipped(self):
+        import rbn_data as rd
+        nowhere = (0.0, 0.0, None, "HamQTH call area (approximate - enter a grid for accuracy)")
+        with mock.patch.object(rd, "_hamqth_location", return_value=nowhere):
+            lat, lon, _, source = rd.lookup_callsign_location("VA3SHC", {})
+        self.assertFalse(rd.no_position(lat, lon))
+        self.assertIn("Canada", source)
+        self.assertIn("approximate", source)
+
+    def test_a_callbook_home_without_a_grid_is_shown_at_its_grid_squares_centre_and_named_as_the_callbook(self):
+        import rbn_data as rd
+        with mock.patch("callbook.locate", return_value={"lat": 44.59, "lon": -75.68, "source": "home", "where": ""}):
+            self.assertEqual(rd._hamqth_location("VA3SHC"), (*rd.maidenhead_to_latlon("FN24"), "FN24", "HamQTH callbook"))

@@ -49,6 +49,17 @@ ROW_RE = re.compile(
 )
 
 
+def no_position(lat, lon):
+    """True for 0 N, 0 E: what a callbook or service sends when it has no position. A real station is never there (it is open sea, off Africa)."""
+    return abs(lat) < 0.05 and abs(lon) < 0.05
+
+
+def _grid4(lat, lon):
+    """The 4 character grid square a position is in, like 'FN24'."""
+    lon, lat = min(max(lon + 180, 0), 359.999), min(max(lat + 90, 0), 179.999)
+    return f"{chr(65 + int(lon // 20))}{chr(65 + int(lat // 10))}{int(lon % 20 // 2)}{int(lat % 10)}"
+
+
 def maidenhead_to_latlon(locator):
     """Centre of a 4, 6 or 8 character Maidenhead locator as (lat, lon)."""
     loc = locator.strip().upper()
@@ -280,13 +291,10 @@ def _hamqth_location(base):
     if not found:
         return None
     where = str(found.get("where") or "")
-    if found.get("source") == "home" and len(where) >= 4:
-        try:
-            grid = where[:4].upper()
-            lat, lon = maidenhead_to_latlon(grid)
-            return lat, lon, grid, "HamQTH callbook"
-        except ValueError:
-            return None
+    if found.get("source") == "home":
+        grid = where[:4].upper() if len(where) >= 4 and GRID_RE.match(where[:4]) else _grid4(found["lat"], found["lon"])
+        lat, lon = maidenhead_to_latlon(grid)
+        return lat, lon, grid, "HamQTH callbook"
     return found["lat"], found["lon"], None, f"HamQTH call area{', ' + where if where else ''} (approximate - enter a grid for accuracy)"
 
 
@@ -298,6 +306,8 @@ def lookup_callsign_location(callsign, skimmers=None):
        two failed requests);
     3. HamQTH.com's callbook (its home grid with the key set, else its call area, which is called approximate);
     4. the centre of the callsign's DXCC country, which is approximate.
+
+    An answer of 0 N, 0 E (a service with no position) is skipped and the next one is asked.
     """
     call = callsign.strip().upper()
     base = call.split("/")[0] if "/" in call else call
@@ -313,7 +323,7 @@ def lookup_callsign_location(callsign, skimmers=None):
     steps = [_fcc_location, _hamdb_location, _hamqth_location] if _US_CALL.match(base) else [_hamqth_location]
     for step in steps:
         found = step(base)
-        if found:
+        if found and not no_position(found[0], found[1]):       # 0 N, 0 E is a service with no position, not a place: try the next one
             return found
 
     approx = country_location(call)
