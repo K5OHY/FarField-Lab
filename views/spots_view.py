@@ -9,6 +9,7 @@ from compare_stats import locate as skimmer_location, placed_by_base
 from data_sources import place_old_skimmers, skimmer_data
 from maps import ZOOM_HINT, _single_points, build_map, compute_stats
 from pdfs import single_report_pdf
+from replay import FADE_MIN, build_replay
 from ui_common import BANNER, BAND_COLORS, KM_PER_MILE, RBN_SNR_SCALE, WSPR_SNR_SCALE, _views, page_guide, preview, task_chooser
 import live_rbn
 from views import inputs
@@ -173,6 +174,23 @@ def _map_html(spots, locs, home, label, callsign, show_all, tiles, units, farthe
     return html
 
 
+def _replay_html(spots, locs, home, label, callsign, tiles, scale, noun):
+    """The replay map as a web page (replay.py), kept like the main map so a click elsewhere on the page does not build it again. None when
+    there is nothing to play."""
+    key = ("replay", int(pd.util.hash_pandas_object(spots, index=False).sum()), len(spots),
+           hash(tuple(sorted((str(k), tuple(v)) for k, v in locs.items()))), tuple(home), label, callsign, tiles, repr(scale), noun)
+    kept = st.session_state.setdefault("spots_map_cache", {})
+    if key in kept:
+        kept[key] = kept.pop(key)
+        return kept[key]
+    m = build_replay(spots, locs, home, label, callsign, tiles, scale=scale, noun=noun)
+    html = m.get_root().render() if m is not None else None
+    kept[key] = html
+    while len(kept) > MAPS_KEPT:
+        kept.pop(next(iter(kept)))
+    return html
+
+
 def spots_page():
     if BANNER.exists():
         st.image(str(BANNER), width="stretch")
@@ -267,8 +285,16 @@ def spots_page():
                       f"{f' and {len(placed) - 3} more' if len(placed) > 3 else ''}" if placed else ""))
 
         _band_buttons(all_bands, band_options, band_counts)                   # just above the map, where it is in view while you look at it
-        map_html = _map_html(spots, locs, home, label, ss.callsign, show_all and not wspr, tiles, units, stats["farthest"], scale, noun)
+        replay = st.segmented_control("Map", ["All spots", "Replay"], default="All spots", key="spots_map_mode", label_visibility="collapsed",
+                                      help="Replay plays your spots back through the day (UTC), so you can watch the bands open and close.") == "Replay"
+        replay_html = _replay_html(spots, locs, home, label, ss.callsign, tiles, scale, noun) if replay else None
+        map_html = replay_html or _map_html(spots, locs, home, label, ss.callsign, show_all and not wspr, tiles, units, stats["farthest"], scale, noun)
         st.iframe(map_html, height=720)
+        if replay_html:
+            st.caption(f":material/play_circle: Press ▶ to play your spots through the day, in UTC. Each path flies out at the minute it was heard and "
+                       f"fades over {FADE_MIN} minutes; faint white dots are {noun}s that heard you earlier. The shaded side is night, and its edge is the "
+                       "grey line. Drag the slider, or click a bar under it (a taller bar has more spots), to jump to a time. The map style is in the "
+                       "layer button at the bottom left.")
         st.caption(ZOOM_HINT)
         st.caption(":material/info: A quiet part of the map can mean no one was listening there, not that the path was closed.")
 
@@ -276,8 +302,9 @@ def spots_page():
         # so everything it needs is read here and captured.
         pdf_call, pdf_date, pdf_kind, pdf_all_bands = ss.callsign, ss.file_date, ss.kind, all_bands
         left, middle, csv_col, right = st.columns([1, 1, 1, 2])
-        left.download_button(":material/download: Download map", map_html, f"FarFieldLab_map_{ss.callsign}_{ss.file_date}.html",
-                             "text/html", width="stretch")
+        left.download_button(":material/download: Download map", map_html,
+                             f"FarFieldLab_{'replay' if replay_html else 'map'}_{ss.callsign}_{ss.file_date}.html", "text/html", width="stretch",
+                             help="The map as a web page that opens in any browser" + (", and plays there too." if replay_html else "."))
         csv_col.download_button(":material/download: Spots (CSV)", spots.sort_values("time").to_csv(index=False), 
                                 f"FarFieldLab_spots_{ss.callsign}_{ss.file_date}.csv", "text/csv", width="stretch",
                                 help="The spots on the map, with the band and time filters applied, for a spreadsheet.")
