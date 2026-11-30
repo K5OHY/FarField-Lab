@@ -32,8 +32,9 @@ fi
 echo "== Getting the collector code ($BRANCH)"
 id rbn >/dev/null 2>&1 || useradd --system --create-home --home-dir /opt/rbn --shell /usr/sbin/nologin rbn
 if [ -d "$APP/.git" ]; then
-  git -C "$APP" fetch --depth 1 origin "$BRANCH"
-  git -C "$APP" checkout -f FETCH_HEAD
+  # The folder belongs to the rbn user and this runs as root, so git would refuse it as "dubious ownership"; this run is told it is ours.
+  git -c safe.directory="$APP" -C "$APP" fetch --depth 1 origin "$BRANCH"
+  git -c safe.directory="$APP" -C "$APP" checkout -f FETCH_HEAD
 else
   git clone --depth 1 --branch "$BRANCH" "$REPO" "$APP"
 fi
