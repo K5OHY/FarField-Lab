@@ -27,6 +27,8 @@ from ui_common import running_locally
 
 TIMEOUT = 25
 STARTING_SECONDS = 30      # a collector that has only just been started counts as there while it is still connecting
+SLOW_GRACE_SECONDS = 3600  # a collector that answered within the last hour still counts as there while it is too busy to answer
+_last_answer = {}          # url -> when its health check last said it was connected (kept for the life of the app, shared by all visitors)
 
 
 def _setting(name):
@@ -50,12 +52,16 @@ def _headers():
 
 @st.cache_data(show_spinner=False, ttl=60)
 def _healthy(url):
-    """Whether the collector at `url` answers and is connected to the feed. Looked at once a minute, so a page redraw costs nothing."""
+    """Whether the collector at `url` is connected to the feed: True or False from its answer, or None when it did not answer in time (it may
+    only be busy: on a big contest weekend it holds millions of spots). Looked at once a minute, so a page redraw costs nothing."""
     try:
         r = requests.get(url + "/health", timeout=8)
-        return r.ok and bool(r.json().get("connected"))
+        connected = r.ok and bool(r.json().get("connected"))
     except Exception:
-        return False
+        return None
+    if connected:
+        _last_answer[url] = time.time()
+    return connected
 
 
 # ---------------------------------------------------------------- the collector inside the app
@@ -216,7 +222,10 @@ def available():
     """True when a collector is set up and working, so today can be offered."""
     url = base_url()
     if url:
-        return _healthy(url)
+        healthy = _healthy(url)
+        if healthy is None:                    # no answer in time: offered while it answered within the last hour, as a slow collector is not a down one
+            return time.time() - _last_answer.get(url, 0) < SLOW_GRACE_SECONDS
+        return healthy
     return _local_ready()
 
 

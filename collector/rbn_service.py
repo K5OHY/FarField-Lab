@@ -336,7 +336,14 @@ def make_handler(store, collector, key, limiter, archive=None, archiver=None):
         def health(self):
             db = store.reader()
             try:
-                count, oldest, newest = db.execute("select count(*), min(ts), max(ts) from spots").fetchone()
+                # Counting every row took 15-30 s on a contest weekend (16 million spots), longer than the app waits, so the app took the collector
+                # for down. Spots are added in order and only the oldest are removed, so the first and last row numbers give the count at once,
+                # and the time index gives the oldest and newest. One min() or max() per query: SQLite only finds them at once when alone.
+                first = db.execute("select min(rowid) from spots").fetchone()[0]
+                last = db.execute("select max(rowid) from spots").fetchone()[0]
+                count = last - first + 1 if last is not None else 0
+                oldest = db.execute("select min(ts) from spots").fetchone()[0]
+                newest = db.execute("select max(ts) from spots").fetchone()[0]
             finally:
                 db.close()
             answer = {"ok": True, "connected": collector.connected, "spots_held": count, "oldest_spot": stamp(oldest) if oldest else None,

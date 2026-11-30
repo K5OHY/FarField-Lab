@@ -477,14 +477,34 @@ class LiveToday(unittest.TestCase):
 
     def test_a_collector_is_offered_only_while_it_answers_and_is_connected(self):
         import live_rbn
-        with mock.patch.dict(os.environ, {"LIVE_RBN_URL": "https://example.test/"}):
+        with mock.patch.dict(os.environ, {"LIVE_RBN_URL": "https://example.test/"}), mock.patch.object(live_rbn, "_last_answer", {}):
             for body, expected in (({"ok": True, "connected": True}, True), ({"ok": True, "connected": False}, False)):
                 live_rbn._healthy.clear()
                 with mock.patch.object(live_rbn.requests, "get", return_value=self.reply(body)):
                     self.assertEqual(live_rbn.available(), expected)
+            live_rbn._last_answer.clear()
             live_rbn._healthy.clear()
             with mock.patch.object(live_rbn.requests, "get", side_effect=live_rbn.requests.ConnectionError("down")):
-                self.assertFalse(live_rbn.available())
+                self.assertFalse(live_rbn.available())                       # never answered: not offered
+        live_rbn._healthy.clear()
+
+    def test_a_collector_too_busy_to_answer_is_still_offered_for_an_hour(self):
+        # On a contest weekend the collector holds millions of spots and can take longer to answer than the page waits. It is not down, so today
+        # stays on offer for an hour after it last answered; one that is down that long, or says it lost the feed, is not offered.
+        import live_rbn
+        with mock.patch.dict(os.environ, {"LIVE_RBN_URL": "https://example.test/"}), mock.patch.object(live_rbn, "_last_answer", {}):
+            live_rbn._healthy.clear()
+            with mock.patch.object(live_rbn.requests, "get", return_value=self.reply({"ok": True, "connected": True})):
+                self.assertTrue(live_rbn.available())
+            slow = live_rbn.requests.ReadTimeout("slow")
+            for minutes, expected in ((5, True), (59, True), (61, False)):
+                live_rbn._healthy.clear()
+                later = time.time() + minutes * 60
+                with mock.patch.object(live_rbn.requests, "get", side_effect=slow), mock.patch.object(live_rbn.time, "time", return_value=later):
+                    self.assertEqual(live_rbn.available(), expected, minutes)
+            live_rbn._healthy.clear()
+            with mock.patch.object(live_rbn.requests, "get", return_value=self.reply({"ok": True, "connected": False})):
+                self.assertFalse(live_rbn.available())                       # it answered and said it lost the feed
         live_rbn._healthy.clear()
 
     def test_the_answer_becomes_a_table_like_the_daily_files_and_a_full_day_has_no_note(self):
