@@ -107,8 +107,7 @@ def _dx_badge(result, units, k):
     n = result["receivers"][result["receivers"]["region"].isin(cond.DX_REGIONS)]["rx"].nunique()
     if n < 5:
         return ("DX coverage: very thin", "ta", f"Only {n} receiver{'s' if n != 1 else ''} outside the US and Canada heard these WSPR "
-                "signals, so the DX figures rest on very little data. A wider area (up to about 900 miles) or a longer look-back "
-                "can add some.")
+                "signals, so the DX figures rest on very little data. A longer look-back can add some.")
     if not cond._dx_cells(result)[1]:                 # reports from afar, but no one region has enough receivers for a solid reading: the highlights below say "No solid DX yet"
         return ("DX coverage: thin in each region", "ta", f"{n} receivers outside the US and Canada heard these WSPR signals, but no single region has enough "
                 "of them yet for a solid reading. The DX highlights below say which regions have only hints.")
@@ -165,7 +164,7 @@ def _heat_map(result, focus, home, bands, units, k):
                     "and a place with no heat may simply have no receiver.")
 
 
-def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, window=60, area=""):
+def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, window=60, area="", dx_area=""):
     """The dashboard: the summary, a tile for each band, the sun and MUF, the regions, the map and the highlights,
     with the detailed tables in tabs underneath."""
     lines = cond.headline(result, power, mode, margin_db, units, window)
@@ -214,6 +213,9 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
             st.html(dash.tiles_html(bands, result["series"], focus, units))
         with grid_slot:
             st.html(dash.grid_html(result["chance"], result["regions_n"], focus))
+            if dx_area:
+                st.caption(f"The DX regions use the WSPR stations within {dx_area}: few stations near you reach that far, and those a little "
+                           "further out see the same openings. The US and Canada use your area.")
         if heat:
             _heat_map(result, focus, (lat, lon), bands, units, k)
         elif len(good):
@@ -296,6 +298,10 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
             f"- **It is a guide, good to about {cond.SIGMA_DB:g} dB.** Checked against RBN readings from four stations' CW activations over a week, "
             "predictions were off by about 6 dB within 1,000 miles and about 9 dB at 1,000 to 2,000 miles. I had no DX paths in "
             "that check, so DX is the least tested part. The chance figures allow for that error.\n"
+            f"- **The DX regions look further out, at least {cond.DX_AREA_MILES} miles.** Few WSPR stations near you reach "
+            "Europe, Asia or South America, so with only those the DX boxes are often blank while the band is open. Checked against two "
+            "stations' real QSOs and RBN spots in Nov 2026, a 600 mile area for DX nearly doubled the real DX openings shown, and a green DX "
+            "box stayed about as reliable. The US and Canada, the band tiles and their status use your area.\n"
             "- **It only counts receivers that heard the nearby WSPR stations.** With more power than they used, you would be "
             "heard in more places than shown.\n"
             "- **A region with only 1 or 2 receivers is a hint, not a result, and it flatters you.** Only receivers that heard "
@@ -508,11 +514,13 @@ def conditions_page():
         elif units == "mi":
             radius_choice = st.slider("Area around you (miles)", 60, 930, 300, 25, key="cond_radius_mi",
                                       help="WSPR stations inside this distance count as being near you. A wider area gives "
-                                           "more data where few stations transmit.") * KM_PER_MILE
+                                           "more data where few stations transmit. The DX regions always look at least "
+                                           f"{cond.DX_AREA_MILES} miles out.") * KM_PER_MILE
         else:
             radius_choice = float(st.slider("Area around you (km)", 100, 1500, 500, 50, key="cond_radius_km",
                                             help="WSPR stations inside this distance count as being near you. A wider area "
-                                                 "gives more data where few stations transmit."))
+                                                 "gives more data where few stations transmit. The DX regions always look at least "
+                                                 f"{cond.DX_AREA_MILES * KM_PER_MILE:,.0f} km out."))
         st.header("Fine-tuning")             # power, mode and antenna are at the top of the page
         margin_db = st.slider("Safety margin (dB)", 0, 10, 3, key="cond_margin",
                               help="Signals fade, so a path counts as good only when it beats the mode's threshold by this much.")
@@ -579,10 +587,17 @@ def conditions_page():
         return
     home = (lat, lon)
     radius, widened = radius_choice, False
+    dx_km = cond.DX_AREA_MILES * KM_PER_MILE
+    point = _lookup_point(lat, lon)
     try:
         with st.spinner("Asking wspr.live which stations near you were heard\u2026"):
+            fetched = None
             while True:
-                spots, cut = _nearby_spots(*_lookup_point(lat, lon), float(radius), end.isoformat(), int(window))
+                reach = max(radius, dx_km)          # one question to wspr.live covers both the DX regions and the area around you
+                if fetched is None or reach > fetched:
+                    wide, cut = _nearby_spots(*point, float(reach), end.isoformat(), int(window))
+                    fetched = reach
+                spots = wide[cond._km_between(point[0], point[1], wide["tx_lat"], wide["tx_lon"]) <= radius] if radius < fetched else wide
                 if spots["tx"].nunique() >= 3 or radius >= 1490:
                     break
                 radius, widened = min(1500.0, radius * 2), True
@@ -598,10 +613,12 @@ def conditions_page():
         st.info(f"Only a few WSPR stations transmit near you, so I widened the area to {radius / k:,.0f} {units} to get enough data.")
     if cut:
         st.warning("That was more data than the limit, so the oldest spots are missing. Try a shorter look-back.")
-    result = cond.analyze(spots, home, power, mode, end, window, antenna_db, margin_db)
+    wider_dx = fetched > radius             # the DX regions look further out than the area around you
+    result = cond.analyze(spots, home, power, mode, end, window, antenna_db, margin_db, dx_spots=wide if wider_dx else None)
     if result["bands"].empty:
         st.warning("No receivers heard the stations near you in that time.")
         return
 
     _conditions_body(result, power, mode, margin_db, units, k, lat, lon, callsign or "You", window,
-                     area=f" within {radius / k:,.0f} {units}")
+                     area=f" within {radius / k:,.0f} {units}" + (f" (DX: within {fetched / k:,.0f} {units})" if wider_dx else ""),
+                     dx_area=f"{fetched / k:,.0f} {units}" if wider_dx else "")

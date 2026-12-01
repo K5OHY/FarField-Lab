@@ -601,6 +601,46 @@ class SimulationScript(unittest.TestCase):
         self.assertGreater(r[4], 60)  # with nothing lost, nearly every receiver heard both antennas
 
 
+class WiderDxArea(unittest.TestCase):
+    """The DX regions can come from a wider set of WSPR stations, while the bands and the US and Canada keep the nearby ones."""
+
+    t0 = datetime(2026, 11, 12, 22, 0)
+
+    def rows(self, tx, band, receivers, snr=0.0):
+        return [{"time": self.t0 + timedelta(minutes=2 * k), "band": band, "rx": rx, "rx_lat": la, "rx_lon": lo, "tx": tx,
+                 "tx_lat": 0.0, "tx_lon": 0.0, "snr": snr, "power": 37.0} for rx, la, lo in receivers for k in range(3)]
+
+    def setUp(self):
+        us = [("W5AA", 33.0, -97.0), ("W5BB", 35.0, -97.5), ("K5CC", 30.0, -95.0)]
+        self.near = pd.DataFrame(self.rows("N1", "20m", us))
+        europe = [("DL1AA", 50.0, 8.0), ("DL2BB", 51.0, 9.0), ("F5CC", 47.0, 2.0), ("G4DD", 52.0, -1.0)]
+        far_us = [("W1EE", 42.0, -71.0), ("W1FF", 41.0, -72.0)]
+        self.wide = pd.concat([self.near, pd.DataFrame(self.rows("F1", "20m", europe + far_us, snr=-5.0)),
+                               pd.DataFrame(self.rows("F1", "15m", europe))], ignore_index=True)
+
+    def run_it(self, dx):
+        return cond.analyze(self.near, HOME, 100, "CW", self.t0 + timedelta(minutes=10), 30, 0.0, 3.0, dx_spots=dx)
+
+    def test_dx_regions_come_from_the_wider_set(self):
+        r = self.run_it(self.wide)
+        self.assertEqual(int(r["regions_n"].at["20m", "Europe"]), 4)
+        self.assertIn("Europe", set(r["receivers"]["region"]))
+
+    def test_bands_and_home_regions_stay_with_the_nearby_stations(self):
+        alone, both = self.run_it(None), self.run_it(self.wide)
+        pd.testing.assert_frame_equal(alone["bands"], both["bands"])
+        self.assertNotIn("US East", both["regions_n"].columns)   # far US receivers of the wider set do not count
+        for region in alone["regions_n"].columns:
+            self.assertEqual(alone["regions_n"].at["20m", region], both["regions_n"].at["20m", region])
+        self.assertEqual((alone["n_spots"], alone["n_tx"]), (both["n_spots"], both["n_tx"]))
+
+    def test_a_band_only_the_wider_set_has_is_left_out(self):
+        self.assertNotIn("15m", self.run_it(self.wide)["chance"].index)   # no tile for it, so no row in the grid either
+
+    def test_without_the_wider_set_dx_is_unchanged(self):
+        self.assertNotIn("Europe", self.run_it(None)["regions_n"].columns)
+
+
 class LocalOnlyBands(unittest.TestCase):
     """A band is not open just because receivers a few miles away hear you: on the upper bands that is ground wave, not skip."""
 

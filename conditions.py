@@ -153,6 +153,10 @@ MIN_SKIP_MILES = {"160m": 0, "80m": 0, "60m": 0, "40m": 0, "30m": 100, "20m": 25
                   "10m": 500, "6m": 500}
 THIN = 3  # fewer receivers than this in a region and the picture is a hint, not a result
 DX_REGIONS = ["Europe", "Africa", "Asia", "Oceania", "South America", "Mexico, Caribbean & Central America"]
+# How far out the WSPR stations count for the DX regions (miles), when the area around you is smaller. Few stations near you reach DX,
+# and in a check against two stations' real QSOs and RBN spots (Nov 2026) the stations within 600 miles nearly doubled the real DX
+# paths shown while a green DX box stayed about as reliable; at 930 miles green became much less reliable. The US and Canada keep your area.
+DX_AREA_MILES = 600
 DOMESTIC = ["US East", "US Central", "US West", "Canada"]
 _REGION_WORDS = {"Mexico, Caribbean & Central America": "Mexico and the Caribbean"}
 
@@ -324,31 +328,12 @@ def _path(lat1, lon1, lat2, lon2):
     return inv["s12"] / 1000, inv["azi1"] % 360
 
 
-def analyze(spots, home, power_w, mode, end, window_min=60, antenna_db=0.0, margin_db=3.0):
-    """What the spots in the last `window_min` minutes say about a signal of `power_w` watts in `mode`.
-
-    Each receiver's reports on a band are restated for your power (and an antenna adjustment in dB), and the middle of those is
-    compared with the mode's threshold: that is the receiver's margin. Returns a dict with
-      'receivers': one row per receiver and band (margin, distance, bearing, region, reports),
-      'bands': one row per band (status, counts, farthest good receiver, trend),
-      'regions': band x region table of the margin at a typical good receiver (75th percentile) and its receiver count,
-      'power_needed': band x region watts needed to reach that typical receiver with `margin_db` to spare,
-      'dx': the farthest receivers that would hear you."""
-    threshold = MODES[mode]
-    your_dbm = 10 * math.log10(max(power_w, 1e-6) * 1000)
-    start = end - timedelta(minutes=window_min)
-    s = spots[(spots["time"] > start) & (spots["time"] <= end)].copy()
-    empty = {"receivers": pd.DataFrame(), "bands": pd.DataFrame(), "regions": pd.DataFrame(), "regions_n": pd.DataFrame(),
-             "power_needed": pd.DataFrame(), "dx": pd.DataFrame(), "chance": pd.DataFrame(), "regions_tx": pd.DataFrame(),
-             "series": {}, "n_spots": 0, "n_tx": 0}
-    if s.empty:
-        return empty
+def _receivers(s, home, your_dbm, antenna_db, threshold, margin_db, half):
+    """One row per receiver and band from a window of spots (`s` gets an 'adj' column): margin, chance, distance, bearing, region."""
     s["adj"] = s["snr"] + (your_dbm - s["power"]) + antenna_db  # the SNR you would have had at that receiver
-    half = end - timedelta(minutes=window_min / 2)
     # One row per receiver and band, worked out for all of them at once (a loop over the receivers was most of the time the Log page took). A receiver's place is
     # the one its first report gives, as before; its distance and bearing are worked out once for each place and remembered, because the same receivers come back in
     # every half hour of a session.
-    s = s.reset_index(drop=True)
     first = s.groupby(["band", "rx"], sort=True).head(1).set_index(["band", "rx"]).sort_index()
     g = s.groupby(["band", "rx"], sort=True)
     agg = pd.DataFrame({"adj": g["adj"].median(), "reports": g.size(), "latest": g["time"].max(), "earliest": g["time"].min()})
@@ -361,6 +346,50 @@ def analyze(spots, home, power_w, mode, end, window_min=60, antenna_db=0.0, marg
     rec["margin"] = rec["adj"] - threshold
     rec["chance"] = chance(rec["margin"])
     rec["verdict"] = [_label_margin(m, margin_db, 0.0) for m in rec["margin"]]
+    return rec
+
+
+def analyze(spots, home, power_w, mode, end, window_min=60, antenna_db=0.0, margin_db=3.0, dx_spots=None):
+    """What the spots in the last `window_min` minutes say about a signal of `power_w` watts in `mode`.
+
+    Each receiver's reports on a band are restated for your power (and an antenna adjustment in dB), and the middle of those is
+    compared with the mode's threshold: that is the receiver's margin. Returns a dict with
+      'receivers': one row per receiver and band (margin, distance, bearing, region, reports),
+      'bands': one row per band (status, counts, farthest good receiver, trend),
+      'regions': band x region table of the margin at a typical good receiver (75th percentile) and its receiver count,
+      'power_needed': band x region watts needed to reach that typical receiver with `margin_db` to spare,
+      'dx': the farthest receivers that would hear you.
+
+    `dx_spots`, if given, is a wider set of spots (from stations farther out, the nearby ones included) used only for the DX regions:
+    few stations near you reach far, and the stations a few hundred miles further out see the same DX openings (checked against
+    real QSOs and RBN spots in Nov 2026). The bands, their status and the US and Canada regions still come from `spots` alone."""
+    threshold = MODES[mode]
+    your_dbm = 10 * math.log10(max(power_w, 1e-6) * 1000)
+    start = end - timedelta(minutes=window_min)
+    s = spots[(spots["time"] > start) & (spots["time"] <= end)].copy()
+    empty = {"receivers": pd.DataFrame(), "bands": pd.DataFrame(), "regions": pd.DataFrame(), "regions_n": pd.DataFrame(),
+             "power_needed": pd.DataFrame(), "dx": pd.DataFrame(), "chance": pd.DataFrame(), "regions_tx": pd.DataFrame(),
+             "series": {}, "n_spots": 0, "n_tx": 0}
+    if s.empty:
+        return empty
+    half = end - timedelta(minutes=window_min / 2)
+    s = s.reset_index(drop=True)
+    rec = _receivers(s, home, your_dbm, antenna_db, threshold, margin_db, half)
+    where = {(b, r): reg for b, r, reg in zip(rec["band"], rec["rx"], rec["region"])}
+    s["region"] = [where.get((b, r)) for b, r in zip(s["band"], s["rx"])]
+    all_rec, all_s = rec, s         # what the regions are worked out from: the nearby stations, with the DX regions from the wider set if there is one
+    if dx_spots is not None:
+        w = dx_spots[(dx_spots["time"] > start) & (dx_spots["time"] <= end) & dx_spots["band"].isin(set(rec["band"]))].copy()  # only bands the tiles show
+        if len(w):
+            w = w.reset_index(drop=True)
+            wrec = _receivers(w, home, your_dbm, antenna_db, threshold, margin_db, half)
+            wwhere = {(b, r): reg for b, r, reg in zip(wrec["band"], wrec["rx"], wrec["region"])}
+            w["region"] = [wwhere.get((b, r)) for b, r in zip(w["band"], w["rx"])]
+            far_rec, far_s = wrec["region"].isin(DX_REGIONS), w["region"].isin(DX_REGIONS)
+            all_rec = pd.concat([rec[~rec["region"].isin(DX_REGIONS)], wrec[far_rec]], ignore_index=True)
+            all_s = pd.concat([s[~s["region"].isin(DX_REGIONS)], w[far_s]], ignore_index=True)
+        else:
+            all_rec, all_s = rec[~rec["region"].isin(DX_REGIONS)], s[~s["region"].isin(DX_REGIONS)]
 
     bands = []
     for band in [b for b in BAND_ORDER if b in set(rec["band"])]:
@@ -387,12 +416,10 @@ def analyze(spots, home, power_w, mode, end, window_min=60, antenna_db=0.0, marg
     series = {band: pd.Series([float(strength[(band, i)]) if (band, i) in strength.index else float("nan") for i in range(steps)])
               .rolling(3, center=True, min_periods=1).mean().where(lambda v: v.notna()).tolist() for band in bands.index}
 
-    regions = rec.groupby(["band", "region"])["margin"].quantile(0.75).unstack()
-    regions_n = rec.groupby(["band", "region"]).size().unstack(fill_value=0)
-    chances = rec.groupby(["band", "region"])["chance"].mean().unstack()
-    where = {(b, r): reg for b, r, reg in zip(rec["band"], rec["rx"], rec["region"])}
-    s["region"] = [where.get((b, r)) for b, r in zip(s["band"], s["rx"])]
-    regions_tx = s.groupby(["band", "region"])["tx"].nunique().unstack(fill_value=0)
+    regions = all_rec.groupby(["band", "region"])["margin"].quantile(0.75).unstack()
+    regions_n = all_rec.groupby(["band", "region"]).size().unstack(fill_value=0)
+    chances = all_rec.groupby(["band", "region"])["chance"].mean().unstack()
+    regions_tx = all_s.groupby(["band", "region"])["tx"].nunique().unstack(fill_value=0)
     order_b = [b for b in BAND_ORDER if b in regions.index]
     order_r = [r for r in REGION_ORDER if r in regions.columns]
     regions, regions_n = regions.reindex(order_b)[order_r], regions_n.reindex(order_b)[order_r]
@@ -400,8 +427,8 @@ def analyze(spots, home, power_w, mode, end, window_min=60, antenna_db=0.0, marg
     extra_db = margin_db - regions  # the dB more (or less, if negative) than your power that a typical receiver would need
     power_needed = power_w * 10 ** (extra_db / 10)
 
-    dx = rec[rec["margin"] >= 0].sort_values("km", ascending=False).head(12)
-    return {"receivers": rec, "bands": bands, "regions": regions, "regions_n": regions_n, "power_needed": power_needed,
+    dx = all_rec[all_rec["margin"] >= 0].sort_values("km", ascending=False).head(12)
+    return {"receivers": all_rec, "bands": bands, "regions": regions, "regions_n": regions_n, "power_needed": power_needed,
             "dx": dx, "chance": chances, "regions_tx": regions_tx, "series": series, "n_spots": len(s), "n_tx": int(s["tx"].nunique())}
 
 

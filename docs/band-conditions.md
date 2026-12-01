@@ -40,7 +40,7 @@ It takes the WSPR stations transmitting near you in the last half hour and resta
 ## Look deeper
 
 - **Learn from:** **Stations near me**, or **One transmitter**: your own WSPR transmitter, or a friend's, treated as you (the page says "…'s own antenna and location stand in for yours"). It only shows what that one station was doing.
-- **Area around you:** how far from you a WSPR station counts as near. If fewer than 3 stations transmit nearby, the page widens it and says so.
+- **Area around you:** how far from you a WSPR station counts as near. If fewer than 3 stations transmit nearby, the page widens it and says so. The DX regions (Europe, Africa, Asia, Oceania, South America, Mexico and the Caribbean) always look at least 600 miles out, because few stations near you reach that far; the US and Canada, and the band tiles, use your area.
 - **Look back:** **30 min**, **1 h** or **2 h**. A shorter look-back follows a band that is opening or fading more closely.
 - **Antenna vs theirs (dB)** (under **Your station**: your antenna compared with the WSPR stations' near you) and **Safety margin (dB)** (in the sidebar; it opens at 3).
 - **Refresh** (beside the spots line) and **Refresh now** (in the sidebar) ask wspr.live for the latest spots.
@@ -83,7 +83,7 @@ The card at the top says what the figures are for (your power, mode and grid), h
 ### The sidebar, top to bottom
 
 - **Where:** **Find me by** a callsign (with an optional grid square) or **My location**. With **My location** your browser asks before sharing; the position is used only to find WSPR stations near you and is not saved, and only a box around it goes to wspr.live.
-- **Area around you:** how far from you a WSPR station counts as near (60 to 930 miles, or 100 to 1,500 km; it opens at 300 miles or 500 km). If fewer than 3 stations transmit nearby, the page widens it and says so.
+- **Area around you:** how far from you a WSPR station counts as near (60 to 930 miles, or 100 to 1,500 km; it opens at 300 miles or 500 km). If fewer than 3 stations transmit nearby, the page widens it and says so. The DX regions (Europe, Africa, Asia, Oceania, South America, Mexico and the Caribbean) always look at least 600 miles out, because few stations near you reach that far; the US and Canada, and the band tiles, use your area.
 - **Your station** (at the top of the page): **Power (watts)**, **Mode** and **Antenna vs theirs (dB)** (your antenna compared with the WSPR stations' near you; 0 means about as good).
 - **Fine-tuning** (in the sidebar): **Safety margin (dB)** (it opens at 3) and **Look back** (30 minutes, 1 hour or 2 hours).
 - **The tabs at the bottom:** **Band by band**, **Margin and power needed**, **Sun and MUF**, **Farthest receivers** and **How this works**.
