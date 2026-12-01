@@ -13,10 +13,12 @@ Web addresses:
     GET /health                           is it connected, the newest spot, how many spots are held, which finished days are archived (JSON)
     GET /spots?call=K5OHY&date=2026-11-22   the spots of that callsign on that UTC day (today or yesterday only), with which part of the
                                           day was actually collected, so the app can say when spots may be missing (JSON)
+    GET /recent?minutes=60                every US station's CW CQ spots in the last 1-120 minutes, one row per station, band and skimmer,
+                                          for the Band conditions page's RBN clues (JSON; the same answer is kept for a minute)
     GET /archive/spots?call=K5OHY&date=2026-11-12   that callsign's spots on a finished day, from RBN's own daily file, as CSV with the file's
                                           columns (see rbn_archive.py; 404 when the day is not kept)
     GET /archive/listening?date=2026-11-12  which skimmers were listening that day: band, 15-minute slot, callsign (CSV; 404 when not kept)
-If RBN_SERVICE_KEY is set, /spots and /archive/... need the same value in an X-Api-Key header.
+If RBN_SERVICE_KEY is set, /spots, /recent and /archive/... need the same value in an X-Api-Key header.
 """
 import argparse
 import gzip
@@ -48,6 +50,9 @@ IDLE_LIMIT = 180          # seconds with nothing from the feed before it is trea
 MAX_ROWS = 100_000
 CALL_RE = re.compile(r"^[A-Z0-9]{1,4}(/[A-Z0-9]{1,4})?[A-Z0-9]*(/[A-Z0-9]{1,4})?$")
 CACHE_SECONDS = 20
+RECENT_CACHE_SECONDS = 60
+RECENT_MAX_MINUTES = 120
+US_CALL_RE = re.compile(r"^(A[A-L]|[KNW][A-Z]?)[0-9][A-Z]{1,3}$")
 
 
 def band_of(freq):
@@ -232,6 +237,30 @@ def spots_answer(store, call, day, now=None):
             "newest_spot": stamp(newest) if newest else None, "now": stamp(now)}
 
 
+def _base(call):
+    """The callsign itself without a portable prefix or suffix: the longest part between slashes (W1AW/P -> W1AW, VE3/W1AW -> W1AW)."""
+    return max(call.split("/"), key=len)
+
+
+def recent_answer(store, minutes, now=None):
+    """Every US station's CW CQ spots in the last `minutes`, one row per station, band and skimmer (the best SNR and the latest time):
+    what the app's RBN clues are worked out from (which stations near you are being heard where)."""
+    now = now or utc_now()
+    start = now - minutes * 60
+    db = store.reader()
+    try:
+        rows = db.execute("select dx, band, spotter, max(snr), max(ts) from spots where ts >= ? and kind = 'CQ' and mode = 'CW' "
+                          "group by dx, band, spotter", (start,)).fetchall()
+        newest = db.execute("select max(ts) from spots").fetchone()[0]
+        any_collected, began, gaps = coverage(db, start, now, now)
+    finally:
+        db.close()
+    rows = [[spotter, band, dx, snr, stamp(ts)] for dx, band, spotter, snr, ts in rows if US_CALL_RE.match(_base(dx))]
+    return {"minutes": minutes, "columns": ["spotter", "band", "dx", "snr", "time"], "rows": rows,
+            "collected_from": stamp(began) if began else None, "gaps": [[stamp(a), stamp(b)] for a, b in gaps], "covered": any_collected,
+            "newest_spot": stamp(newest) if newest else None, "now": stamp(now)}
+
+
 class RateLimit:
     def __init__(self, per_minute):
         self.per_minute, self.hits, self.lock = per_minute, defaultdict(deque), threading.Lock()
@@ -283,7 +312,7 @@ def make_handler(store, collector, key, limiter, archive=None, archiver=None):
             url = urlparse(self.path)
             if url.path == "/health":
                 return self.send(200, self.health())
-            if url.path not in ("/spots", "/archive/spots", "/archive/listening"):
+            if url.path not in ("/spots", "/recent", "/archive/spots", "/archive/listening"):
                 return self.send(404, {"error": "not found"})
             if key and self.headers.get("X-Api-Key", "") != key:
                 return self.send(401, {"error": "a key is needed"})
@@ -292,6 +321,8 @@ def make_handler(store, collector, key, limiter, archive=None, archiver=None):
             q = parse_qs(url.query)
             if url.path.startswith("/archive/"):
                 return self.archived(url.path, q)
+            if url.path == "/recent":
+                return self.recent(q)
             call = (q.get("call", [""])[0]).strip().upper()
             if not call or not CALL_RE.match(call) or len(call) > 14:
                 return self.send(400, {"error": "give a callsign, for example call=K5OHY"})
@@ -308,6 +339,26 @@ def make_handler(store, collector, key, limiter, archive=None, archiver=None):
             if hit and now - hit[0] < CACHE_SECONDS:
                 return self.send(200, hit[1])
             body = json.dumps(spots_answer(store, call, day), separators=(",", ":")).encode()
+            with cache_lock:
+                if len(cache) > 500:
+                    cache.clear()
+                cache[ckey] = (now, body)
+            self.send(200, body)
+
+        def recent(self, q):
+            """Every US station's CW CQ spots in the last hour or so, kept for a minute: the same answer serves every visitor."""
+            try:
+                minutes = int(q.get("minutes", ["60"])[0])
+            except ValueError:
+                return self.send(400, {"error": "minutes must be a whole number, for example minutes=60"})
+            if not 1 <= minutes <= RECENT_MAX_MINUTES:
+                return self.send(400, {"error": f"minutes must be 1 to {RECENT_MAX_MINUTES}"})
+            ckey, now = ("recent", minutes), time.time()
+            with cache_lock:
+                hit = cache.get(ckey)
+            if hit and now - hit[0] < RECENT_CACHE_SECONDS:
+                return self.send(200, hit[1])
+            body = json.dumps(recent_answer(store, minutes), separators=(",", ":")).encode()
             with cache_lock:
                 if len(cache) > 500:
                     cache.clear()

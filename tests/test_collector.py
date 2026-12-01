@@ -223,6 +223,25 @@ class ServiceEndToEnd(unittest.TestCase):
         self.assertEqual(get(self.base + f"/spots?call=K5OHY&date={today - timedelta(days=1)}")[0], 200)   # yesterday is held too
         self.assertEqual(get(self.base + "/nothing")[0], 404)
 
+    def test_recent_gives_us_cw_cq_spots_once_per_station_band_and_skimmer(self):
+        status, body = get(self.base + "/recent?minutes=60")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["columns"], ["spotter", "band", "dx", "snr", "time"])
+        got = sorted((r[0], r[1], r[2], r[3]) for r in body["rows"])
+        # no beacon, no RTTY, no DX spot (only CQ), no station outside the US; three rounds of each spot come back as one row
+        self.assertEqual(got, [("KM3T", "20m", "K5OHY", 22), ("W3LPL", "40m", "K3RA", 19)])
+        self.assertTrue(body["covered"])
+
+    def test_recent_says_no_to_a_bad_number_of_minutes(self):
+        for q in ("minutes=0", "minutes=121", "minutes=lots"):
+            self.assertEqual(get(self.base + "/recent?" + q)[0], 400, q)
+
+    def test_us_callsigns(self):
+        ok = ["K5OHY", "W1AW", "N5NU", "AA4PA", "KH6LC", "WB0RLJ", "K2PO/7", "VE3/W1AW"]
+        no = ["VE6WZ", "JA1SKE", "DL1AA", "XE1EE", "AM1AA", "BIG", "LU2DPW", "KP4/EA1X"]
+        self.assertEqual([bool(svc.US_CALL_RE.match(svc._base(c))) for c in ok], [True] * len(ok))
+        self.assertEqual([bool(svc.US_CALL_RE.match(svc._base(c))) for c in no], [False] * len(no))
+
     def test_a_long_answer_is_compressed_when_the_caller_accepts_it(self):
         self.store.add([(svc.utc_now(), "S%d" % i, 14033.0, "20m", "BIG", "CQ", 10, 20, "CW") for i in range(400)])
         req = urllib.request.Request(self.base + "/spots?call=BIG", headers={"Accept-Encoding": "gzip"})

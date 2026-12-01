@@ -265,6 +265,27 @@ def fetch(call, day):
     return _frame(body), coverage_note(body, day)
 
 
+def recent(minutes=60):
+    """Every US station's CW CQ spots in the last `minutes` (spotter, band, dx, snr, time), for the Band conditions page's RBN clues; None
+    when there is no collector, or it is an older one that cannot answer this. Raises RuntimeError when the collector does not answer."""
+    url = base_url()
+    if url:
+        try:
+            r = requests.get(f"{url}/recent", params={"minutes": int(minutes)}, headers=_headers(), timeout=TIMEOUT)
+        except requests.RequestException as exc:
+            raise RuntimeError(f"The live collector did not answer ({type(exc).__name__}).") from exc
+        if r.status_code == 404:                 # a collector from before this question was added
+            return None
+        if not r.ok:
+            raise RuntimeError(f"The live collector said no ({r.status_code}).")
+        body = r.json()
+    elif _local_enabled() and _inside().store is not None:
+        body = _service().recent_answer(_inside().store, int(minutes))
+    else:
+        return None
+    return pd.DataFrame(body["rows"], columns=body["columns"])
+
+
 def archived(kind, day, call=None):
     """CSV text from the collector's archive of finished days, or None when there is no collector, it does not keep that day, or it cannot be
     reached (the app then reads RBN's own daily file, as it always did). `kind` is 'spots' (one callsign's spots, with the daily file's columns) or

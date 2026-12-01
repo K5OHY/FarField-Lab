@@ -8,6 +8,8 @@ import streamlit as st
 import conditions as cond
 import dashboard as dash
 import ionosphere as iono
+import live_rbn
+import rbn_clues
 import space_weather as sw
 from data_sources import find_home, skimmer_data
 from ui_common import KM_PER_MILE, _views, brand_strip, kept_chart, load_settings, page_guide, preview
@@ -83,6 +85,16 @@ def _nearby_spots(lat, lon, radius_km, end_iso, minutes):
     """Spots from the WSPR stations near a point, cached for five minutes so a change of mode or power costs nothing."""
     end = pd.Timestamp(end_iso).to_pydatetime()
     return cond.fetch_nearby(lat, lon, radius_km, end - timedelta(minutes=minutes), end)
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _rbn_recent():
+    """(every US station's CW CQ spots in the last hour, or None, and what went wrong if the collector did not answer). Asked once a minute
+    for every visitor: the clues are worked out from it for each visitor's own place."""
+    try:
+        return live_rbn.recent(rbn_clues.WINDOW_MINUTES), ""
+    except RuntimeError as exc:
+        return None, str(exc)
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -164,7 +176,7 @@ def _heat_map(result, focus, home, bands, units, k):
                     "and a place with no heat may simply have no receiver.")
 
 
-def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, window=60, area="", dx_area=""):
+def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, window=60, area="", dx_area="", rbn=None, rbn_note=""):
     """The dashboard: the summary, a tile for each band, the sun and MUF, the regions, the map and the highlights,
     with the detailed tables in tabs underneath."""
     lines = cond.headline(result, power, mode, margin_db, units, window)
@@ -187,7 +199,11 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
     left, right = st.columns([1.5, 1])
     grid_slot = left.container(border=True)
     with right.container(border=True):
-        st.html(dash.highlights_html(cond.short_highlights(result, power, mode, margin_db, units, window)))
+        items = cond.short_highlights(result, power, mode, margin_db, units, window)
+        clue = rbn_clues.highlight(rbn, cond._where)
+        if clue:
+            items.insert(1 if items else 0, clue)
+        st.html(dash.highlights_html(items))
 
     good = result["receivers"][result["receivers"]["margin"] >= 0]
     heat = st.session_state.get("cond_map_style") == MAP_STYLES[1]      # read before the switch is drawn, so the heading above it can follow it
@@ -212,10 +228,12 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
         with tiles_slot:
             st.html(dash.tiles_html(bands, result["series"], focus, units))
         with grid_slot:
-            st.html(dash.grid_html(result["chance"], result["regions_n"], focus))
+            st.html(dash.grid_html(result["chance"], result["regions_n"], focus, clues=rbn))
             if dx_area:
                 st.caption(f"The DX regions use the WSPR stations within {dx_area}: few stations near you reach that far, and those a little "
                            "further out see the same openings. The US and Canada use your area.")
+            if rbn_note:
+                st.caption(f"No RBN clues right now: {rbn_note}")
         if heat:
             _heat_map(result, focus, (lat, lon), bands, units, k)
         elif len(good):
@@ -302,6 +320,13 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
             "Europe, Asia or South America, so with only those the DX boxes are often blank while the band is open. Checked against two "
             "stations' real QSOs and RBN spots in Nov 2026, a 600 mile area for DX nearly doubled the real DX openings shown, and a green DX "
             "box stayed about as reliable. The US and Canada, the band tiles and their status use your area.\n"
+            f"- **\U0001F4E1 RBN clues in the DX boxes.** A mark such as \U0001F4E1 3/9 means 3 of the 9 US stations within "
+            f"{rbn_clues.AREA_MILES} miles of you calling CQ on that band in the last hour were spotted by RBN skimmers in that region. "
+            f"It shows when {rbn_clues.SHARE:.0%} or more of them were. A share, not one station, because a big station can be heard "
+            "almost anywhere. Checked against two stations' real QSOs and RBN spots over 55 days, such a mark meant a real path about "
+            "half the time (48%), against about a third for a WSPR green or amber DX box, and it is often there when WSPR is blank, as it "
+            "is for Japan. It needs other CW stations near you calling CQ, so it is often missing on a quiet band. Stations are placed by "
+            "their FCC licence address (US stations only).\n"
             "- **It only counts receivers that heard the nearby WSPR stations.** With more power than they used, you would be "
             "heard in more places than shown.\n"
             "- **A region with only 1 or 2 receivers is a hint, not a result, and it flatters you.** Only receivers that heard "
@@ -619,6 +644,8 @@ def conditions_page():
         st.warning("No receivers heard the stations near you in that time.")
         return
 
+    recent, problem = _rbn_recent()
+    clues = rbn_clues.clues(recent, home, exclude=(callsign,) if callsign else ()) if recent is not None else None
     _conditions_body(result, power, mode, margin_db, units, k, lat, lon, callsign or "You", window,
                      area=f" within {radius / k:,.0f} {units}" + (f" (DX: within {fetched / k:,.0f} {units})" if wider_dx else ""),
-                     dx_area=f"{fetched / k:,.0f} {units}" if wider_dx else "")
+                     dx_area=f"{fetched / k:,.0f} {units}" if wider_dx else "", rbn=clues, rbn_note=problem)

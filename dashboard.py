@@ -8,6 +8,8 @@ import re
 import pandas as pd
 
 import conditions as cond
+import rbn_clues
+from session_report import REGION_ORDER
 
 MHZ = {"160m": "1.8", "80m": "3.5", "60m": "5.3", "40m": "7", "30m": "10.1", "20m": "14", "17m": "18.1", "15m": "21",
        "12m": "24.9", "10m": "28", "6m": "50"}
@@ -50,6 +52,8 @@ CSS = """<style>
 .c0 { opacity:.55; } .c1 { background:rgba(248,81,73,.38); } .c2 { background:rgba(210,153,34,.45); }
 .c3 { background:rgba(63,185,80,.42); } .c4 { background:rgba(63,185,80,.72); } .cth { background:rgba(138,143,152,.22); font-style:italic; }
 .cd-w { display:block; font-size:12px; opacity:.85; }
+.crb { box-shadow:inset 0 0 0 1px rgba(77,163,255,.55); }
+.cd-rbn { display:block; font-size:12.5px; font-weight:600; font-style:normal; color:#6cb6ff; line-height:1.15; margin-top:3px; white-space:nowrap; }
 .cd-key { font-size:12px; opacity:.75; margin-top:8px; }
 .cd-key i { display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 4px 0 10px; vertical-align:-1px; }
 .cd-tile.sel { outline:2px solid #4da3ff; outline-offset:1px; } .cd-tile.dim { opacity:.45; }
@@ -178,18 +182,50 @@ def _mark(cell, band, focus):
     return cell.replace('class="', f'class="{"f" if band in focus else "dim"} ', 1)
 
 
-def grid_html(chance, counts, focus=()):
+def _with_rbn(cell, clue, band, region):
+    """A grid cell with an RBN clue added under its figure: how many of the stations near you calling CQ on the band were spotted in the
+    region, with the details on hover."""
+    tip = f'RBN: {rbn_clues.sentence(clue, band, region, names=6)}. "Near you" is within {rbn_clues.AREA_MILES} mi'
+    badge = f'<span class="cd-rbn">\U0001F4E1 {clue["heard"]}/{clue["active"]}</span>'
+    cell = cell.replace('class="c0"', 'class="crb"', 1)              # a blank cell is faded; the clue in it should not be
+    if ' title="' in cell:
+        cell = cell.replace(' title="', f' title="{_e(tip)}. WSPR: ', 1)
+    else:
+        cell = cell.replace("<td ", f'<td title="{_e(tip)}" ', 1)
+    return cell.replace("</td>", badge + "</td>", 1)
+
+
+def grid_html(chance, counts, focus=(), clues=None):
     """Regions down the side, bands across the top: the share of receivers in each that would hear you. The columns of the
-    bands in `focus` are outlined and the others faded."""
+    bands in `focus` are outlined and the others faded. `clues` (rbn_clues.clues), if given, adds an RBN mark to the DX cells where
+    enough of the stations near you were spotted."""
     chance, counts = chance.drop(columns=["Other"], errors="ignore"), counts.drop(columns=["Other"], errors="ignore")
-    chance, counts = chance.rename(columns=REGION_NAME), counts.rename(columns=REGION_NAME)
+    marks = {}
+    if clues is not None and len(clues):
+        found = clues[clues["clue"].astype(bool)]
+        marks = {(b, r): row for (b, r), row in found.iterrows() if b in chance.index}
+        missing = [r for (_, r) in marks if r not in chance.columns]     # a region with a clue but no WSPR receiver yet still gets its row
+        if missing:
+            chance, counts = chance.copy(), counts.copy()
+            for r in set(missing):
+                chance[r], counts[r] = float("nan"), 0
+            order = [r for r in REGION_ORDER if r in chance.columns]
+            chance, counts = chance[order], counts[order]
+
+    def cell(b, region):
+        html_ = _cell(chance.at[b, region], int(counts.at[b, region]))
+        hit = marks.get((b, region))
+        return _with_rbn(html_, hit, b, cond._where(region)) if hit is not None else html_
+
     head = "".join(_mark(f"<th class=\"\">{_e(b)}</th>", b, focus) for b in chance.index)
-    rows = "".join(f"<tr><td>{_e(region)}</td>" + "".join(_mark(_cell(chance.at[b, region], int(counts.at[b, region])), b, focus)
-                                                           for b in chance.index) + "</tr>" for region in chance.columns)
+    rows = "".join(f"<tr><td>{_e(REGION_NAME.get(region, region))}</td>" + "".join(_mark(cell(b, region), b, focus) for b in chance.index)
+                   + "</tr>" for region in chance.columns)
     key = ('<div class="cd-key">Share of receivers that would hear you'
            '<i style="background:rgba(63,185,80,.72)"></i>85%+<i style="background:rgba(63,185,80,.42)"></i>70 to 85'
            '<i style="background:rgba(210,153,34,.45)"></i>40 to 70<i style="background:rgba(248,81,73,.38)"></i>under 40'
-           '<i style="background:rgba(138,143,152,.3)"></i>1 RX or 2 RX: too few receivers for a percentage</div>')
+           '<i style="background:rgba(138,143,152,.3)"></i>1 RX or 2 RX: too few receivers for a percentage'
+           + (f'<br>\U0001F4E1 3/9: an RBN clue. 3 of the 9 US stations within {rbn_clues.AREA_MILES} mi calling CQ on that band in the last '
+              'hour were spotted by skimmers there. Hover over it to see who.' if marks else '') + '</div>')
     return (f'<div class="cd"><p class="cd-h">Where you would be heard</p><p class="cd-sub">Share of receivers in each region that '
             f'would hear you</p><table class="cd-grid"><tr><th>Region</th>{head}</tr>{rows}</table>{key}</div>')
 

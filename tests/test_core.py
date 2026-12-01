@@ -641,6 +641,57 @@ class WiderDxArea(unittest.TestCase):
         self.assertNotIn("Europe", self.run_it(None)["regions_n"].columns)
 
 
+class RbnClues(unittest.TestCase):
+    """The RBN clues: of the US stations near you calling CQ on a band, the share spotted in each DX region."""
+
+    def setUp(self):
+        import rbn_clues as rc
+        self.rc = rc
+        known = [("K5AAA", 31.5, -101.0), ("K5BBB", 32.0, -100.0), ("K5OHY", 31.0, -102.0), ("W1FAR", 42.0, -71.0), ("W5CCC", 30.0, -98.0)]
+        known += [(f"W5D{c}", 31.2, -101.5) for c in "ABCDEF"]
+        known.sort()
+        fake = (np.array([c for c, _, _ in known], dtype="S6"), np.array([a for _, a, _ in known]), np.array([o for _, _, o in known]))
+        patch = mock.patch.object(rc, "_places", lambda: fake)
+        patch.start()
+        self.addCleanup(patch.stop)
+        rows = [("JN1ILK", "15m", "K5AAA"), ("W3LPL", "15m", "K5AAA"), ("W3LPL", "15m", "K5BBB/P"), ("W3LPL", "15m", "W5CCC"),
+                ("DL1AA", "15m", "W5CCC"), ("JN1ILK", "15m", "W1FAR"), ("JN1ILK", "15m", "K5OHY"), ("JN1ILK", "15m", "NOTUS1")]
+        rows += [("W3LPL", "20m", f"W5D{c}") for c in "ABCDEF"] + [("JN1ILK", "20m", "W5DA")]
+        self.spots = pd.DataFrame(rows, columns=["spotter", "band", "dx"])
+
+    def test_the_share_of_nearby_stations_heard_in_a_region(self):
+        c = self.rc.clues(self.spots, HOME, 600, exclude=("K5OHY",))
+        self.assertEqual(c.loc[("15m", "Asia"), ["active", "heard"]].tolist(), [3, 1])   # W1FAR is too far, K5OHY is you, NOTUS1 has no place
+        self.assertTrue(c.loc[("15m", "Asia"), "clue"])
+        self.assertEqual(c.loc[("15m", "Europe"), "stations"], ["W5CCC"])
+        self.assertEqual(c.loc[("20m", "Asia"), ["active", "heard"]].tolist(), [6, 1])
+        self.assertFalse(c.loc[("20m", "Asia"), "clue"])                                   # one of six is under 20%: a big station, maybe
+        self.assertNotIn(("15m", "US East"), c.index)                                      # only the DX regions
+
+    def test_nothing_nearby_gives_an_empty_table(self):
+        self.assertTrue(self.rc.clues(self.spots[self.spots.dx == "W1FAR"], HOME, 600).empty)
+        self.assertTrue(self.rc.clues(None, HOME).empty)
+        self.assertIsNone(self.rc.highlight(self.rc.clues(None, HOME)))
+
+    def test_the_grid_shows_a_mark_and_the_highlight_names_it(self):
+        c = self.rc.clues(self.spots, HOME, 600, exclude=("K5OHY",))
+        chance = pd.DataFrame({"US East": [0.8, 0.9], "Europe": [0.5, float("nan")]}, index=["15m", "20m"])
+        counts = pd.DataFrame({"US East": [9, 9], "Europe": [4, 0]}, index=["15m", "20m"])
+        html = dash.grid_html(chance, counts, clues=c)
+        self.assertIn("\U0001F4E1 1/3", html)
+        self.assertIn("<td>Asia</td>", html)                       # a region with a clue but no WSPR receiver still gets its row
+        self.assertIn('class="crb"', html)                         # and its blank cell is not faded
+        self.assertIn("1 of the 3 stations near you calling CQ on 15m were spotted in Asia in the last hour (K5AAA)", html)
+        self.assertNotIn("\U0001F4E1", dash.grid_html(chance, counts))
+        head, support = self.rc.highlight(c, cond._where)
+        self.assertTrue(head.startswith("RBN: 15m"))
+        self.assertIn("of the 3 stations near you", support)
+        one = {"active": 1, "heard": 1, "stations": ["N3AIU"]}
+        self.assertEqual(self.rc.sentence(one, "80m", "Asia"),
+                         "The only station near you calling CQ on 80m in the last hour, N3AIU, was spotted in Asia")
+        self.assertTrue(self.rc.sentence({"active": 2, "heard": 2, "stations": ["A", "B"]}, "20m", "Europe").startswith("All 2 stations"))
+
+
 class LocalOnlyBands(unittest.TestCase):
     """A band is not open just because receivers a few miles away hear you: on the upper bands that is ground wave, not skip."""
 
