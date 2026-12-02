@@ -72,6 +72,7 @@ _LOCATE = st.components.v2.component(
 
 
 MAP_INCHES = 4.8  # the band conditions map, square; about 480 pixels
+RBN_MISSING_MINUTES = 5  # when the collector has no data for more of the last hour than this, the RBN clues are treated as not known (the clues were tested on full hours)
 
 
 _STATUS = {"Open": "\U0001F7E2 Open", "Marginal": "\U0001F7E1 Marginal", "Local": "\U0001F535 Local only", "Quiet": "\u26AA Quiet", "Few": "\u26AA Too few receivers"}
@@ -92,9 +93,13 @@ def _rbn_recent():
     """(every US station's CW CQ spots in the last hour, or None, and what went wrong if the collector did not answer). Asked once a minute
     for every visitor: the clues are worked out from it for each visitor's own place."""
     try:
-        return live_rbn.recent(rbn_clues.WINDOW_MINUTES), ""
+        recent = live_rbn.recent(rbn_clues.WINDOW_MINUTES)
     except RuntimeError as exc:
         return None, str(exc)
+    missing = recent.attrs.get("missing_minutes", 0) if recent is not None else 0
+    if missing > RBN_MISSING_MINUTES:      # the collector had only just started, or lost the feed: too little to say a region had no clue
+        return None, f"the RBN collector has no data for {missing:.0f} of the last {rbn_clues.WINDOW_MINUTES} minutes"
+    return recent, ""
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -131,16 +136,17 @@ HEAT_VIEWS = {"estimate": "Estimate for my station", "observed": "What WSPR show
 HEAT_MAPS_KEPT = 6
 
 
-def _band_panels(result, focus, bands, units, k):
-    """Beside either map: a short summary of each band picked above (at most three), or a line saying a band can be picked."""
+def _band_panels(result, focus, bands, units, k, backed=None):
+    """Beside either map: a short summary of each band picked above (at most three), or a line saying a band can be picked.
+    `backed`: the DX cells with an RBN clue (rbn_clues.backed), None when the clues are not known."""
     if not focus:
         st.caption("Pick a band above to see only that band on the map, with a short summary of it here.")
     for band in focus[:3]:
         st.html(dash.band_panel_html(band, bands.loc[band], result["chance"].loc[band], result["regions_n"].loc[band],
-                                     result["power_needed"].loc[band], units, k))
+                                     result["power_needed"].loc[band], units, k, backed))
 
 
-def _heat_map(result, focus, home, bands, units, k):
+def _heat_map(result, focus, home, bands, units, k, backed=None):
     """The heat map of where the receivers near you are, on the bands picked above (all of them when none is): every receiver that heard the WSPR stations near you
     (What WSPR showed) or only those that, restated for your power, would hear you (Estimate for my station). Each receiver and band counts once. The map is kept for the
     same receivers, so a click elsewhere on the page does not draw it again (and it keeps your zoom)."""
@@ -155,7 +161,7 @@ def _heat_map(result, focus, home, bands, units, k):
     points = cond.heat_points(rec, home)
     map_col, side_col = st.columns([3, 2])
     with side_col:
-        _band_panels(result, focus, bands, units, k)
+        _band_panels(result, focus, bands, units, k, backed)
     if points.empty:
         map_col.caption("No receiver would hear you on the bands you picked right now." if choice == HEAT_VIEWS["estimate"]
                         else "No receiver heard the WSPR stations near you on the bands you picked.")
@@ -179,7 +185,8 @@ def _heat_map(result, focus, home, bands, units, k):
 def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, window=60, area="", dx_area="", rbn=None, rbn_note=""):
     """The dashboard: the summary, a tile for each band, the sun and MUF, the regions, the map and the highlights,
     with the detailed tables in tabs underneath."""
-    lines = cond.headline(result, power, mode, margin_db, units, window)
+    backed = rbn_clues.backed(rbn)
+    lines = cond.headline(result, power, mode, margin_db, units, window, backed)
     bands, dx = result["bands"], result["dx"]
     data, est = _space_weather(), iono.estimate(lat, lon, _ionosondes())
     badge, badge_tone, badge_help = _dx_badge(result, units, k)
@@ -199,7 +206,7 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
     left, right = st.columns([1.5, 1])
     grid_slot = left.container(border=True)
     with right.container(border=True):
-        items = cond.short_highlights(result, power, mode, margin_db, units, window)
+        items = cond.short_highlights(result, power, mode, margin_db, units, window, backed)
         clue = rbn_clues.highlight(rbn, cond._where)
         if clue:
             items.insert(1 if items else 0, clue)
@@ -233,9 +240,10 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
                 st.caption(f"The DX regions use the WSPR stations within {dx_area}: few stations near you reach that far, and those a little "
                            "further out see the same openings. The US and Canada use your area.")
             if rbn_note:
-                st.caption(f"No RBN clues right now: {rbn_note}")
+                st.caption(f"No RBN clues right now: {rbn_note}. The DX boxes show WSPR alone, which promises more than it delivers "
+                           "for DX: see How this works.")
         if heat:
-            _heat_map(result, focus, (lat, lon), bands, units, k)
+            _heat_map(result, focus, (lat, lon), bands, units, k, backed)
         elif len(good):
             views = _views(units)
             shown = good[good["band"].isin(focus)] if focus else good
@@ -253,7 +261,7 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
                 night = st.checkbox("Day and night line", key="cond_map_night",
                                     help="Shades the night side and draws the line between day and night (the gray line), "
                                          "which is where the low bands tend to do best.")
-                _band_panels(result, focus, bands, units, k)
+                _band_panels(result, focus, bands, units, k, backed)
             if points is not None:
                 kept_chart(map_col, azimuth_map_figure, lat, lon, points, {"A": "", "B": ""}, who, units, views[view_choice], "dots", True,
                            (0, 20), size=MAP_INCHES, _store="cond_charts", _keep=12, _width="content",
@@ -327,6 +335,13 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
             "half the time (48%), against about a third for a WSPR green or amber DX box, and it is often there when WSPR is blank, as it "
             "is for Japan. It needs other CW stations near you calling CQ, so it is often missing on a quiet band. Stations are placed by "
             "their FCC licence address (US stations only).\n"
+            "- **A DX box with WSPR alone is a WSPR hint.** When WSPR would make a DX box green or amber but no \U0001F4E1 backs it, the box "
+            "shows hint instead of a percentage (hover over it for the WSPR figure). Checked against eight CW POTA stations' real "
+            "QSOs and RBN spots in Nov 2026 (six of them not used to set any of this), such boxes came good only "
+            f"{cond.WSPR_HINT_RATE}, against about 3 in 4 with a \U0001F4E1, even when they said 80% or more. A few very sensitive WSPR "
+            "receivers can decode a low-power beacon that few CW skimmers or hunters there would hear; Oceania was the worst. With a "
+            "\U0001F4E1, the percentage is close to what really happened. A hint is still worth a quick CQ. The \U0001F4E1 counts other "
+            "stations, so it cannot know your own power or antenna. When the RBN data cannot be had, the DX boxes show WSPR alone.\n"
             "- **It only counts receivers that heard the nearby WSPR stations.** With more power than they used, you would be "
             "heard in more places than shown.\n"
             "- **A region with only 1 or 2 receivers is a hint, not a result, and it flatters you.** Only receivers that heard "
@@ -645,6 +660,8 @@ def conditions_page():
         return
 
     recent, problem = _rbn_recent()
+    if recent is not None and len(recent) == 0:       # the collector answered with nothing at all: that is a gap in the data, not a quiet hour
+        recent, problem = None, "the RBN collector has no spots for the last hour"
     clues = rbn_clues.clues(recent, home, exclude=(callsign,) if callsign else ()) if recent is not None else None
     _conditions_body(result, power, mode, margin_db, units, k, lat, lon, callsign or "You", window,
                      area=f" within {radius / k:,.0f} {units}" + (f" (DX: within {fetched / k:,.0f} {units})" if wider_dx else ""),

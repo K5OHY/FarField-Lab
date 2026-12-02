@@ -692,6 +692,80 @@ class RbnClues(unittest.TestCase):
         self.assertTrue(self.rc.sentence({"active": 2, "heard": 2, "stations": ["A", "B"]}, "20m", "Europe").startswith("All 2 stations"))
 
 
+class WsprHints(unittest.TestCase):
+    """A DX box WSPR alone would make green or amber, with no RBN clue behind it, is shown as a WSPR hint, not a percentage; the US
+    and Canada, and every box when the RBN data cannot be had, are shown as before."""
+
+    IDX = ["15m", "20m"]
+
+    def setUp(self):
+        import rbn_clues as rc
+        self.rc = rc
+        self.chance = pd.DataFrame({"US East": [0.9, 0.9], "Europe": [0.5, 0.8], "Oceania": [0.86, float("nan")]}, index=self.IDX)
+        self.counts = pd.DataFrame({"US East": [9, 9], "Europe": [5, 6], "Oceania": [3, 0]}, index=self.IDX)
+        self.clues = pd.DataFrame([{"band": "20m", "region": "Europe", "active": 6, "heard": 2, "share": 2 / 6, "stations": ["N5JJ", "K5XX"],
+                                    "clue": True}]).set_index(["band", "region"])
+
+    def result(self):
+        regions = pd.DataFrame({"US East": [10.0, 10.0], "Europe": [1.0, 8.0], "Oceania": [9.0, float("nan")]}, index=self.IDX)
+        bands = pd.DataFrame({"Status": ["Open", "Open"], "Trend": ["steady", "steady"]}, index=self.IDX)
+        return {"regions": regions, "regions_n": self.counts, "chance": self.chance, "power_needed": regions * 0 + 10.0, "bands": bands,
+                "dx": pd.DataFrame(columns=["rx", "region", "km", "band"])}
+
+    def test_the_grid_shows_a_hint_only_where_no_clue_backs_wspr(self):
+        html = dash.grid_html(self.chance, self.counts, clues=self.clues)
+        self.assertIn("\U0001F4E1 2/6", html)                                  # 20m Europe keeps its 80% and its mark
+        self.assertIn("80%", html)
+        self.assertEqual(html.count('class="chint"'), 2)                       # 15m Oceania (86%) and 15m Europe (50%)
+        self.assertNotIn(">86%<", html)
+        self.assertIn("WSPR: 86% of 3 receivers", html)                        # the figure stays in the hover text
+        self.assertIn("90%", html)                                             # US East is not touched
+        self.assertIn("hint: a DX box WSPR alone", html)                             # and the key explains it
+        empty = self.rc.clues(None, HOME)                                      # RBN known, nothing heard anywhere: all such DX boxes are hints
+        self.assertEqual(dash.grid_html(self.chance, self.counts, clues=empty).count('class="chint"'), 3)
+        plain = dash.grid_html(self.chance, self.counts)                       # no RBN data: as WSPR shows it
+        self.assertNotIn("chint", plain.split("<style")[0] if "<style" in plain else plain)
+        self.assertIn("86%", plain)
+
+    def test_a_collector_that_only_just_started_counts_as_not_known(self):
+        import live_rbn
+        now = "2026-12-02 01:30:00"
+        self.assertEqual(live_rbn.missing_minutes({"now": now, "covered": True, "collected_from": None, "gaps": []}, 60), 0)
+        self.assertEqual(live_rbn.missing_minutes({"now": now, "covered": True, "collected_from": "2026-12-02 01:20:00", "gaps": []}, 60), 50)
+        self.assertEqual(live_rbn.missing_minutes({"now": now, "covered": True, "collected_from": None,
+                                                   "gaps": [["2026-12-02 00:10:00", "2026-12-02 00:40:00"]]}, 60), 10)   # only the part inside the hour
+        self.assertEqual(live_rbn.missing_minutes({"now": now, "covered": False}, 60), 60)
+        self.assertEqual(live_rbn.missing_minutes({"rows": []}, 60), 0)                                                    # an older collector says nothing
+
+    def test_backed_tells_no_clue_from_not_known(self):
+        self.assertIsNone(self.rc.backed(None))
+        self.assertEqual(self.rc.backed(self.rc.clues(None, HOME)), set())
+        self.assertEqual(self.rc.backed(self.clues), {("20m", "Europe")})
+
+    def test_highlights_and_summary_follow_the_grid(self):
+        r = self.result()
+        heads = [h for h, _ in cond.short_highlights(r, 100, "CW", 3, backed={("20m", "Europe")})]
+        self.assertEqual(heads[0], "DX likely: 20m Europe")
+        self.assertEqual(heads[1], "WSPR hints: 15m Oceania")
+        self.assertEqual([h for h, _ in cond.short_highlights(r, 100, "CW", 3)][0], "DX likely: 15m Oceania, 20m Europe")   # no RBN data
+        none = cond.short_highlights(r, 100, "CW", 3, backed=set())
+        self.assertEqual(none[0][0], "DX: WSPR hints only")
+        self.assertIn("about 1 time in 4", none[0][1])
+        self.assertTrue(cond.headline(r, 100, "CW", 3, backed=set())[0].startswith("🌍 **DX shows only WSPR hints"))
+        self.assertTrue(cond.headline(r, 100, "CW", 3, backed={("20m", "Europe")})[0].startswith("🌍 **Best DX right now:** **20m to Europe**"))
+
+    def test_the_band_panel_names_hints_without_a_percentage(self):
+        row = pd.Series({"Status": "Open", "Trend": "steady", "Receivers": 17, "Good": 12, "Marginal": 2, "Farthest good (km)": float("nan"),
+                         "Farthest good receiver": "", "Farthest good region": ""})
+        html = dash.band_panel_html("15m", row, self.chance.loc["15m"], self.counts.loc["15m"], self.chance.loc["15m"] * 0 + 10, "mi", 1.6,
+                                    backed=set())
+        self.assertIn("WSPR hints (no \U0001F4E1): Oceania, Europe.", html)
+        self.assertIn("Best: US East 90%.", html)
+        self.assertNotIn("86%", html)
+        self.assertIn("Oceania 86%", dash.band_panel_html("15m", row, self.chance.loc["15m"], self.counts.loc["15m"],
+                                                          self.chance.loc["15m"] * 0 + 10, "mi", 1.6))
+
+
 class LocalOnlyBands(unittest.TestCase):
     """A band is not open just because receivers a few miles away hear you: on the upper bands that is ground wave, not skip."""
 

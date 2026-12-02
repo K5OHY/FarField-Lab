@@ -169,31 +169,63 @@ def _watts(w):
     return "under 0.1 W" if w < 0.1 else f"{w:.1f} W" if w < 10 else f"{w:.0f} W"
 
 
-def _dx_cells(result):
+# A DX box backed by WSPR alone, with no RBN clue, came good far less often than its percentage says: in checks on eight CW POTA
+# stations (Nov 2026: K5OHY and WB0RLJ, then six others the rule was not chosen on), about 1 time in 4, against about 3 in 4 with a clue.
+# So when the RBN clues are known, such a box is shown as a WSPR hint, without a percentage.
+WSPR_HINT_RATE = "about 1 time in 4"
+
+
+def _dx_cells(result, backed=None):
     """The (band, region, margin) cells outside North America with at least one receiver, those with enough receivers to count
-    (`solid`), the solid ones likely to be heard (`good`, best first) and the thin ones likely to be (`hints`, most receivers first)."""
+    (`solid`), the solid ones likely to be heard (`good`, best first) and the thin ones likely to be (`hints`, most receivers first).
+    `backed`, when the RBN clues are known, is the set of (band, region) with a clue: only those count as `good`; the rest are WSPR
+    hints (see wspr_only). None (no RBN data) keeps every solid likely cell as good."""
     reg, count, odds = result["regions"], result["regions_n"], result["chance"]
     cells = [(b, r, float(reg.at[b, r])) for b in reg.index for r in DX_REGIONS
              if r in reg.columns and pd.notna(reg.at[b, r]) and count.at[b, r] >= 1]
     solid = [c for c in cells if count.at[c[0], c[1]] >= THIN]
     good = sorted((c for c in solid if odds.at[c[0], c[1]] >= 0.6), key=lambda c: -odds.at[c[0], c[1]])
+    if backed is not None:
+        good = [c for c in good if (c[0], c[1]) in backed]
     hints = sorted((c for c in cells if count.at[c[0], c[1]] < THIN and odds.at[c[0], c[1]] >= 0.6),
                    key=lambda c: -count.at[c[0], c[1]])
     return cells, solid, good, hints
 
 
-def short_highlights(result, power_w, mode, margin_db, units="mi", window_min=60):
-    """The dashboard's highlights: a list of (headline, supporting sentence) pairs, each short enough to take in at a glance."""
+def wspr_only(result, backed):
+    """The DX (band, region, margin) cells WSPR alone says are likely (enough receivers, 60% or more) but no RBN clue backs, best
+    first. Empty when the RBN clues are not known (`backed` None)."""
+    if backed is None:
+        return []
+    _, solid, _, _ = _dx_cells(result)
+    odds = result["chance"]
+    return [c for c in sorted(solid, key=lambda c: -odds.at[c[0], c[1]]) if odds.at[c[0], c[1]] >= 0.6 and (c[0], c[1]) not in backed]
+
+
+def _wspr_hint_sentence(cells):
+    return (f"WSPR from near you reached {', '.join(f'{b} {_where(r)}' for b, r, _ in cells[:4])}, but no CW station near you calling CQ "
+            f"was spotted there in the last hour. Such a box came good only {WSPR_HINT_RATE} in tests, so it is a hint.")
+
+
+def short_highlights(result, power_w, mode, margin_db, units="mi", window_min=60, backed=None):
+    """The dashboard's highlights: a list of (headline, supporting sentence) pairs, each short enough to take in at a glance.
+    `backed`: the (band, region) DX cells with an RBN clue, or None when the clues are not known (see _dx_cells)."""
     reg, need, bands, dx = result["regions"], result["power_needed"], result["bands"], result["dx"]
     if bands.empty:
         return []
     k = 1.609344 if units == "mi" else 1.0
-    cells, solid, good, hints = _dx_cells(result)
+    cells, solid, good, hints = _dx_cells(result, backed)
+    unbacked = wspr_only(result, backed)
     out = []
     if good:
         out.append(("DX likely: " + ", ".join(f"{b} {_where(r)}" for b, r, _ in good[:4]),
                     f"Best: {good[0][0]} to {_where(good[0][1])}, {result['chance'].at[good[0][0], good[0][1]]:.0%} of "
-                    f"{int(result['regions_n'].at[good[0][0], good[0][1]])} receivers."))
+                    f"{int(result['regions_n'].at[good[0][0], good[0][1]])} receivers"
+                    + (", and nearby CW stations were spotted there." if backed is not None else ".")))
+        if unbacked:
+            out.append(("WSPR hints: " + ", ".join(f"{b} {_where(r)}" for b, r, _ in unbacked[:3]), _wspr_hint_sentence(unbacked)))
+    elif unbacked:
+        out.append(("DX: WSPR hints only", _wspr_hint_sentence(unbacked)))
     elif solid:                    # a region with enough receivers comes before the thin hints, as the top card's "DX coverage: good" does
         band, region, _ = max(solid, key=lambda c: c[2])
         hinted = (" Only hints beyond that, from 1 or 2 receivers each (" + ", ".join(f"{b} {_where(r)}" for b, r, _ in hints[:3]) + ")."
@@ -230,19 +262,24 @@ def short_highlights(result, power_w, mode, margin_db, units="mi", window_min=60
     return out
 
 
-def headline(result, power_w, mode, margin_db, units="mi", window_min=60):
-    """The conditions in a few plain sentences, DX first. Returns a list of markdown strings."""
+def headline(result, power_w, mode, margin_db, units="mi", window_min=60, backed=None):
+    """The conditions in a few plain sentences, DX first. Returns a list of markdown strings. `backed` as for short_highlights."""
     reg, count, need, bands, dx = (result["regions"], result["regions_n"], result["power_needed"], result["bands"], result["dx"])
     odds = result["chance"]
     if bands.empty:
         return []
     k = 1.609344 if units == "mi" else 1.0
     lines = []
-    cells, solid, good, hints = _dx_cells(result)
-    if good:
+    cells, solid, good, hints = _dx_cells(result, backed)
+    unbacked = wspr_only(result, backed)
+    if unbacked and not good:
+        lines.append(f"🌍 **DX shows only WSPR hints right now.** {_wspr_hint_sentence(unbacked)}")
+    elif good:
         picks = [f"**{band} to {_where(region)}** ({odds.at[band, region]:.0%} of the {int(count.at[band, region])} receivers there)"
                  for band, region, m in good[:4]]
         lines.append(f"🌍 **Best DX right now:** {', '.join(picks)}.")
+        if unbacked:
+            lines.append(_wspr_hint_sentence(unbacked))
         if hints:
             lines.append("Thin evidence (1 or 2 receivers, so only a hint): "
                          + ", ".join(f"{b} to {_where(r)}" for b, r, m in hints[:4]) + ".")

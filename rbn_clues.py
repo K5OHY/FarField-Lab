@@ -88,6 +88,16 @@ def clues(spots, home, miles=AREA_MILES, exclude=()):
     return pd.DataFrame(rows).set_index(["band", "region"])[COLUMNS]
 
 
+def backed(table):
+    """The (band, region) pairs with a clue in a clues() table, or None when there is no table (the RBN data could not be had), so the
+    page can tell 'no clue' from 'not known'."""
+    if table is None:
+        return None
+    if len(table) == 0:
+        return set()
+    return {(b, r) for (b, r), clue in table["clue"].items() if bool(clue)}
+
+
 def sentence(row, band, place, names=3):
     """A clue in words, such as "3 of the 9 stations near you calling CQ on 15m were spotted in Asia in the last hour (N5NU, W4SJP, K5XX)"."""
     calls = ", ".join(row["stations"][:names]) + (", ..." if row["heard"] > min(names, len(row["stations"])) else "")

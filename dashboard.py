@@ -53,6 +53,8 @@ CSS = """<style>
 .c3 { background:rgba(63,185,80,.42); } .c4 { background:rgba(63,185,80,.72); } .cth { background:rgba(138,143,152,.22); font-style:italic; }
 .cd-w { display:block; font-size:12px; opacity:.85; }
 .crb { box-shadow:inset 0 0 0 1px rgba(77,163,255,.55); }
+.cd-gridwrap { overflow-x:auto; max-width:100%; }   /* many bands with RBN marks can be wider than the box: it scrolls, not spills */
+.chint { box-shadow:inset 0 0 0 1px rgba(63,185,80,.75); font-size:12.5px; font-style:italic; opacity:.9; }
 .cd-rbn { display:block; font-size:12.5px; font-weight:600; font-style:normal; color:#6cb6ff; line-height:1.15; margin-top:3px; white-space:nowrap; }
 .cd-key { font-size:12px; opacity:.75; margin-top:8px; }
 .cd-key i { display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 4px 0 10px; vertical-align:-1px; }
@@ -195,10 +197,19 @@ def _with_rbn(cell, clue, band, region):
     return cell.replace("</td>", badge + "</td>", 1)
 
 
+def _wspr_hint(p, n, band, region):
+    """A DX cell WSPR alone would show green or amber, with no RBN clue behind it: an outline and 'WSPR hint' instead of a percentage,
+    which stays in the hover text."""
+    tip = (f"WSPR: {p:.0%} of {n} receivers. No CW station near you calling CQ on {band} was spotted in {cond._where(region)} in the "
+           f"last hour, and such a box came good only {cond.WSPR_HINT_RATE} in tests, so it is shown as a hint")
+    return f'<td class="chint" title="{_e(tip)}">hint</td>'
+
+
 def grid_html(chance, counts, focus=(), clues=None):
     """Regions down the side, bands across the top: the share of receivers in each that would hear you. The columns of the
     bands in `focus` are outlined and the others faded. `clues` (rbn_clues.clues), if given, adds an RBN mark to the DX cells where
-    enough of the stations near you were spotted."""
+    enough of the stations near you were spotted, and shows a DX cell WSPR alone would make green or amber as a WSPR hint. None
+    (no RBN data) leaves the DX cells as WSPR shows them."""
     chance, counts = chance.drop(columns=["Other"], errors="ignore"), counts.drop(columns=["Other"], errors="ignore")
     marks = {}
     if clues is not None and len(clues):
@@ -212,10 +223,17 @@ def grid_html(chance, counts, focus=(), clues=None):
             order = [r for r in REGION_ORDER if r in chance.columns]
             chance, counts = chance[order], counts[order]
 
+    hinted = []
+
     def cell(b, region):
-        html_ = _cell(chance.at[b, region], int(counts.at[b, region]))
+        p, n = chance.at[b, region], int(counts.at[b, region])
         hit = marks.get((b, region))
-        return _with_rbn(html_, hit, b, cond._where(region)) if hit is not None else html_
+        if hit is not None:
+            return _with_rbn(_cell(p, n), hit, b, cond._where(region))
+        if clues is not None and region in cond.DX_REGIONS and n >= cond.THIN and pd.notna(p) and p >= 0.4:
+            hinted.append((b, region))
+            return _wspr_hint(p, n, b, region)
+        return _cell(p, n)
 
     head = "".join(_mark(f"<th class=\"\">{_e(b)}</th>", b, focus) for b in chance.index)
     rows = "".join(f"<tr><td>{_e(REGION_NAME.get(region, region))}</td>" + "".join(_mark(cell(b, region), b, focus) for b in chance.index)
@@ -225,14 +243,19 @@ def grid_html(chance, counts, focus=(), clues=None):
            '<i style="background:rgba(210,153,34,.45)"></i>40 to 70<i style="background:rgba(248,81,73,.38)"></i>under 40'
            '<i style="background:rgba(138,143,152,.3)"></i>1 RX or 2 RX: too few receivers for a percentage'
            + (f'<br>\U0001F4E1 3/9: an RBN clue. 3 of the 9 US stations within {rbn_clues.AREA_MILES} mi calling CQ on that band in the last '
-              'hour were spotted by skimmers there. Hover over it to see who.' if marks else '') + '</div>')
+              'hour were spotted by skimmers there. Hover over it to see who.' if marks else '')
+           + ('<br><i style="box-shadow:inset 0 0 0 1px rgba(63,185,80,.75);margin-left:0"></i>hint: a DX box WSPR alone would show '
+              f'green or amber, with no \U0001F4E1 behind it. Such boxes came good only {cond.WSPR_HINT_RATE} in tests, against about 3 in 4 '
+              'with a \U0001F4E1. Hover over it for the WSPR figure.' if hinted else '') + '</div>')
     return (f'<div class="cd"><p class="cd-h">Where you would be heard</p><p class="cd-sub">Share of receivers in each region that '
-            f'would hear you</p><table class="cd-grid"><tr><th>Region</th>{head}</tr>{rows}</table>{key}</div>')
+            f'would hear you</p><div class="cd-gridwrap"><table class="cd-grid"><tr><th>Region</th>{head}</tr>{rows}</table></div>{key}</div>')
 
 
-def band_panel_html(band, row, chance_row, counts_row, need_row, units, k):
+def band_panel_html(band, row, chance_row, counts_row, need_row, units, k, backed=None):
     """A short summary of one band: how it is doing, how many receivers heard it, how far a good signal reached, and
-    which regions would hear you best and worst (only regions with enough receivers for a percentage)."""
+    which regions would hear you best and worst (only regions with enough receivers for a percentage). `backed`, when the RBN
+    clues are known, is the set of (band, region) with a clue: a DX region WSPR alone would make green or amber is then named as a
+    WSPR hint, without its percentage, as in the grid."""
     word, tone = state(row["Status"], row["Trend"])
     lines = [f'{int(row["Receivers"])} receivers heard WSPR stations near you on this band; {int(row["Good"])} are good for you '
              f'and {int(row["Marginal"])} marginal.']
@@ -240,14 +263,21 @@ def band_panel_html(band, row, chance_row, counts_row, need_row, units, k):
         lines.append(f'Farthest good: {row["Farthest good (km)"] / k:,.0f} {units}, {_e(row["Farthest good receiver"])} '
                      f'({_e(row["Farthest good region"])}).')
     ok = chance_row.drop(labels=["Other"], errors="ignore").where(counts_row.drop(labels=["Other"], errors="ignore") >= cond.THIN).dropna()
+    hints = []
+    if backed is not None:
+        hint = [r for r in ok.index if r in cond.DX_REGIONS and ok[r] >= 0.4 and (band, r) not in backed]
+        hints = [REGION_NAME.get(r, r) for r in sorted(hint, key=lambda r: -ok[r])]
+        ok = ok.drop(labels=hint)
     ok = ok.sort_values(ascending=False)
     ok.index = [REGION_NAME.get(r, r) for r in ok.index]
+    if hints:
+        lines.append("WSPR hints (no \U0001F4E1): " + ", ".join(_e(r) for r in hints) + ".")
     if len(ok):
         lines.append("Best: " + ", ".join(f"{_e(r)} {p:.0%}" for r, p in ok.head(3).items()) + ".")
         worst = ok[ok < 0.4].tail(2)
         if len(worst):
             lines.append("Hard: " + ", ".join(f"{_e(r)} {p:.0%}" for r, p in worst.items()) + ".")
-    else:
+    elif not hints:
         lines.append("No region has enough receivers for a percentage yet.")
     return (f'<div class="cd"><div class="cd-panel"><div class="cd-row"><div><span class="cd-band">{_e(band)}</span> '
             f'<span class="cd-mhz">{MHZ.get(band, "")} MHz</span></div><span class="cd-pill {tone}">{_e(word)}</span></div>'

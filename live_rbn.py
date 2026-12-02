@@ -265,9 +265,28 @@ def fetch(call, day):
     return _frame(body), coverage_note(body, day)
 
 
+def missing_minutes(body, minutes):
+    """How many of the last `minutes` a /recent answer has no data for: before the collector began collecting, and in its gaps. All of
+    them when it collected nothing; 0 when the answer does not say (an older collector)."""
+    if "now" not in body:
+        return 0.0
+    if not body.get("covered", True):
+        return float(minutes)
+    now = pd.Timestamp(body["now"])
+    start = now - pd.Timedelta(minutes=minutes)
+    lost = pd.Timedelta(0)
+    if body.get("collected_from"):
+        lost += max(pd.Timestamp(body["collected_from"]) - start, pd.Timedelta(0))
+    for a, b in body.get("gaps") or []:
+        a, b = max(pd.Timestamp(a), start), min(pd.Timestamp(b), now)
+        lost += max(b - a, pd.Timedelta(0))
+    return min(lost.total_seconds() / 60, float(minutes))
+
+
 def recent(minutes=60):
     """Every US station's CW CQ spots in the last `minutes` (spotter, band, dx, snr, time), for the Band conditions page's RBN clues; None
-    when there is no collector, or it is an older one that cannot answer this. Raises RuntimeError when the collector does not answer."""
+    when there is no collector, or it is an older one that cannot answer this. Raises RuntimeError when the collector does not answer.
+    attrs['missing_minutes'] says how much of the time the collector has no data for (it had only just started, or lost the feed)."""
     url = base_url()
     if url:
         try:
@@ -283,7 +302,9 @@ def recent(minutes=60):
         body = _service().recent_answer(_inside().store, int(minutes))
     else:
         return None
-    return pd.DataFrame(body["rows"], columns=body["columns"])
+    df = pd.DataFrame(body["rows"], columns=body["columns"])
+    df.attrs["missing_minutes"] = missing_minutes(body, minutes)
+    return df
 
 
 def archived(kind, day, call=None):
