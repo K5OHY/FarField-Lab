@@ -11,6 +11,7 @@ import streamlit as st
 import callbook
 import donki
 import frozen_data
+import live_rbn
 import conditions as cond
 import log_check as lc
 import log_check_html as lh
@@ -335,17 +336,45 @@ def _session_chart(digest, log, spots):
     return _kept(digest, ("session_chart", seen), lambda: lh.CSS + lh.with_id(lh.afternoon_html(log, spots), "sec-session"))
 
 
+LIVE_KEEP_SECONDS = 300      # spots of today from the live feed are kept this long, so a log of today picks up new spots when the page is used again later
+
+
+def _live_day(day, call):
+    """`call`'s spots on today's UTC date (YYYYMMDD) from the live collector, as My spots reads them, with the same columns and types as a day from RBN's
+    file: (spots, a sentence on what may be missing or None). Raises RuntimeError when the collector does not answer."""
+    spots, note = live_rbn.fetch(call, pd.Timestamp(day).date())
+    for c in ("snr", "freq", "speed"):
+        if c in spots:
+            spots[c] = pd.to_numeric(spots[c], errors="coerce").astype(float)
+    return spots, note
+
+
 def _rbn_spots(raw_key, call, days):
     """Your RBN spots for the log's days, kept for this log and callsign. Returns (spots, the days RBN has no file for, the days whose file could not be read just now
-    as (day, what went wrong)). A day that could not be read (RBN's site down or slow, or a reply that is not its file) is not a day with no file: it is said apart,
-    and nothing is kept, so the next redraw tries again."""
+    as (day, what went wrong), the days read from the live collector as (day, what may be missing or None)). Today has no RBN file yet, so it comes from the live
+    collector when there is one, as on My spots. A day that could not be read (RBN's site down or slow, or a reply that is not its file) is not a day with no file:
+    it is said apart, and nothing is kept, so the next redraw tries again."""
     saved = st.session_state.get("log_spots")
-    if saved and saved["key"] == (raw_key, call):
-        return saved["spots"], saved["missing"], []
-    frames, missing, failed = [], [], []
+    if saved and saved["key"] == (raw_key, call) and (not saved["live"] or time.time() - saved["at"] < LIVE_KEEP_SECONDS):
+        return saved["spots"], saved["missing"], [], saved["live"]
+    frames, missing, failed, live = [], [], [], []
+    today = f"{live_rbn.today():%Y%m%d}"
     with st.status(f"Reading the Reverse Beacon Network files for {call}…", expanded=True) as status:
         for i, day in enumerate(days):
-            st.write(f"Day {i + 1} of {len(days)}: {day[:4]}-{day[4:6]}-{day[6:]} (the first time a day can take a minute)")
+            st.write(f"Day {i + 1} of {len(days)}: {day[:4]}-{day[4:6]}-{day[6:]}"
+                     + (" (from the live feed, as RBN's file for today is made after the day ends)" if day == today else " (the first time a day can take a minute)"))
+            if day == today:
+                if not live_rbn.available():          # no collector: today waits for RBN's file, as before
+                    missing.append(day)
+                    continue
+                try:
+                    spots_today, note = _live_day(day, call)
+                except RuntimeError:
+                    failed.append((day, "the live collector did not answer"))
+                    continue
+                frames.append(spots_today)
+                live.append((day, note))
+                continue
             try:
                 frames.append(download_rbn_day(day, call))
             except RuntimeError:
@@ -357,24 +386,31 @@ def _rbn_spots(raw_key, call, days):
                       state="complete" if unread < len(days) else "error", expanded=False)
     spots = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame({"spotter": [], "band": [], "snr": [], "time": pd.to_datetime([])})
     if not failed:
-        st.session_state["log_spots"] = {"key": (raw_key, call), "spots": spots, "missing": missing}
-    return spots, missing, failed
+        st.session_state["log_spots"] = {"key": (raw_key, call), "spots": spots, "missing": missing, "live": live, "at": time.time()}
+    return spots, missing, failed, live
 
 
-def _reach_card(cw, log, spots, locs, home, days, missing):
+def _finished_days(days):
+    """The days (YYYYMMDD) that are over in UTC, so RBN's file or the collector's copy of it can have the skimmers that were listening."""
+    today = f"{live_rbn.today():%Y%m%d}"
+    return tuple(d for d in days if d < today)
+
+
+def _reach_card(cw, log, spots, locs, home, days, missing, live=()):
     """"Where RBN heard you": the skimmers that reported you on each band, counted over the half hours that hold a logged CW contact, beside the skimmers that were
     reporting anyone then. The list of skimmers that were reporting is the one the comparison reads, so it is read once. RBN having no file, the file not being readable
-    and a file with no reports of you are three different things, and each says so."""
+    and a file with no reports of you are three different things, and each says so. `live` are the days whose spots came from the live feed: the skimmers that were
+    listening on them are only known from RBN's file, after the day ends, so their half hours are left out of the counts until then."""
     if len(missing) >= len(days):
         st.caption("Where RBN heard you needs the RBN file for your log's days, and it is not available right now.")
         return
     start, end = cw["time"].min() - pd.Timedelta(minutes=lc.LOOKBACK_MIN), cw["time"].max() + pd.Timedelta(minutes=lc.WINDOW_PAD_MIN)
-    span = tuple(sorted({f"{d:%Y%m%d}" for d in pd.date_range(start.floor("D"), end.floor("D"))}))
+    span = _finished_days(sorted({f"{d:%Y%m%d}" for d in pd.date_range(start.floor("D"), end.floor("D"))}))
     try:
-        listening = load_rbn_listening(span, start, end)
+        listening = load_rbn_listening(span, start, end) if span else None
     except (RuntimeError, OSError, ValueError, zipfile.BadZipFile):
         listening = None
-    rows = lreach.reach_by_band(log, spots, listening, locs, home, set(missing))
+    rows = lreach.reach_by_band(log, spots, listening, locs, home, set(missing) | set(live))
     base = spots["spotter"].map(lc._base) if len(spots) else pd.Series(dtype=str)
     html = lh.reach_html(rows, BAND_COLORS, len(spots), int(base.nunique()), title=False)
     if html:                    # folded: the findings row and the maps for CW already say who heard you and where; the counts against the skimmers listening are here
@@ -415,11 +451,12 @@ def _run(log, spots, locs, home, power, label, radius_km=lf.DEFAULT_RADIUS_KM, w
         return saved
     cw = log[log["mode"] == "CW"]
     start, end = cw["time"].min() - pd.Timedelta(minutes=lc.LOOKBACK_MIN), cw["time"].max() + pd.Timedelta(minutes=lc.WINDOW_PAD_MIN)
-    days = tuple(sorted({f"{d:%Y%m%d}" for d in pd.date_range(start.floor("D"), end.floor("D"))}))
+    days = _finished_days(sorted({f"{d:%Y%m%d}" for d in pd.date_range(start.floor("D"), end.floor("D"))}))     # today's skimmers listening are in RBN's file after the day ends
     with st.status("Comparing your log with RBN and WSPR…", expanded=True) as status:
         try:
-            st.write("Finding the skimmers that were on the band (this reads the day's RBN file; the first time can take a minute)…")
-            listening = load_rbn_listening(days, start, end)
+            if days:
+                st.write("Finding the skimmers that were on the band (this reads the day's RBN file; the first time can take a minute)…")
+            listening = load_rbn_listening(days, start, end) if days else None
             st.write(f"Fetching the WSPR stations within {lf.radius_text(radius_km)} of {label}, one stretch at a time…")
             result = lc.compare(log, spots, wspr_for or (lambda a, b: load_nearby(home[0], home[1], radius_km, a, b)), listening, locs, home, power)
         except (WsprError, RuntimeError) as exc:
@@ -1216,15 +1253,23 @@ def log_page():
                        "Export a shorter stretch.")
             cw = cw.iloc[0:0]
         failed = []
+        live = []
         if cw.empty:
             spots, missing = no_spots, []
         else:
-            spots, missing, failed = _rbn_spots(digest, call, days)
+            spots, missing, failed, live = _rbn_spots(digest, call, days)
             place_old_skimmers(skimmers, spots["spotter"].unique())          # skimmers that have left RBN: their callbook home
         if failed:                                  # RBN's site did not answer: said plainly, and those days are left out like a day with no file
             names_failed = ", ".join(f"{pd.Timestamp(d):%d %b}" for d, _ in failed)
             st.warning(f"RBN's file for {names_failed} could not be read just now ({', '.join(sorted({why for _, why in failed}))}), so the parts of this page that "
                        "need it leave that day out. The facts from your log are above. Reload the page in a few minutes to try again.")
+        if live:                                    # today, read from the live collector as on My spots
+            names_live = ", ".join(f"{pd.Timestamp(d):%d %b}" for d, _ in live)
+            notes = " ".join(n for _, n in live if n)
+            st.caption(f":material/sensors: Your spots for {names_live} come from RBN's live feed, up to {pd.Timestamp.now(tz='UTC'):%H:%M} UTC. "
+                       f"{notes + ' ' if notes else ''}"
+                       "Which skimmers were listening (the counts in Where RBN heard you and the regions in the comparison) is only in RBN's daily file. "
+                       + lc.rbn_ready_message([d for d, _ in live], _visitor_timezone(), "Load this log again then for those counts."))
     unread = missing + [d for d, _ in failed]         # the days with no RBN spots to compare, for whatever reason
     if len(spots) and spots is not early:
         chart.html(_session_chart(digest, log, spots))
@@ -1267,7 +1312,7 @@ def log_page():
                         st.session_state["log_result"] = {"signature": signature, "result": result}
     if not cw.empty:
         with reach_hold.container():
-            _reach_card(cw, log, spots, skimmers, home, days, unread)
+            _reach_card(cw, log, spots, skimmers, home, days, unread, [d for d, _ in live])
     st.session_state["log_maps_seen"] = digest
     with maps_hold.container():
         _maps_section(log, result, spots, skimmers, home, label, call, tiles, units, digest, lc.spots_link(call, grid, log))

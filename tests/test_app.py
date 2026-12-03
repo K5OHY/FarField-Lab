@@ -568,6 +568,52 @@ class LiveToday(unittest.TestCase):
             at = page("spots_page", call="K5OHY", grid="DM81wx", src="rbn").run()
             self.assertLess(at.session_state["day_in"], today)                       # with no collector, the last day offered is yesterday, as before
 
+    # ---- the Log page: a log of today reads today's spots from the collector, as My spots does
+    def _log_spots(self, days, available=True, fetch=None, state=None):
+        """log_view._rbn_spots for a log of `days`, with today 3 Dec 2026, a collector that has one spot of K5OHY's today (as strings and whole
+        numbers, as it sends them) and RBN's file for 2 Dec holding one more."""
+        import pandas as pd
+        from views import log_view
+        live = pd.DataFrame({"spotter": ["W3LPL-2"], "freq": [7057.5], "band": ["40m"], "dx": ["K5OHY"], "mode": ["CQ"], "snr": [18],
+                             "time": pd.to_datetime(["2026-12-03 13:30:00"]), "speed": [22], "tx_mode": ["CW"]})
+        yesterday = pd.DataFrame({"spotter": ["KM3T"], "freq": [7030.0], "band": ["40m"], "dx": ["K5OHY"], "mode": ["CQ"], "snr": [9.0],
+                                  "time": pd.to_datetime(["2026-12-02 23:50:00"]), "speed": [20.0], "tx_mode": ["CW"]})
+        fetch = fetch or mock.Mock(return_value=(live, None))
+        state = {} if state is None else state
+        with mock.patch.object(log_view.st, "session_state", state), mock.patch.object(log_view.live_rbn, "today", return_value=date(2026, 12, 3)), \
+                mock.patch.object(log_view.live_rbn, "available", return_value=available), mock.patch.object(log_view.live_rbn, "fetch", fetch), \
+                mock.patch.object(log_view, "download_rbn_day", return_value=yesterday) as download,                 mock.patch.object(log_view.st, "status", return_value=mock.MagicMock()):              # the progress box, which needs a running page
+            return log_view._rbn_spots("log", "K5OHY", days), fetch, download
+
+    def test_a_log_of_today_reads_todays_spots_from_the_collector_and_earlier_days_from_rbns_file(self):
+        (spots, missing, failed, live), fetch, download = self._log_spots(["20261202", "20261203"])
+        fetch.assert_called_once_with("K5OHY", date(2026, 12, 3))
+        download.assert_called_once_with("20261202", "K5OHY")                        # a finished day still comes from RBN's file
+        self.assertEqual((missing, failed, live), ([], [], [("20261203", None)]))
+        self.assertEqual(sorted(spots["spotter"]), ["KM3T", "W3LPL-2"])
+        self.assertEqual({str(spots[c].dtype) for c in ("snr", "freq", "speed")}, {"float64"})      # the same types as a day from RBN's file
+
+    def test_with_no_collector_today_waits_for_rbns_file_and_a_collector_that_does_not_answer_is_tried_again(self):
+        (spots, missing, failed, live), fetch, _ = self._log_spots(["20261203"], available=False)
+        fetch.assert_not_called()
+        self.assertEqual((len(spots), missing, failed, live), (0, ["20261203"], [], []))
+        state = {}
+        (spots, missing, failed, live), _, _ = self._log_spots(["20261203"], fetch=mock.Mock(side_effect=RuntimeError("no answer")), state=state)
+        self.assertEqual((missing, [d for d, _ in failed], live), ([], ["20261203"], []))
+        self.assertNotIn("log_spots", state)                                          # nothing kept, so the next redraw asks again
+
+    def test_todays_spots_are_asked_for_again_after_a_few_minutes_and_the_listening_counts_wait_for_the_day_to_end(self):
+        from views import log_view
+        state = {}
+        _, fetch, _ = self._log_spots(["20261203"], state=state)
+        _, fetch_again, _ = self._log_spots(["20261203"], state=state)
+        fetch_again.assert_not_called()                                               # kept for a redraw a moment later
+        state["log_spots"]["at"] -= log_view.LIVE_KEEP_SECONDS + 1
+        _, fetch_later, _ = self._log_spots(["20261203"], state=state)
+        fetch_later.assert_called_once()                                              # and asked again later, so new spots come in
+        with mock.patch.object(log_view.live_rbn, "today", return_value=date(2026, 12, 3)):
+            self.assertEqual(log_view._finished_days(("20261202", "20261203")), ("20261202",))
+
 
 class ComparePage(unittest.TestCase):
     # Opening the page or an example is the slow part of these tests, so the checks that only read a page share one opening. Each

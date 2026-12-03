@@ -189,9 +189,10 @@ def parse_adif(text):
 RBN_FILE_DELAY_MIN = 2     # RBN builds a UTC day's history file at 00:02 UTC the next day (seen on the files of 16 to 19 Nov 2026)
 
 
-def rbn_ready_message(days, tz_name=None):
+def rbn_ready_message(days, tz_name=None, then="Come back then, and this log will be compared."):
     """Why a day of the log has no RBN file yet and when it will have one, in a sentence. `days` are YYYYMMDD strings (the latest one decides
-    the time); `tz_name` is the visitor's time zone (such as America/Chicago), used to say the time where they are as well as in UTC."""
+    the time); `tz_name` is the visitor's time zone (such as America/Chicago), used to say the time where they are as well as in UTC; `then` is
+    what loading the log again at that time adds."""
     last = pd.Timestamp(max(days))
     ready = last + pd.Timedelta(days=1, minutes=RBN_FILE_DELAY_MIN)
     when = f"{ready:%H:%M} UTC on {ready:%d %b}"
@@ -201,7 +202,7 @@ def rbn_ready_message(days, tz_name=None):
         local = None
     here = f" ({local:%a %d %b, %I:%M %p}".replace(" 0", " ") + f" {local:%Z})" if local is not None else ""
     return (f"RBN makes each UTC day's file just after the day ends, so {last:%d %b} will be ready after {when}{here}. "
-            "Come back then, and this log will be compared.")
+            + then)
 
 
 def origin_counts(log, column):
