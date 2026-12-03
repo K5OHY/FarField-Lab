@@ -72,7 +72,6 @@ CSS = """<style>
 .lc-b{position:absolute;border-radius:2.5px;background:var(--b)}.lc-b.rep{background:var(--a)}
 .lc-s{position:absolute;border-radius:1.5px;background:var(--t);opacity:.55}
 .lc-d{position:absolute;z-index:3;width:10px;height:10px;transform:rotate(45deg);background:currentColor;border:1.5px solid Canvas;margin-left:-5px}
-.lc-kl{position:absolute;z-index:3;font-size:12.5px;font-weight:700;white-space:nowrap}
 .lc-ph{font-size:12.5px;font-weight:650;opacity:.75;margin:10px 0 6px 74px}
 .lc-chart + .lc-chart{margin-top:14px}
 .lc-axis{position:relative;height:22px;margin-left:74px}.lc-axis span{position:absolute;top:2px;transform:translateX(-50%);font-size:12px;opacity:.65}
@@ -1212,9 +1211,8 @@ def _panels(log):
     return [g for _, g in log.groupby((t.diff() > pd.Timedelta(hours=PANEL_GAP_H)).cumsum())]
 
 
-def _panel_html(part, spots, rep, follow, title, marked, follow_bands=None):
-    """One chart: a lane for each band used in `part`. `marked` is a one-item list that remembers whether the follower's label is drawn;
-    `follow_bands` is how many bands the follower was worked on in the whole log."""
+def _panel_html(part, spots, rep, follow, title):
+    """One chart: a lane for each band used in `part`, with a diamond on each contact of `follow` (named in the key above the charts)."""
     bands = bands_top_down(part)
     span = ((part["time"].max() - part["time"].min()).total_seconds() / 60) + 12
     step = _slot_minutes(span)
@@ -1251,10 +1249,6 @@ def _panel_html(part, spots, rep, follow, title, marked, follow_bands=None):
                              f'title="{escape(r.call)} · {band} · {r.time:%H:%M}Z{" · came back on another band" if came_back else ""}"></i>')
                 if follow and r.call == follow:
                     parts.append(f'<i class="lc-d" style="left:{left(t) + step / 2 / minutes * 100:.3f}%;top:{top - 13:.1f}px" title="{escape(follow)}"></i>')
-                    if not marked[0]:
-                        parts.append(f'<span class="lc-kl" style="left:calc({left(t):.3f}% + 14px);top:{top - 15:.1f}px">{escape(follow)}: '
-                                     f'worked you on {follow_bands or part.loc[part["call"] == follow, "band"].nunique()} bands</span>')
-                        marked[0] = True
         lanes.append(f'<div class="lc-lane"><div class="lc-lab" style="padding-top:{mid - 22}px"><b>{band}</b><span>{n} contact{"s" if n != 1 else ""}</span></div>'
                      f'<div class="lc-plot" style="height:{height}px">{"".join(parts)}</div></div>')
     axis = "".join(f'<span style="left:{left(t):.3f}%">{t:%H:%M}Z</span>' for t in _ticks(t0, t1))
@@ -1288,18 +1282,19 @@ def afternoon_html(log, spots):
     """The session as one chart for each stretch of activity (a pause of four hours or more starts another). One lane per band: above
     its line, one block for each contact, stacked in short time slots (amber for a station that came back on another band); below it,
     the RBN spots in the same slots. Times are UTC. Built of positioned boxes, not SVG, because the page sanitizer removes SVG."""
-    rep, follow, marked = set(repeat_calls(log)), pick_follower(log), [False]
+    rep, follow = set(repeat_calls(log)), pick_follower(log)
     panels = _panels(log)
     charts = []
     for part in panels:
         a, z = part["time"].min(), part["time"].max()
         title = (f"{a:%a %d %b}, {a:%H:%M}Z to {z:%H:%M}Z" if a.date() == z.date() else f"{a:%a %d %b} {a:%H:%M}Z to {z:%a %d %b} {z:%H:%M}Z")
-        charts.append(_panel_html(part, spots, rep, follow, title, marked, int(log.loc[log["call"] == follow, "band"].nunique()) if follow else None))
+        charts.append(_panel_html(part, spots, rep, follow, title))
     has_cw = bool((log["mode"] == "CW").any())               # a log with no CW has no RBN spots to set below the line
     legend = ('<div class="lc-legend"><span><i style="background:var(--b)"></i>one block = one contact (stacked in short time slots)</span>'
               '<span><i style="background:var(--a)"></i>that station came back on another band</span>'
               + ('<span><i style="background:var(--t);opacity:.55"></i>RBN spots below the line (same slots)</span>' if has_cw else "")
-              + (f'<span><i class="dia"></i>{escape(follow)}</span>' if follow else "") + '</div>')
+              + (f'<span><i class="dia"></i>{escape(follow)}: worked you on {int(log.loc[log["call"] == follow, "band"].nunique())} bands</span>' if follow else "")
+              + '</div>')     # the follower is named in the key, not on the lanes, where the label covered the contact blocks of a busy stretch
     return ('<div class="lc"><div class="lc-card"><h4>The session</h4><p class="sub">' + ("Your contacts and the spots, band by band" if has_cw else "Your contacts, band by band") + ', in time order (UTC)'
             + (f"; the log has {len(panels)} stretches of activity, each drawn on its own" if len(panels) > 1 else "") + '.</p>'
             + legend + f'<div class="lc-swim">{"".join(charts)}</div></div></div>')
