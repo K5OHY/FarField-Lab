@@ -144,6 +144,9 @@ CSS = """
   .st-key-more_box [data-testid="stExpander"] summary,
   .st-key-setup_box [data-testid="stExpander"] summary,
   .st-key-leave_box [data-testid="stExpander"] summary { font-weight: 600; }
+  /* The date pickers show the end of last month and the start of next month in grey, and Streamlit locks those days (they look like the
+     days that cannot be chosen yet). Hidden, so a month shows only its own dates; the arrow, or typing the date, reaches the others. */
+  [role="gridcell"] [data-outside-month="true"] { visibility: hidden; }
 </style>
 """
 
