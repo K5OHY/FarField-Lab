@@ -28,7 +28,7 @@ import share_card as sc
 import share_video as sv
 import space_weather as sw
 from compare_stats import locate as skimmer_location
-from data_sources import (load_3830, load_3830_list, rbn_field_spots, scores_3830_url, _settled, download_rbn_day, load_contact_places, load_nearby, load_pota_park, load_rbn_listening, load_reference_places, load_sota_roll,
+from data_sources import (load_3830, load_3830_call, load_3830_list, rbn_field_spots, scores_3830_url, _settled, download_rbn_day, load_contact_places, load_nearby, load_pota_park, load_rbn_listening, load_reference_places, load_sota_roll,
                           load_sota_summit, place_old_skimmers, sota_activator,
                           skimmer_data)
 from maps import build_map, great_circle, p2p_map, park_map, reach_map
@@ -999,6 +999,74 @@ def _html_escape(s):
     return html.escape(str(s))
 
 
+HOUR_COLOURS = ["#e6a117", "#6f8cff", "#20b2aa", "#c77dff"]
+
+
+def _history_table_html(hist):
+    """Every contest the call posted on 3830: sessions, since, best, the median of the last 12 months, the last score."""
+    now = pd.Timestamp.now()
+    head = "".join(f'<th style="text-align:{a};padding:5px 8px;opacity:.7;font-weight:600">{h}</th>'
+                   for h, a in (("Contest", "left"), ("Sessions", "right"), ("Since", "right"), ("Best", "right"), ("Median 12 mo", "right"), ("Last", "right")))
+    body = []
+    for name, d in sorted(hist.groupby("contest"), key=lambda kv: -len(kv[1])):
+        recent = d[d["date"] > now - pd.Timedelta(days=365)]
+        last = d.iloc[-1]
+        cells = (_html_escape(name), str(len(d)), str(int(d["year"].min())), f"{int(d['score'].max()):,}",
+                 f"{int(recent['score'].median()):,}" if len(recent) else "—", f"{int(last['score']):,} <span style=\"opacity:.6\">{_html_escape(last['label'])} {last['year']}</span>")
+        body.append('<tr style="border-top:1px solid rgba(128,128,128,.2)">' + "".join(
+            f'<td style="padding:5px 8px;text-align:{"left" if i == 0 else "right"}">{c}</td>' for i, c in enumerate(cells)) + "</tr>")
+    return f'<table style="width:100%;border-collapse:collapse;font-size:.9rem"><tr>{head}</tr>{"".join(body)}</table>'
+
+
+def _contest_history(log, call, contest):
+    """Your claimed scores on 3830 for this contest over time (one line for each session hour), with the session of this log marked, a line on
+    the best, the last 12 months against the 12 before and where this one stands; and every contest you posted, in a box."""
+    import altair as alt
+    st.markdown("##### Your history · 3830")
+    station = max(str(call or "").upper().split("/"), key=len)          # K5OHY/P → K5OHY: 3830 lists the call itself
+    try:
+        with st.spinner("Reading your scores on 3830…"):
+            hist = kc.parse_3830_call(load_3830_call(station))
+    except Exception as exc:
+        st.caption(f"3830scores.com could not be read just now ({exc.__class__.__name__}) → no history")
+        return
+    if hist.empty:
+        st.caption(f"No scores posted on 3830 for {station}")
+        return
+    s = kc.history_summary(hist, contest, log)
+    if s is None:
+        st.caption(f"No {contest} scores posted on 3830 for {station}")
+    else:
+        parts = [f"**{contest}:** {s['sessions']} session{'s' if s['sessions'] != 1 else ''} since {s['since']}", f"best {s['best']:,} ({s['best_session']})"]
+        if s["median"] is not None:
+            trend = ""
+            if s["median_before"]:
+                trend = f" {'↑' if s['median'] > s['median_before'] else '↓' if s['median'] < s['median_before'] else '='} from {s['median_before']:,}"
+            parts.append(f"last 12 months: median {s['median']:,}{trend}")
+        if s["this"]:
+            parts.append(f"this one {s['this']['score']:,} = your #{s['this']['place']} of {s['sessions']}")
+        st.markdown(" · ".join(parts))
+        d = hist[(hist["contest"] == contest) & hist["date"].notna()].copy()
+        if len(d) >= 2:
+            d["hour"] = d["label"].str.extract(r"^(\d{4}Z)", expand=False).fillna(contest)
+            d["this"] = [bool(s["this"]) and i == s["this"]["index"] for i in d.index]
+            hours = sorted(d["hour"].unique())
+            colour = alt.Color("hour:N", title=None, scale=alt.Scale(domain=hours, range=HOUR_COLOURS[:len(hours)] or ["#e6a117"]),
+                               legend=alt.Legend(orient="top-left") if len(hours) > 1 else None)
+            tip = [alt.Tooltip("session:N", title="Session"), alt.Tooltip("year:Q", title="Year", format="d"), alt.Tooltip("score:Q", title="Score", format=","),
+                   alt.Tooltip("power:N", title="Power"), alt.Tooltip("call_used:N", title="Call")]
+            base = alt.Chart(d).encode(x=alt.X("date:T", title=None), y=alt.Y("score:Q", title="claimed score"), color=colour, tooltip=tip)
+            layers = [base.mark_line(strokeWidth=1.3, opacity=0.8), base.mark_circle(size=34, opacity=1)]
+            if d["this"].any():
+                layers.append(alt.Chart(d[d["this"]]).mark_point(size=260, shape="circle", filled=False, strokeWidth=2.5, color="#ffffff").encode(
+                    x="date:T", y="score:Q", tooltip=tip))
+            st.altair_chart(alt.layer(*layers).properties(height=230), width="stretch")
+            st.caption("Claimed scores as posted on 3830 · ○ = this log" if d["this"].any() else "Claimed scores as posted on 3830")
+    with st.expander(f"All your 3830 scores · {len(hist)} in {hist['contest'].nunique()} contests"):
+        st.html(_history_table_html(hist))
+        st.caption(f"[3830 search for {station} ↗](https://www.3830scores.com/) · the site's Search box · scores as claimed, before any log checking")
+
+
 def _find_3830(log):
     """This log's session on 3830scores.com, from its contest's list of sessions: (the session, None), or (None, why not)."""
     name = kc.contest_name(log)
@@ -1382,6 +1450,7 @@ def log_page():
             contest_chart = st.empty()
             contest_chart.caption("The run chart appears once the RBN spots have been read.")
             contest_compare = st.container()
+            contest_history = st.container()
     has_overview = bool(contest) or bool(lc.pota_refs(counted)) or bool(lc.sota_refs(counted))
     for slot, ident, title in ((overview_head, "sec-overview", "Session overview"),
                                (heard_head, "sec-heard", "Who heard you" if not cw.empty else "Your session and who you worked"),
@@ -1513,6 +1582,8 @@ def log_page():
         with contest_compare:
             standing = _contest_compare(log, call, heard if len(spots) else None, [d for d in days if d not in unread], digest)
         overview_hold.html(lh.CSS + _contest_tiles(log, heard if len(spots) else None, standing))
+        with contest_history:
+            _contest_history(log, call, contest)
     reach_hold = reach_slot.empty()            # "Where RBN heard you": drawn once the skimmers that were listening have been counted
     if not cw.empty and len(unread) < len(days):
         reach_hold.caption("Counting the skimmers that were reporting while you were on each band…")

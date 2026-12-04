@@ -218,6 +218,46 @@ class FindingTheSession(unittest.TestCase):
         self.assertTrue(all(arg.isalnum() for arg in kc.LISTS_3830.values()))
 
 
+def _call_row(name, score, call="K5OHY", cls="Single Op", power="LP"):
+    return (f'<tr><td></td><td><a href="editionscores.php?arg=X">{name}</a> &nbsp;</td><td><a href="showrumor.php?arg=Y">{call}</a> &nbsp;</td>'
+            f'<td>{cls} &nbsp;</td><td>{power} &nbsp;</td><td class="trght">{score}</td></tr>')
+
+
+def _year(y):
+    return (f'<tr><td class="blightgray"><strong>{y}</strong></td><td class="blightgray">Contest</td><td class="blightgray">Call Used</td>'
+            '<td class="blightgray">Class</td><td class="blightgray tctr">Power</td><td class="blightgray tctr">Score</td></tr>')
+
+
+CALL_PAGE = ('<p>Search for call: <strong>K5OHY</strong></p><table>' + _year(2026) + _call_row("CWopsT 1900Z Sep 23", "8,281")
+             + _call_row("CWopsT 1300Z Sep 23", "6,000") + "<tr><td>&nbsp;</td></tr>" + _call_row("KRC SST Sep 18", "1,100") + _year(2025)
+             + _call_row("CWopsT 1900Z Dec 17", "11,881") + _call_row("CWOpen 1200Z-1559Z", "51,240") + _call_row("ARRL FD Jun 28", "11,536", "KD5C(K5OHY)", "4A")
+             + _call_row("CWopsT 1900Z Oct 1", "4,000") + "</table>")
+
+
+class YourHistory(unittest.TestCase):
+    def test_every_score_is_read_with_its_contest_session_and_year(self):
+        h = kc.parse_3830_call(CALL_PAGE)
+        self.assertEqual(len(h), 7)
+        self.assertEqual(h["contest"].value_counts().to_dict(), {"CWT": 4, "SST": 1, "CW Open": 1, "Field Day": 1})
+        cwt = h[h["contest"] == "CWT"]
+        self.assertEqual(list(cwt["date"]), [T("2025-10-01 19:00"), T("2025-12-17 19:00"), T("2026-09-23 13:00"), T("2026-09-23 19:00")])     # oldest first
+        self.assertEqual(list(cwt["score"]), [4000, 11881, 6000, 8281])
+        self.assertTrue(pd.isna(h.loc[h["contest"] == "CW Open", "date"].iloc[0]))         # CW Open: its hours, no date
+        self.assertEqual(h.loc[h["contest"] == "Field Day", "call_used"].iloc[0], "KD5C(K5OHY)")
+        self.assertEqual(h.loc[h["contest"] == "SST", "date"].iloc[0], T("2026-09-18"))
+        self.assertTrue(kc.parse_3830_call("").empty)
+
+    def test_the_summary_finds_this_log_and_the_trend(self):
+        h = kc.parse_3830_call(CALL_PAGE)
+        s = kc.history_summary(h, "CWT", TheLog().log(), now=T("2026-12-04"))        # the log is 23 Sep, 19:00–19:18
+        self.assertEqual((s["sessions"], s["since"], s["best"], s["best_session"]), (4, 2025, 11881, "1900Z Dec 17 2025"))
+        self.assertEqual((s["n_last"], s["median"], s["median_before"]), (3, 8281, 4000))      # 1 Oct 2025 is more than 12 months back
+        self.assertEqual(s["this"]["score"], 8281)
+        self.assertEqual(s["this"]["place"], 2)                                      # your 2nd best CWT
+        self.assertIsNone(kc.history_summary(h, "MST"))
+        self.assertIsNone(kc.history_summary(h, "CWT", log_of(rec("W1AAA", "030000")))["this"])
+
+
 
 if __name__ == "__main__":
     unittest.main()

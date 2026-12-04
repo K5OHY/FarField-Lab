@@ -117,6 +117,18 @@ def scores_3830_url(text):
 
 
 @st.cache_data(show_spinner=False, ttl=12 * 3600)
+def load_3830_call(call):
+    """The text of 3830scores.com's search by call (findcall.php) for one callsign: every score it posted, read when a contest log is loaded
+    for the history of your scores; kept 12 hours."""
+    call = str(call or "").strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]{3,10}", call):
+        raise ValueError("not a callsign")
+    resp = requests.post("https://www.3830scores.com/findcall.php", data={"call": call}, headers=HEADERS, timeout=30)
+    resp.raise_for_status()
+    return resp.text
+
+
+@st.cache_data(show_spinner=False, ttl=12 * 3600)
 def load_3830_list(arg):
     """The text of a 3830scores.com contest's list of sessions (listeditions.php), read when a contest log is loaded to find its session's
     scores; kept 12 hours for everyone, so the list is read about twice a day however many logs are loaded."""

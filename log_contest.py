@@ -173,6 +173,64 @@ def find_edition(editions, log):
     return best
 
 
+# The contest names on 3830's search by call ("CWopsT 1900Z Sep 23"), by the name contest_name gives them; others keep 3830's own name.
+HISTORY_NAMES = {"CWopsT": "CWT", "ICWC MST": "MST", "KRC SST": "SST", "CWOpen": "CW Open", "CQWW CW": "CQ WW CW", "CQWPX CW": "CQ WPX CW",
+                 "ARRLDX CW": "ARRL DX CW", "ARRL FD": "Field Day", "ARRLSS CW": "Sweepstakes CW", "ARRL SS CW": "Sweepstakes CW", "NAQP CW": "NAQP CW",
+                 "IARU HF": "IARU HF"}
+HISTORY_COLUMNS = ["contest", "session", "label", "date", "year", "call_used", "cls", "power", "score", "window"]
+
+
+def parse_3830_call(page):
+    """3830scores.com's search by call (findcall.php): every score the call posted, as a table of contest (its usual name: CWT, MST, SST…),
+    session (as 3830 writes it, "CWopsT 1900Z Sep 23"), label ("1900Z Sep 23"), date (the session's start, UTC; none for CW Open, whose list
+    gives only its hours), year, call_used ("KD5C(K5OHY)" when operating another station), cls, power, score and window (as _edition_window
+    gives it, to match a log). Oldest first. The year is written on a header row above each year's scores."""
+    rows, year = [], None
+    for r in _ROW.findall(page or ""):
+        cells = [_text(c) for c in _CELL.findall(r)]
+        if len(cells) >= 2 and re.fullmatch(r"\d{4}", cells[0]) and cells[1] == "Contest":
+            year = int(cells[0])
+            continue
+        if len(cells) != 6 or not cells[1] or _number(cells[5]) is None or year is None:
+            continue
+        words = cells[1].split()
+        for k in range(1, len(words)):
+            label = " ".join(words[k:])
+            window = _edition_window(year, label)
+            if window:
+                prefix = " ".join(words[:k])
+                break
+        else:
+            continue
+        date = pd.NaT if window[0] == "hours" else window[0] + (pd.Timedelta(minutes=EARLY_MIN) if "Z " in label else pd.Timedelta(0))
+        rows.append({"contest": HISTORY_NAMES.get(prefix, prefix), "session": cells[1], "label": label, "date": date, "year": year,
+                     "call_used": cells[2], "cls": cells[3], "power": cells[4], "score": _number(cells[5]), "window": window})
+    out = pd.DataFrame(rows, columns=HISTORY_COLUMNS)
+    return out.sort_values(["year", "date"], na_position="first", kind="stable").reset_index(drop=True)
+
+
+def history_summary(hist, contest, log=None, now=None):
+    """One contest in a call's 3830 history: how many sessions and since when, the best (score and session), the median of the last 12 months and
+    of the 12 before, and, with `log`, the session the log is from ('this': its score and its place among your own scores, 1 = your best).
+    None when the call posted nothing for that contest."""
+    d = hist[hist["contest"] == contest]
+    if d.empty:
+        return None
+    now = pd.Timestamp.now() if now is None else now
+    year_ago, two_ago = now - pd.Timedelta(days=365), now - pd.Timedelta(days=730)
+    last, before = d[d["date"] > year_ago], d[(d["date"] <= year_ago) & (d["date"] > two_ago)]
+    best = d.loc[d["score"].idxmax()]
+    out = {"contest": contest, "sessions": len(d), "since": int(d["year"].min()), "first": d["date"].min(), "best": int(best["score"]),
+           "best_session": best["label"] + f" {best['year']}", "median": int(last["score"].median()) if len(last) else None, "n_last": len(last),
+           "median_before": int(before["score"].median()) if len(before) else None, "this": None}
+    if log is not None:
+        hit = find_edition([{"arg": i, "window": w} for i, w in d["window"].items()], log)
+        if hit:
+            score = int(d.loc[hit["arg"], "score"])
+            out["this"] = {"index": hit["arg"], "score": score, "place": int((d["score"] > score).sum()) + 1}
+    return out
+
+
 def parse_3830(page):
     """A 3830scores.com claimed-score list (editionscores.php) as {"title": "CWops Test (CWT) 2026 1900Z Sep 23", "classes": {class: table}},
     each table in the page's order with rank, call (as posted, "K3WW(@N2SR)"), station (the call on the air, "K3WW"), qsos, mults, score,
