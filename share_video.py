@@ -4,8 +4,10 @@ or the RBN skimmers that heard you, each with the other's count in the corner. T
 RBN numbers, and only the CW spots are used.
 
 Everything is drawn in the browser on one canvas (the dark Esri map, the night side and the sun, great-circle paths that grow out and burst at the far
-end, labels for the farthest stations, with the day slowed down for them) and the browser records it, so Save video makes the MP4 (or WebM) on the
-visitor's own computer and nothing is sent anywhere. The camera is planned for the whole session before it plays, so it moves slowly and every far
+end, labels for the farthest stations, with the day slowed down for them). Save video draws it one frame at a time and the browser's own video
+encoder (WebCodecs) turns the frames into H.264, written here into a plain MP4 whose header holds the true length (the YouTube app reads the length
+from it; the browser's screen recorder leaves it at 0). A browser without the encoder records the canvas as it plays instead. Either way the video is
+made on the visitor's own computer or phone and nothing is sent anywhere. The camera is planned for the whole session before it plays, so it moves slowly and every far
 station lands in the picture. The length chosen is the whole video, title cards included.
 
 A station worked is placed as the contact maps place it. Its report (RST) is not used: logged reports are often a default."""
@@ -377,13 +379,16 @@ function clampCam(c) {                                                // and nev
   return { lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * yc / s))) / rad, lng: c.lng, z: c.z };
 }
 const tiles = new Map();
+let loading = [];                           // the tiles the last frame wanted that had not arrived yet
 function tile(z, x, y) {
   const n = 2 ** z, k = `${z}/${y}/${((x % n) + n) % n}`;
   let t = tiles.get(k);
   if (!t) { t = new Image(); t.crossOrigin = "anonymous"; t.src = TILE + k; tiles.set(k, t); }
+  if (!t.complete) loading.push(t);
   return t.complete && t.naturalWidth ? t : null;
 }
 function drawTiles() {
+  loading = [];
   for (const zt of [Math.max(1, Math.round(cam.z) - 2), Math.max(1, Math.min(6, Math.round(cam.z)))]) {     // a coarse layer first, so nothing is ever blank
     const scale = 2 ** (cam.z - zt), size = 256 * scale, c = world(cam.lat, cam.lng, zt).map(v => v * scale), n = 2 ** zt;
     const ox = box.cx - c[0], oy = box.cy - c[1];
@@ -903,13 +908,10 @@ const ENDING = (() => {
            qfarAbout: qfar[0] && /^center of/.test(QINFO[qfar[0]].source) ? "about " : "" };
 })();
 
+let making = false;                         // a video is being made frame by frame: the screen's own clock stands still meanwhile
 function frame(t) {
   const dt = lastT === null ? 0 : Math.min(0.1, (t - lastT) / 1000); lastT = t;
-  if (playing) tick(dt);
-  camera();
-  ctx.fillStyle = "#1c1f26"; ctx.fillRect(0, 0, W, H);
-  ctx.filter = "brightness(1.18) contrast(1.08)"; drawTiles(); ctx.filter = "none";
-  night(); drawSpots(); drawTitles(); drawCards();
+  if (!making) { if (playing) tick(dt); drawNow(); }
   requestAnimationFrame(frame);
 }
 
@@ -930,6 +932,11 @@ function playFor(total) {
   return best;
 }
 function lock(on) { for (const id of ["save", "shape", "len", "show", "picQ", "picR"]) if ($(id)) $(id).disabled = on; $("play").textContent = on ? "Restart" : "Play"; }
+const fileName = ext => `${D.file}-${D.start.slice(0, 10)}-${MODE === "qso" ? "contacts" : KIND}-replay-${$("shape").value}.${ext}`;
+function hand(blob, name) {                 // the finished file, to the visitor's downloads
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  status.innerHTML = `Saved <a href="${a.href}" download="${name}">${name}</a> (${(blob.size / 1e6).toFixed(1)} MB).`;
+}
 function start(record) {
   len = playFor(+$("len").value); reset(); clock = 0; phase = "intro"; playing = true; lock(true);
   status.textContent = record ? "Recording… keep this window in front until it ends." : "";
@@ -938,17 +945,117 @@ function start(record) {
     const chunks = [];
     recorder = new MediaRecorder(out.captureStream(30), { mimeType: type, videoBitsPerSecond: 16e6 });
     recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
-    recorder.onstop = () => {
-      const blob = new Blob(chunks, { type }), name = `${D.file}-${D.start.slice(0, 10)}-${MODE === "qso" ? "contacts" : KIND}-replay-${$("shape").value}.${type.includes("mp4") ? "mp4" : "webm"}`;
-      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
-      status.innerHTML = `Saved <a href="${a.href}" download="${name}">${name}</a> (${(blob.size / 1e6).toFixed(1)} MB).`;
-    };
+    recorder.onstop = () => hand(new Blob(chunks, { type }), fileName(type.includes("mp4") ? "mp4" : "webm"));
     recorder.start(1000);
   }
 }
 function finish() { playing = false; phase = "done"; lock(false); if (recorder) { recorder.stop(); recorder = null; } }
+// ---- Save video: made frame by frame with the browser's video encoder, faster than it plays and with no frame dropped ----
+const FPS = 30;
+async function encoderSetup() {             // an H.264 setting this browser can encode at this size, or null
+  if (!window.VideoEncoder || !window.VideoFrame) return null;
+  for (const codec of ["avc1.640028", "avc1.4d0028", "avc1.42e028", "avc1.640033"]) {
+    const config = { codec, width: W, height: H, bitrate: 12e6, framerate: FPS, avc: { format: "avc" } };
+    try { if ((await VideoEncoder.isConfigSupported(config)).supported) return config; } catch (e) {}
+  }
+  return null;
+}
+function tilesIn(ms) {                      // waits (at most ms) for the tiles the last frame wanted
+  const wait = loading.filter(t => !t.complete);
+  if (!wait.length) return Promise.resolve();
+  return Promise.race([new Promise(r => setTimeout(r, ms)),
+    Promise.all(wait.map(t => new Promise(r => { t.addEventListener("load", r, { once: true }); t.addEventListener("error", r, { once: true }); })))]);
+}
+async function fetchTiles() {               // asks for every map tile the video will show, all at once, and waits for them (at most 20 s)
+  reset(); clock = 0; phase = "intro"; playing = true; const want = new Set(); let f = 0;
+  while (playing && f < 20000) { tick(1 / FPS); if (f++ % 3 === 0) { camera(); drawTiles(); loading.forEach(t => want.add(t)); } }
+  const wait = [...want].filter(t => !t.complete);
+  if (!wait.length) return;
+  status.textContent = "Loading the map…";
+  await Promise.race([new Promise(r => setTimeout(r, 20000)),
+    Promise.all(wait.map(t => new Promise(r => { t.addEventListener("load", r, { once: true }); t.addEventListener("error", r, { once: true }); })))]);
+}
+async function makeVideo() {
+  const config = await encoderSetup();
+  if (!config) return start(true);          // no encoder here: record the canvas as it plays
+  lock(true); making = true;
+  len = playFor(+$("len").value); await fetchTiles();
+  reset(); clock = 0; phase = "intro"; playing = true; lock(true);
+  const chunks = [], step = 1e6 / FPS; let description = null, failed = null, n = 0;
+  const enc = new VideoEncoder({
+    output: (chunk, meta) => {
+      const data = new Uint8Array(chunk.byteLength); chunk.copyTo(data);
+      chunks.push({ data, key: chunk.type === "key", pts: chunk.timestamp });
+      if (meta && meta.decoderConfig && meta.decoderConfig.description) {
+        const d = meta.decoderConfig.description;          // the avcC record (SPS and PPS) the MP4 header needs
+        description = (ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : new Uint8Array(d)).slice();
+      }
+    },
+    error: e => { failed = e; },
+  });
+  try {
+    enc.configure(config);
+    while (playing && !failed) {
+      if (n) tick(1 / FPS);
+      drawNow();
+      if (loading.length) { await tilesIn(4000); drawNow(); }          // a map tile not there yet: wait for it, then draw the frame again
+      const vf = new VideoFrame(out, { timestamp: Math.round(n * step), duration: Math.round(step) });
+      enc.encode(vf, { keyFrame: n % (2 * FPS) === 0 }); vf.close(); n++;
+      if (enc.encodeQueueSize > 8 || n % 10 === 0) {
+        status.textContent = `Making the video… ${Math.min(99, Math.round(100 * n / (+$("len").value * FPS)))}%`;
+        await new Promise(r => setTimeout(r, 0));
+        while (enc.encodeQueueSize > 8) await new Promise(r => setTimeout(r, 5));
+      }
+    }
+    await enc.flush(); enc.close();
+    if (failed || !description || !chunks.length) throw failed || new Error("the encoder gave nothing back");
+    hand(new Blob(mp4(chunks, description, W, H, FPS), { type: "video/mp4" }), fileName("mp4"));
+  } catch (e) {
+    status.textContent = `The video could not be made here (${e.message || e}). Recording it as it plays instead…`;
+    making = false; playing = false; lastT = null;
+    return start(true);
+  }
+  making = false; lastT = null; if (playing) finish(); else lock(false);
+}
+
+// A plain MP4 (ISO BMFF) of H.264 samples: ftyp, then moov with the true length and every sample's size and place, then mdat. One video track, no
+// sound. Samples are in the encoder's order; if it reordered frames (B-frames) a ctts box gives each one's display time.
+function mp4(chunks, avcC, w, h, fps) {
+  const TS = fps * 1000, D1 = 1000, n = chunks.length;
+  const u32 = v => [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255], u16 = v => [(v >>> 8) & 255, v & 255];
+  const str = t => [...t].map(c => c.charCodeAt(0));
+  const box = (type, ...parts) => { const body = parts.flat(Infinity); return [...u32(body.length + 8), ...str(type), ...body]; };
+  const full = (type, version, flags, ...parts) => box(type, version, (flags >>> 16) & 255, (flags >>> 8) & 255, flags & 255, ...parts);
+  const matrix = [0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000].flatMap(u32);
+  const dur = n * D1, ms = Math.round(n * 1000 / fps);
+  const pts = chunks.map(c => Math.round(c.pts * TS / 1e6)), offsets = pts.map((p, i) => p - i * D1), reordered = offsets.some(o => o !== 0);
+  const keys = chunks.map((c, i) => c.key ? i + 1 : 0).filter(Boolean);
+  const stbl = mdatAt => box("stbl",
+    full("stsd", 0, 0, u32(1), box("avc1", [0, 0, 0, 0, 0, 0], u16(1), u16(0), u16(0), u32(0), u32(0), u32(0), u16(w), u16(h),
+                                   u32(0x00480000), u32(0x00480000), u32(0), u16(1), new Array(32).fill(0), u16(0x18), u16(0xffff), box("avcC", [...avcC]))),
+    full("stts", 0, 0, u32(1), u32(n), u32(D1)),
+    reordered ? full("ctts", 1, 0, u32(n), offsets.map(o => [...u32(1), ...u32(o >>> 0)])) : [],
+    full("stss", 0, 0, u32(keys.length), keys.map(u32)),
+    full("stsc", 0, 0, u32(1), u32(1), u32(n), u32(1)),
+    full("stsz", 0, 0, u32(0), u32(n), chunks.map(c => u32(c.data.length))),
+    full("stco", 0, 0, u32(1), u32(mdatAt)));
+  const moov = mdatAt => box("moov",
+    full("mvhd", 0, 0, u32(0), u32(0), u32(1000), u32(ms), u32(0x00010000), u16(0x0100), u16(0), u32(0), u32(0), matrix, new Array(24).fill(0), u32(2)),
+    box("trak",
+      full("tkhd", 0, 3, u32(0), u32(0), u32(1), u32(0), u32(ms), u32(0), u32(0), u16(0), u16(0), u16(0), u16(0), matrix, u32(w << 16), u32(h << 16)),
+      box("mdia",
+        full("mdhd", 0, 0, u32(0), u32(0), u32(TS), u32(dur), u16(0x55c4), u16(0)),
+        full("hdlr", 0, 0, u32(0), str("vide"), u32(0), u32(0), u32(0), str("FarField Lab video"), 0),
+        box("minf", full("vmhd", 0, 1, u16(0), u16(0), u16(0), u16(0)), box("dinf", full("dref", 0, 0, u32(1), full("url ", 0, 1))), stbl(mdatAt)))));
+  const ftyp = box("ftyp", str("isom"), u32(512), str("isom"), str("iso2"), str("avc1"), str("mp41"));
+  const size = chunks.reduce((a, c) => a + c.data.length, 0);
+  const head = ftyp.length + moov(0).length;           // the moov is the same size whatever the offset, so the samples' place is known first
+  return [new Uint8Array([...ftyp, ...moov(head + 8), ...u32(size + 8), ...str("mdat")]), ...chunks.map(c => c.data)];
+}
+window._mp4 = mp4;                          // for the checks
+
 $("play").onclick = () => start(false);
-$("save").onclick = () => start(true);
+$("save").onclick = () => makeVideo();
 $("shape").onchange = e => { setShape(e.target.value); if (phase === "done" && !playing) showWholeDay(); };
 $("show").onchange = e => { setMode(e.target.value); reset(); clock = 0; phase = "idle"; cam = clampCam(planAt(0)); status.textContent = ""; };
 
@@ -988,7 +1095,7 @@ setMode(ONLY ? "rbn" : "qso"); preload(); setShape("tall"); reset(); phase = "id
 requestAnimationFrame(frame);
 window._run = (seconds, until) => {        // for checking while the window is hidden: play frames by hand
   let t = performance.now();
-  for (let i = 0; i < seconds * 30; i++) { t += 1000 / 30; frame(t); if (until && until()) break; }
+  for (let i = 0; i < seconds * 30; i++) { if (playing) tick(1 / 30); drawNow(); if (until && until()) break; }
   lastT = null; return window._state();
 };
 window._state = () => ({ phase, minute: Math.round(minute), speed: +speed.toFixed(2), paths: paths.size, moment: moment && moment.path.call,

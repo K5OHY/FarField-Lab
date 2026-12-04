@@ -82,6 +82,8 @@ class VideoData(unittest.TestCase):
         self.assertNotIn("</script> EFHW", page)                                     # text from the page cannot end the script early
         start = page.index("window.REPLAY = ") + len("window.REPLAY = ")
         self.assertEqual(json.loads(page[start:page.index(";</script>", start)])["qsos"], d["qsos"])
+        self.assertIn("new VideoEncoder", page)                                  # Save video encodes frame by frame and writes its own MP4,
+        self.assertIn('box("moov"', page)                                        # with the length in the header (the YouTube app needs it)
 
 
 class SpotsVideoData(unittest.TestCase):
