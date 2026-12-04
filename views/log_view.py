@@ -1282,6 +1282,9 @@ def log_page():
 
     tiles_slot = st.empty()
     worked = _kept(digest, "worked", lambda: lc.worked_summary(log))
+    contest = kc.contest_name(log)            # a contest log (N1MM writes CONTEST_ID) opens with its own section: run vs S&P, and your class on 3830
+    if contest:                               # a contest log seldom has the state (the CWT exchange is a member number): no states tile, list or count
+        worked = dict(worked, states=[], provinces=[], has_us=False, has_ca=False)
     summary = dict(summary, states=len(worked["states"]) + len(worked["provinces"]))      # US states and Canadian provinces only, not a foreign station's region codes
     tiles_slot.html(lh.CSS + lh.tiles_html(summary, len(rep)) + lh.worked_tiles_html(worked))
     # The page is laid out in this order whatever order the work finishes in: who followed you, the session chart, the maps, the band
@@ -1293,7 +1296,6 @@ def log_page():
     # open, with its own heading and a link from the findings row: a video, or a picture and a text to post, near the top, not a scroll to the bottom.
     (contest_slot, overview_head, pota_slot, share_slot, followers_slot, highlights_slot, heard_head, chart_slot, maps_slot, reach_slot, open_head, conditions_slot, space_slot,
      signal_head, reports_slot, work, compare_slot, ref_slot) = (st.container() for _ in range(18))
-    contest = kc.contest_name(log)            # a contest log (N1MM writes CONTEST_ID) opens with its own section: run vs S&P, and your class on 3830
     if contest:
         with contest_slot:
             st.html(lh.CSS + lh.section_heading_html("sec-contest", f"🏁 Contest · {contest}"))
