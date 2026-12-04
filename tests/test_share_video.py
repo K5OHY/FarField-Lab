@@ -1,0 +1,88 @@
+"""Checks of the share video's data (share_video.py), with made-up logs and spots and no network."""
+import json
+import os
+import sys
+import unittest
+
+import pandas as pd
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import log_check as lc  # noqa: E402
+import share_video as sv  # noqa: E402
+
+HOME = (32.25, -101.5)
+SKIMMERS = {"DL1SKM": (51.0, 10.0), "W1SKM": (42.0, -71.0), "JA1SKM": (35.7, 139.7)}
+PLACES = pd.DataFrame({"lat": [51.0, 40.0, 35.7], "lon": [10.0, -75.0, 139.7], "source": ["center of Fed. Rep. of Germany", "FCC", "HamQTH callbook"]},
+                      index=["DL1AAA", "W3AAA", "JA1AAA"])
+
+
+def log_of(*records):
+    return lc.parse_adif("<ADIF_VER:5>3.1.4 <EOH>\n" + "\n".join(records) + "\n")
+
+
+def rec(call, hhmm, band="20m", mode="CW", day="20261203", **fields):
+    extra = "".join(f"<{k.upper()}:{len(str(v))}>{v} " for k, v in fields.items())
+    return f"<CALL:{len(call)}>{call} <QSO_DATE:8>{day} <TIME_ON:4>{hhmm} <BAND:{len(band)}>{band} <MODE:{len(mode)}>{mode} {extra}<EOR>"
+
+
+def spots_of(*rows):
+    """RBN spots: (skimmer, band, snr, 'HH:MM', mode)."""
+    return pd.DataFrame({"spotter": [r[0] for r in rows], "band": [r[1] for r in rows], "snr": [r[2] for r in rows],
+                         "time": pd.to_datetime([f"2026-12-03 {r[3]}" for r in rows]), "tx_mode": [r[4] for r in rows]})
+
+
+class VideoData(unittest.TestCase):
+
+    def log(self, mode="CW"):
+        return log_of(rec("W3AAA", "1400", mode=mode, my_pota_ref="US-2989", pota_ref="US-1234", state="PA", country="United States"),
+                      rec("DL1AAA", "1410", band="15m", mode=mode, my_pota_ref="US-2989", country="Germany"),
+                      rec("ZZ9ZZZ", "1420", mode=mode, my_pota_ref="US-2989"))           # a station that could not be placed
+
+    def spots(self):
+        return spots_of(("DL1SKM", "15m", 12, "13:50", "CW"), ("W1SKM", "20m", 20, "14:05", "CW"), ("JA1SKM", "20m", 5, "14:06", "RTTY"),
+                        ("W1SKM", "20m", 18, "16:00", "CW"), ("XX1UNKNOWN", "20m", 9, "14:07", "CW"), ("DL1SKM", "15m", 7, "14:12", None))
+
+    def test_contacts_and_cw_spots_of_the_session(self):
+        d = sv.video_data(self.log(), self.spots(), PLACES, SKIMMERS, HOME, "K5OHY")
+        self.assertEqual([q[1] for q in d["qsos"]], ["W3AAA", "DL1AAA"])            # the station with no place is left out
+        self.assertEqual(d["qsos"][0][5], 1)                                         # park to park
+        self.assertEqual(d["qsos"][1][7], "center of Fed. Rep. of Germany")          # the page says "about" for a country's centre
+        # the RTTY spot, the spot hours after the last contact and the skimmer with no place are left out; a spot with no mode counts as CW
+        self.assertEqual([(r[1], r[3]) for r in d["spots"]], [("DL1SKM", 12), ("W1SKM", 20), ("DL1SKM", 7)])
+        self.assertEqual(d["start"], "2026-12-03T13:50:00Z")                         # a CQ spotted before the first contact starts the video
+        self.assertEqual(d["spots"][0][0], 0)
+        self.assertEqual(sorted(d["places"]), ["DL1SKM", "W1SKM"])
+        self.assertEqual((d["ref"], d["grid"], d["modes"], d["file"]), ("POTA US-2989", "DM92gg", ["CW"], "K5OHY"))
+        self.assertEqual(d["bands"], ["20m", "15m"])
+
+    def test_no_rbn_without_cw(self):
+        d = sv.video_data(self.log(mode="SSB"), self.spots(), PLACES, SKIMMERS, HOME, "K5OHY")
+        self.assertEqual((d["spots"], d["places"], d["modes"]), ([], {}, ["SSB"]))
+        self.assertEqual(len(d["qsos"]), 2)
+
+    def test_no_spots_at_all(self):
+        d = sv.video_data(self.log(), None, PLACES, SKIMMERS, HOME, "K5OHY/P")
+        self.assertEqual((d["spots"], d["file"]), ([], "K5OHY-P"))
+
+    def test_nothing_placed_is_no_video(self):
+        self.assertIsNone(sv.video_data(log_of(rec("ZZ9ZZZ", "1400")), self.spots(), PLACES, SKIMMERS, HOME, "K5OHY"))
+
+    def test_the_busiest_stretch_of_two(self):
+        log = log_of(rec("W3AAA", "0100", day="20261202"), rec("W3AAA", "1400"), rec("DL1AAA", "1410", band="15m"), rec("JA1AAA", "1430"))
+        first, last, parts = sv.busiest_stretch(log)
+        self.assertEqual((first, last, parts), (pd.Timestamp("2026-12-03 14:00"), pd.Timestamp("2026-12-03 14:30"), 2))
+        d = sv.video_data(log, None, PLACES, SKIMMERS, HOME, "K5OHY", units="km", grid="DM92")
+        self.assertEqual(([q[1] for q in d["qsos"]], d["units"], d["grid"], d["ref"]), (["W3AAA", "DL1AAA", "JA1AAA"], "km", "DM92", ""))
+
+    def test_the_page_carries_the_data(self):
+        d = sv.video_data(self.log(), self.spots(), PLACES, SKIMMERS, HOME, "K5OHY")
+        page = sv.video_page(dict(d, antenna="</script> EFHW"))
+        self.assertNotIn("__DATA__", page)
+        self.assertNotIn("</script> EFHW", page)                                     # text from the page cannot end the script early
+        start = page.index("window.REPLAY = ") + len("window.REPLAY = ")
+        self.assertEqual(json.loads(page[start:page.index(";</script>", start)])["qsos"], d["qsos"])
+
+
+if __name__ == "__main__":
+    unittest.main()

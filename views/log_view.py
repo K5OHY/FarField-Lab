@@ -24,6 +24,7 @@ import log_space as lsp
 import log_story as lstory
 import log_space_html as lsh
 import share_card as sc
+import share_video as sv
 import space_weather as sw
 from compare_stats import locate as skimmer_location
 from data_sources import (_settled, download_rbn_day, load_contact_places, load_nearby, load_pota_park, load_rbn_listening, load_reference_places, load_sota_roll,
@@ -920,6 +921,31 @@ def _maps_section(log, result, spots, locs, home, label, who, tiles, units, dige
     right.caption(drawn["right_caption"])
 
 
+def _video_section(log, spots, skimmers, home, call, grid, digest, units):
+    """The share video (see share_video.py): the session played back on a dark map, the stations you worked or the RBN skimmers that heard you, for a
+    short video to post, and the two pictures of the whole session's map. It is drawn and recorded in the browser. The stations are placed as on the
+    contact maps, looked up once for the log."""
+    rows = list(log.drop_duplicates("call")[["call", "state", "country"]].itertuples(index=False, name=None))
+    places = _places_for(rows, digest, skimmers, _log_grids(log), log.attrs.get("call_places"), _ref_grids(log))
+    key = ("share_video", call, round(home[0], 3), round(home[1], 3), grid, units, len(spots), len(places))
+
+    def make():
+        data = sv.video_data(log, spots, places, skimmers, home, call, units, grid)
+        return None if data is None else (sv.video_page(data), bool(data["spots"]))
+    made = _kept(digest, key, make)
+    if made is None:
+        st.caption("None of the stations in this log could be placed on a map, so there is no video.")
+        return
+    page, has_rbn = made
+    first, last, parts = sv.busiest_stretch(log)
+    st.caption("Choose **Contacts** or **RBN**, a length and a shape, then **Play** to watch it, or **Save video** to download it: it plays through once "
+               "while it records, so keep this window in front until it ends. The two picture buttons save the finished map of the whole session. "
+               "The farthest stations get a label, with the clock slowed down for them. Everything is made in your browser; nothing is sent anywhere."
+               + ("" if has_rbn else " There is no RBN video: RBN hears CW, and this log has no CW contacts (or RBN has no CW spots of them).")
+               + (f" Your log has {parts} stretches of activity; the video shows the busiest, {first:%d %b %H:%M} to {last:%H:%M} UTC." if parts > 1 else ""))
+    st.iframe(page, height=900)
+
+
 def _glance(park_cards, rep, spots, skimmers, home, headline, result):
     """The row of short findings under the tiles, each a link to its section, from what is known so far: who worked you on more than one band,
     who RBN heard you, the openings and the comparison with RBN. A finding that cannot be made yet or at all is left out."""
@@ -1225,6 +1251,9 @@ def log_page():
             st.caption("The summary, ready to copy (the copy button is at the top right of the box):")
             st.code(sc.share_text(facts), language=None)
             st.caption("Nothing here is saved or sent anywhere. The picture and the text are made on this page from your log.")
+        with st.expander("Share a video: your session played back, for YouTube Shorts, Reels and other posts"):
+            video_hold = st.empty()          # filled at the end, once the RBN spots have been read and the stations placed
+            video_hold.caption("The video appears here once the RBN spots have been read.")
     glance_slot.html(lh.CSS + _glance(park_cards, rep, None, skimmers, home, "", None))
     mode, zone = lc.condition_mode(log), _visitor_timezone()
     nearby = _nearby(digest, home, radius_km)          # the WSPR near you, fetched once for the session and shared by the band conditions and the comparison
@@ -1316,6 +1345,8 @@ def log_page():
     st.session_state["log_maps_seen"] = digest
     with maps_hold.container():
         _maps_section(log, result, spots, skimmers, home, label, call, tiles, units, digest, lc.spots_link(call, grid, log))
+    with video_hold.container():
+        _video_section(log, spots, skimmers, home, call, grid, digest, units)
     glance_slot.html(lh.CSS + _glance(park_cards, rep, spots, skimmers, home, headline, result))
     if result is None:
         return

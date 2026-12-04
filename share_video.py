@@ -1,0 +1,873 @@
+"""The share video on the Log page: your session played back as a short video to post (YouTube Shorts, Instagram Reels and the like), with titles,
+a clock, the bands and a closing card, and a picture of the whole session's map. It shows one thing at a time: the stations you worked (from the log),
+or the RBN skimmers that heard you, each with the other's count in the corner. The RBN hears CW, so a log with no CW contacts has no RBN video and no
+RBN numbers, and only the CW spots are used.
+
+Everything is drawn in the browser on one canvas (the dark Esri map, the night side and the sun, great-circle paths that grow out and burst at the far
+end, labels for the farthest stations, with the day slowed down for them) and the browser records it, so Save video makes the MP4 (or WebM) on the
+visitor's own computer and nothing is sent anywhere. The camera is planned for the whole session before it plays, so it moves slowly and every far
+station lands in the picture. The length chosen is the whole video, title cards included.
+
+A station worked is placed as the contact maps place it. Its report (RST) is not used: logged reports are often a default."""
+import json
+import math
+
+import pandas as pd
+
+import log_check as lc
+from compare_stats import locate as skimmer_location
+from conditions import latlon_to_maidenhead
+from log_highlights import stretches
+from rbn_data import country_location
+from replay import glow_colour
+from ui_common import BAND_COLORS, RBN_SNR_SCALE, snr_color, snr_radius
+
+MARGIN_MIN = 15         # RBN spots this many minutes before the first contact and after the last are played too (a CQ before the first answer)
+
+
+def busiest_stretch(log):
+    """The stretch of the log with the most contacts (a pause of some hours starts a new stretch, as on the rate charts), as (first contact, last contact,
+    how many stretches the log has); None for an empty log. A log of two outings makes a video of the busier one, not of the hours between them."""
+    parts = stretches(log)
+    if not parts:
+        return None
+    counts = [int(((log["time"] >= a) & (log["time"] <= b)).sum()) for a, b in parts]
+    best = max(range(len(parts)), key=counts.__getitem__)
+    return parts[best][0], parts[best][1], len(parts)
+
+
+def _country(call):
+    info = country_location(call)
+    return info[2] if info else ""
+
+
+def _naive(times):
+    """Times as UTC with no time zone attached, so the log's and RBN's can be compared."""
+    times = pd.to_datetime(times)
+    return times.dt.tz_convert("UTC").dt.tz_localize(None) if getattr(times.dt, "tz", None) is not None else times
+
+
+def _where_from(log):
+    """The park or summit the log was made from, as it is written on the video ('POTA US-2989', 'SOTA W5T/GU-018'), or ''."""
+    parks = lc.pota_refs(log)
+    if parks:
+        return "POTA " + ", ".join(parks[:2])
+    summits = lc.sota_refs(log)
+    return "SOTA " + summits[0] if summits else ""
+
+
+def video_data(log, spots, places, skimmers, home, call, units="mi", grid="", antenna=""):
+    """What the video plays, as plain data for the page: the busiest stretch of the log, its contacts that could be placed (`places` is indexed by
+    callsign with lat, lon and source, as the contact maps use) and, when the stretch has CW contacts, the CW RBN spots of `spots` from MARGIN_MIN
+    minutes before its first contact to MARGIN_MIN after its last, at the skimmers that can be placed. Times are minutes from the start. None when no
+    contact can be placed."""
+    span = busiest_stretch(log)
+    if span is None:
+        return None
+    first, last, _ = span
+    part = log[(log["time"] >= first) & (log["time"] <= last)]
+    modes = sorted({str(m).strip().upper() for m in part["mode"] if str(m).strip()})
+    places = places[~places.index.duplicated()] if places is not None and len(places) else pd.DataFrame(columns=["lat", "lon", "source"])
+
+    if spots is None or spots.empty or "CW" not in modes:      # RBN hears CW: no CW contacts, no RBN
+        sp, when = pd.DataFrame(columns=["spotter", "band", "snr"]), pd.Series([], dtype="datetime64[ns]")
+    else:
+        when = _naive(spots["time"])
+        margin = pd.Timedelta(minutes=MARGIN_MIN)
+        keep = (when >= first - margin) & (when <= last + margin) & spots["snr"].notna()
+        if "tx_mode" in spots.columns:                         # a known other mode (RTTY) is left out; a spot with no mode is taken as CW
+            keep &= spots["tx_mode"].astype(str).str.upper().eq("CW") | spots["tx_mode"].isna()
+        sp, when = spots[keep.values], when[keep.values]
+    start = min([first] + ([when.min()] if len(when) else [])).floor("min")
+
+    rows, where = [], {}
+    for spotter, band, snr, t in zip(sp["spotter"], sp["band"], sp["snr"], when):
+        if spotter not in where:
+            loc = skimmer_location(spotter, skimmers)
+            where[spotter] = None if loc is None else [round(float(loc[0]), 3), round(float(loc[1]), 3)]
+        if where[spotter] is None:
+            continue
+        rows.append([round((t - start).total_seconds() / 60, 2), spotter, band, int(round(float(snr)))])
+    rows.sort()
+    skim = {c: p for c, p in where.items() if p is not None and any(r[1] == c for r in rows)}
+
+    qsos = []
+    pota = part["pota_ref"] if "pota_ref" in part else pd.Series([""] * len(part), index=part.index)
+    for qcall, t, band, p2p, state, country in zip(part["call"], part["time"], part["band"], pota, part["state"], part["country"]):
+        if qcall not in places.index:
+            continue
+        w = places.loc[qcall]
+        lat, lon = float(w["lat"]), float(w["lon"])
+        if not (math.isfinite(lat) and math.isfinite(lon)):
+            continue
+        qsos.append([round((t - start).total_seconds() / 60, 2), qcall, band, round(lat, 3), round(lon, 3), 1 if p2p else 0,
+                     country or _country(qcall), str(w.get("source", "") or ""), state or ""])
+    qsos.sort()
+    if not qsos:
+        return None
+
+    order = list(BAND_COLORS)
+    bands = sorted({r[2] for r in rows} | {q[2] for q in qsos}, key=lambda b: order.index(b) if b in order else 99)
+    lo, hi = (min(r[3] for r in rows), max(r[3] for r in rows)) if rows else (0, 0)
+    return {"call": call, "file": call.replace("/", "-") or "log", "ref": _where_from(log), "grid": grid or latlon_to_maidenhead(*home),
+            "home": [round(float(home[0]), 4), round(float(home[1]), 4)], "start": start.strftime("%Y-%m-%dT%H:%M:00Z"), "modes": modes, "units": units,
+            "antenna": antenna, "bands": bands, "colors": {b: glow_colour(BAND_COLORS.get(b, "#3388ff")) for b in bands},
+            "places": skim, "countries": {c: _country(c.split("-")[0]) for c in skim}, "snrLow": lo,
+            "dots": [[snr_color(s, RBN_SNR_SCALE), round(snr_radius(s, RBN_SNR_SCALE), 1)] for s in range(lo, hi + 1)], "spots": rows, "qsos": qsos}
+
+
+def video_page(data):
+    """The player as a page of its own (for an iframe): the canvas, and a bar with Play, Show (contacts or RBN), the length, the shape, the
+    antenna line, the slow-down for DX, Save video and the two map pictures."""
+    return _PAGE.replace("__DATA__", json.dumps(data, separators=(",", ":")).replace("</", "<\\/"))
+
+
+# The player. It was tried out as a test page first; see the module's note for what it does.
+_PAGE = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Replay video test</title>
+<style>
+  :root { --bg: #05070d; --ink: #e8eefc; --muted: #8b97b5; --accent: #1E5BFF; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: system-ui, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  body { display: flex; flex-direction: column; }
+  #stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 6px 0; position: relative; }
+  #guide { position: absolute; pointer-events: none; }
+  #out { max-width: 100%; max-height: 100%; box-shadow: 0 0 0 1px #1b2340; background: #1c1f26; }
+  #bar { min-height: 64px; display: flex; gap: 10px; align-items: center; justify-content: center;
+         flex-wrap: wrap; padding: 6px 12px; box-sizing: border-box; background: #070b17; border-top: 1px solid #1b2340; font-size: 14px; }
+  button, select, input { font: inherit; color: var(--ink); background: #121a33; border: 1px solid #2a3560; border-radius: 6px; padding: 6px 10px; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); }
+  button:disabled, select:disabled { opacity: .5; cursor: default; }
+  #status { color: var(--muted); }
+  #status a { color: #7fb0ff; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="out"></canvas><canvas id="guide"></canvas></div>
+<div id="bar">
+  <button id="play" class="primary">Play</button>
+  <label>Show <select id="show"><option value="qso" selected>Contacts (my log)</option><option value="rbn">RBN (who heard me)</option></select></label>
+  <label>Length <select id="len"><option value="15">15 s</option><option value="20" selected>20 s</option><option value="30">30 s</option><option value="45">45 s</option><option value="60">60 s</option></select></label>
+  <label>Shape <select id="shape"><option value="tall" selected>Tall 9:16 (Shorts, Reels)</option><option value="square">Square</option><option value="wide">Wide 16:9</option></select></label>
+  <label>Antenna <input id="ant" value="" size="16" placeholder="optional, e.g. EFHW at 30 ft"></label>
+  <label><input type="checkbox" id="slow" checked> Slow down for DX</label>
+  <label title="Only on this screen: it is never in the saved video or picture"><input type="checkbox" id="guideOn"> Show where YouTube and Instagram put their buttons</label>
+  <button id="save">Save video</button>
+  <button id="picQ">Save QSO map picture</button>
+  <button id="picR">Save RBN map picture</button>
+  <span id="status"></span>
+</div>
+<script>window.REPLAY = __DATA__;</script>
+<script>
+const D = window.REPLAY;
+document.getElementById("ant").value = D.antenna || "";
+const TILE = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/";
+const SHAPES = { tall: [1080, 1920], square: [1080, 1080], wide: [1920, 1080] };
+let INTRO = 2.8, OUTRO = 5;                // seconds of title card before the day plays, and of closing card after (shorter for a short video)
+const DX_KM = 4000;                        // a skimmer this far away is DX
+const FADE = 30, DX_FADE = 90, GLOW = 6;   // minutes of the day: a path fades out over FADE after its newest spot; it glows for GLOW
+let GROW = 0.6, DX_GROW = 1.6;             // seconds a path takes to grow out (the app uses 0.6)
+const POP = 0.55, RING = 1.1;              // seconds the dot's burst and its ring take
+let MOMENT = 4.2; const SLOW = 0.15, GAP = 5;  // a DX moment: how long, how slow the day runs, seconds at least between two
+// The DX moments a video has room for: a short one gets the few farthest new DX skimmers, a long one more, so the slow-downs take about
+// a third of the chosen length on top of it.
+let chosen = new Set();
+function timing(len) {
+  const firstDx = new Set(EV.map(e => e.call).filter(c => dist[c] >= DX_KM));
+  INTRO = Math.min(2.8, 1.2 + len * 0.04); OUTRO = Math.min(5, 2 + len * 0.07); MOMENT = Math.min(4.2, 1.8 + len * 0.055);
+  DX_GROW = Math.min(1.6, MOMENT * 0.4); GROW = len < 30 ? 0.45 : 0.6;
+  const k = Math.max(1, Math.round(0.3 * len / (MOMENT * 0.7)));
+  // farthest first, skipping one that comes too soon after another already picked (the video would have no time between them)
+  const rate = LAST / Math.max(4, len * 0.6), spacing = 1.2 * rate, firstAt = {};
+  for (const { m, call } of EV) if (!(call in firstAt)) firstAt[call] = m;
+  const pick = [];
+  // your farthest DX contact always gets a stop; then the farthest of everything else
+  const byFar = [...firstDx].sort((a, b) => dist[b] - dist[a]), q = byFar.find(isQ);
+  for (const c of q ? [q, ...byFar.filter(c => c !== q)] : byFar) {
+    if (pick.length >= k) break;
+    if (pick.every(o => Math.abs(firstAt[o] - firstAt[c]) >= spacing)) pick.push(c);
+  }
+  chosen = new Set(pick);
+  // the camera's plan in minutes of the day, scaled so its moves take about the same time on screen however fast the day plays
+  plan = makePlan(Math.round(Math.max(12, rate * 1.3)), Math.round(Math.max(15, rate * 1.6)), Math.round(Math.max(25, rate * 3.2)));
+}
+const rad = Math.PI / 180;
+const [HLAT, HLNG] = D.home;
+const START = Date.parse(D.start);
+const NICE = { "Fed. Rep. of Germany": "Germany" };
+// Each station you worked is a place of its own ("Q:" + call), beside the skimmers, so the paths, distances and the camera cover both.
+const isQ = c => c.startsWith("Q:"), name = c => isQ(c) ? c.slice(2) : c;
+const QINFO = {};
+for (const [m, call, band, lat, lon, p2p, country, source, state] of D.qsos) {
+  D.places["Q:" + call] = [lat, lon]; D.countries["Q:" + call] = country;
+  QINFO["Q:" + call] = { source, state, p2p: (QINFO["Q:" + call] || {}).p2p || !!p2p };
+}
+// A video shows one or the other: your contacts (MODE "qso") or the RBN spots (MODE "rbn"). EV is that one timeline; LAST, the bands,
+// the places framed all through and the whole-day frame follow it (set by setMode).
+const ALL = {
+  rbn: D.spots.map(([m, call, band, snr]) => ({ m, call, band, snr, q: false })),
+  qso: D.qsos.map(([m, call, band, , , p2p]) => ({ m, call: "Q:" + call, band, snr: 0, q: true, p2p: !!p2p })).sort((a, b) => a.m - b.m),
+};
+// The other kind's running count goes in the corner too: skimmers heard so far in the contacts video, contacts so far in the RBN video.
+// No CW in the log means no RBN at all (the RBN hears CW): pick.py then sends no spots, and the RBN choices are hidden.
+const HAS_RBN = D.spots.length > 0, MODES = (D.modes || ["CW"]).join(" / ");
+const SKIM_FIRST = Object.values(D.spots.reduce((o, [m, c]) => (c in o ? o : { ...o, [c]: m }), {})).sort((a, b) => a - b);
+const QSO_MIN = D.qsos.map(q => q[0]).sort((a, b) => a - b);
+const upTo = (list, m) => { let n = 0; while (n < list.length && list[n] <= m) n++; return n; };
+let MODE = "qso", EV = ALL.qso, LAST = 1, BANDS = D.bands, near = [], wholeDay = null;
+const QFADE = 45;                           // minutes a contact's path stays (a DX contact: DX_FADE)
+
+// ---- distances, places and the great-circle paths, worked out once ----
+function km(a, b) {
+  const [la1, lo1] = a.map(x => x * rad), [la2, lo2] = b.map(x => x * rad);
+  const h = Math.sin((la2 - la1) / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin((lo2 - lo1) / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.sqrt(h));
+}
+const unwrap = (lng, ref) => lng - 360 * Math.round((lng - ref) / 360);
+const dist = {}, gc = {};
+for (const [c, p] of Object.entries(D.places)) {
+  dist[c] = km(D.home, p);
+  const v = ll => [Math.cos(ll[0] * rad) * Math.cos(ll[1] * rad), Math.cos(ll[0] * rad) * Math.sin(ll[1] * rad), Math.sin(ll[0] * rad)];
+  const a = v(D.home), b = v(p), w = Math.acos(Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])), s = Math.sin(w) || 1, pts = [];
+  let prev = HLNG;
+  for (let i = 0; i <= 64; i++) {
+    const t = i / 64, k1 = Math.sin((1 - t) * w) / s, k2 = Math.sin(t * w) / s;
+    const x = k1 * a[0] + k2 * b[0], y = k1 * a[1] + k2 * b[1], z = k1 * a[2] + k2 * b[2];
+    const lat = Math.atan2(z, Math.hypot(x, y)) / rad, lng = unwrap(Math.atan2(y, x) / rad, prev);
+    pts.push([lat, lng]); prev = lng;
+  }
+  gc[c] = pts;
+}
+const isDx = c => dist[c] >= DX_KM;
+let far = ["", 0], qfar = ["", 0];          // the farthest skimmer, and the farthest station you worked
+for (const [c, d] of Object.entries(dist)) { if (isQ(c)) { if (d > qfar[1]) qfar = [c, d]; } else if (d > far[1]) far = [c, d]; }
+const fade = p => p.q ? (p.dx ? DX_FADE : QFADE) : (p.dx ? DX_FADE : FADE);
+const KM = D.units === "km", UNIT = KM ? "km" : "mi", UNIT_LONG = KM ? "km" : "miles";
+const miles = k => Math.round(KM ? k : k * 0.621371).toLocaleString("en-US");          // a distance in the page's units (miles or km)
+const countryOf = c => NICE[D.countries[c]] || D.countries[c] || "";
+const arc = c => isDx(c) ? gc[c].filter((_, i) => i % 8 === 0 || i === 64) : [gc[c][64]];      // a DX path's whole arc; a nearby one's end
+function setMode(mode) {
+  MODE = mode; EV = ALL[mode]; LAST = EV[EV.length - 1].m + 1;
+  BANDS = D.bands.filter(b => EV.some(e => e.band === b));
+  const calls = [...new Set(EV.map(e => e.call))];
+  near = calls.filter(c => !isDx(c)).map(c => gc[c][64]);                   // where most of the day happens: framed all through
+  wholeDay = bounds([D.home, ...calls.flatMap(arc)]);
+  plan = makePlan(12, 15, 25);
+}
+
+// ---- the map: Web Mercator, a camera with a fractional zoom, and the dark tiles ----
+function world(lat, lng, z) {
+  const s = 256 * 2 ** z, la = Math.max(-85, Math.min(85, lat)) * rad;
+  return [(lng + 180) / 360 * s, (1 - Math.log(Math.tan(la) + 1 / Math.cos(la)) / Math.PI) / 2 * s];
+}
+let W, H, U, box, cam = null;
+function scr(lat, lng) {
+  const p = world(lat, lng, cam.z), c = world(cam.lat, cam.lng, cam.z);
+  return [p[0] - c[0] + box.cx, p[1] - c[1] + box.cy];
+}
+function fit(pts) {                                   // the camera that shows these places inside the safe box
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  for (const [la, lo] of pts) { const [x, y] = world(la, lo, 0); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const z = Math.max(zMin(), Math.min(5.2, Math.log2(Math.min(box.w / Math.max(x1 - x0, 1e-3), box.h / Math.max(y1 - y0, 1e-3)))));
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const lng = cx / 256 * 360 - 180, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * cy / 256))) / rad;
+  return { lat, lng, z };
+}
+const zMin = () => Math.log2(Math.max(W, H * (W < H ? 0.66 : 1)) / 256) + 0.02;   // never so far out that the world is narrower than the picture (a tall one may show
+                                                                                 // a little past the poles, hidden under the titles and the dark bottom)
+function clampCam(c) {                                                // and never past the top or bottom of the world: in a tall video never inside the
+  const s = 256 * 2 ** c.z, y = world(c.lat, c.lng, c.z)[1];          // map's frame (past it the titles and the dark bottom cover it), otherwise never in the picture
+  const [a, b] = SAFE ? [box.h / 2, box.h / 2] : [box.cy, H - box.cy];
+  const yc = s < a + b ? box.cy - (H - s) / 2 : Math.max(a, Math.min(s - b, y));       // a world shorter than that sits in the middle
+  return { lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * yc / s))) / rad, lng: c.lng, z: c.z };
+}
+const tiles = new Map();
+function tile(z, x, y) {
+  const n = 2 ** z, k = `${z}/${y}/${((x % n) + n) % n}`;
+  let t = tiles.get(k);
+  if (!t) { t = new Image(); t.crossOrigin = "anonymous"; t.src = TILE + k; tiles.set(k, t); }
+  return t.complete && t.naturalWidth ? t : null;
+}
+function drawTiles() {
+  for (const zt of [Math.max(1, Math.round(cam.z) - 2), Math.max(1, Math.min(6, Math.round(cam.z)))]) {     // a coarse layer first, so nothing is ever blank
+    const scale = 2 ** (cam.z - zt), size = 256 * scale, c = world(cam.lat, cam.lng, zt).map(v => v * scale), n = 2 ** zt;
+    const ox = box.cx - c[0], oy = box.cy - c[1];
+    for (let ty = Math.max(0, Math.floor(-oy / size)); ty <= Math.min(n - 1, Math.floor((H - oy) / size)); ty++)
+      for (let tx = Math.floor(-ox / size); tx <= Math.floor((W - ox) / size); tx++) {
+        const img = tile(zt, tx, ty);
+        if (img) ctx.drawImage(img, Math.floor(ox + tx * size), Math.floor(oy + ty * size), Math.ceil(size) + 1, Math.ceil(size) + 1);
+      }
+  }
+}
+function preload() { for (const z of [1, 2, 3]) { const n = 2 ** z; for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) tile(z, x, y); } }
+
+// ---- the night side and the sun (astronomy, as the app draws them) ----
+function sun(ms) {
+  const n = ms / 86400000 + 2440587.5 - 2451545.0;
+  const L = 280.460 + 0.9856474 * n, g = (357.528 + 0.9856003 * n) * rad;
+  const lam = (L + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * rad, eps = (23.439 - 0.0000004 * n) * rad;
+  const dec = Math.asin(Math.sin(eps) * Math.sin(lam)), ra = Math.atan2(Math.cos(eps) * Math.sin(lam), Math.cos(lam)) / rad;
+  const gmst = 280.46061837 + 360.98564736629 * n;
+  return { lat: dec / rad, lng: ((ra - gmst) % 360 + 540) % 360 - 180, dec };
+}
+function night() {
+  const s = sun(START + minute * 60000), dec = Math.abs(s.dec) < 0.002 ? 0.002 : s.dec, edge = [];
+  for (let x = cam.lng - 400; x <= cam.lng + 400; x += 2) edge.push(scr(Math.max(-85, Math.min(85, Math.atan(-Math.cos((x - s.lng) * rad) / Math.tan(dec)) / rad)), x));
+  const side = (pole, colour) => {
+    ctx.beginPath(); edge.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p));
+    const a = scr(pole, cam.lng + 400), b = scr(pole, cam.lng - 400);
+    ctx.lineTo(...a); ctx.lineTo(...b); ctx.closePath(); ctx.fillStyle = colour; ctx.fill();
+  };
+  side(dec > 0 ? -85 : 85, "rgba(0,0,0,0.50)");
+  side(dec > 0 ? 85 : -85, "rgba(255,214,140,0.13)");
+  ctx.beginPath(); edge.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p));
+  ctx.strokeStyle = "rgba(255,196,90,0.6)"; ctx.lineWidth = 2.2 * U; ctx.stroke();
+  for (const k of [-360, 0, 360]) {
+    const [x, y] = scr(s.lat, unwrap(s.lng, cam.lng) + k);
+    ctx.beginPath(); ctx.arc(x, y, 18 * U, 0, 7); ctx.fillStyle = "rgba(255,210,60,0.22)"; ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y, 8 * U, 0, 7); ctx.fillStyle = "#ffd23c"; ctx.fill();
+  }
+}
+
+// ---- the play state ----
+const out = document.getElementById("out"), ctx = out.getContext("2d");
+let len = 20, playing = false, recorder = null, phase = "idle", phaseT = 0, minute = 0, speed = 1, clock = 0, lastT = null;
+let queued = [], next, paths, heard, worked, ppSeen, bandCount, qCount, lastSeen, moment, lastMomentAt, callouts;
+function reset() {
+  next = 0; paths = new Map(); heard = new Map(); worked = new Map(); ppSeen = new Set(); qCount = 0;
+  bandCount = Object.fromEntries(BANDS.map(b => [b, 0])); lastSeen = {};
+  moment = null; queued = []; lastMomentAt = -99; callouts = []; minute = 0; speed = 1;
+}
+// A tall video is posted as a YouTube Short or an Instagram Reel, where the app lays its buttons down the right side, the channel name,
+// caption and music along the bottom and a bar across the top. SAFE is the part they leave clear (rough figures: neither app publishes
+// exact ones), and everything that must be read stays inside it: the titles, the band buttons, the closing card, the labels and the map's
+// frame. Square and wide videos have nothing on top of them.
+let SAFE = null;
+function setShape(name) {
+  [W, H] = SHAPES[name]; U = Math.min(W, H) / 1080; out.width = W; out.height = H;
+  const tall = W < H;
+  SAFE = tall ? { l: 66 * U, r: W - 170 * U, t: 236 * U, b: H - 444 * U } : null;
+  if (tall) box = { cx: (50 * U + SAFE.r) / 2, cy: (520 * U + H - 600 * U) / 2, w: SAFE.r - 50 * U, h: H - 1120 * U };    // under the titles, above the bands
+  else {
+    const top = 240 * U, bottom = (W === H ? 160 : 110) * U, side = 50 * U;
+    box = { cx: W / 2, cy: top + (H - top - bottom) / 2, w: W - 2 * side, h: H - top - bottom };
+  }
+  document.getElementById("guideOn").disabled = !tall;
+  cam = clampCam(planAt(0)); fitStage();
+}
+function fitStage() {
+  const st = document.getElementById("stage").getBoundingClientRect(), s = Math.min(st.width / W, st.height / H);
+  out.style.width = W * s + "px"; out.style.height = H * s + "px";
+  const g = document.getElementById("guide");
+  g.style.left = out.offsetLeft + "px"; g.style.top = out.offsetTop + "px"; g.style.width = out.style.width; g.style.height = out.style.height;
+  drawGuide();
+}
+function drawGuide() {                 // only on screen, over the video: roughly what YouTube and Instagram cover in a tall video
+  const g = document.getElementById("guide"), on = document.getElementById("guideOn").checked && SAFE;
+  g.width = W; g.height = H; g.style.display = on ? "block" : "none";
+  if (!on) return;
+  const c = g.getContext("2d");
+  const zone = (x0, y0, x1, y1, label, lx, ly, align) => {
+    c.fillStyle = "rgba(255,60,60,.32)"; c.fillRect(x0, y0, x1 - x0, y1 - y0);
+    c.setLineDash([14 * U, 10 * U]); c.strokeStyle = "rgba(255,120,120,.95)"; c.lineWidth = 3 * U; c.strokeRect(x0, y0, x1 - x0, y1 - y0); c.setLineDash([]);
+    c.font = `700 ${26 * U}px ${FONT}`; c.fillStyle = "#fff"; c.textAlign = align; c.shadowColor = "#000"; c.shadowBlur = 8 * U;
+    label.split("\n").forEach((t, i) => c.fillText(t, lx, ly + i * 32 * U)); c.shadowBlur = 0;
+  };
+  zone(0, 0, W, SAFE.t, "Top bar (both apps)", W / 2, SAFE.t - 30 * U, "center");
+  zone(SAFE.r, 830 * U, W, 1800 * U, "Like\nComment\nShare", W - 14 * U, 870 * U, "right");
+  zone(0, SAFE.b, SAFE.r, H, "Channel name, caption and music", W / 2 - 80 * U, SAFE.b + 60 * U, "center");
+}
+document.getElementById("guideOn").onchange = drawGuide;
+addEventListener("resize", fitStage);
+
+function tick(dt) {
+  clock += dt;
+  if (phase === "intro" && clock >= INTRO) phase = "play";
+  const want = moment && clock - moment.at < MOMENT - 0.9 ? SLOW : 1;
+  speed += (want - speed) * Math.min(1, dt * 5);
+  if (phase === "play") {
+    minute = Math.min(LAST, minute + dt * speed * LAST / len);
+    if (minute >= LAST && !moment) { phase = "outro"; phaseT = clock; }
+  }
+  if (phase === "outro" && clock - phaseT > OUTRO && playing) finish();
+
+  while (phase !== "intro" && next < EV.length && EV[next].m <= minute) {
+    const { m, call, band, snr, q, p2p } = EV[next++], key = call + "|" + band, dx = isDx(call);
+    bandCount[band]++; qCount++; lastSeen[band] = m; if (p2p) ppSeen.add(key);         // contacts (or spots) so far, on each band and in all
+    let p = paths.get(key);
+    if (p && m - p.last <= fade(p)) { p.last = m; p.snr = Math.max(p.snr, snr); p.p2p = p.p2p || p2p; continue; }
+    const isNew = !(q ? worked : heard).has(call);
+    p = { call, band, dx, snr, q, p2p, first: m, last: m, progress: 0, landed: null };
+    paths.set(key, p);
+    if (dx && isNew && chosen.has(call) && document.getElementById("slow").checked) {
+      if (!moment) { moment = { at: clock, path: p }; lastMomentAt = clock; } else queued.push(p);      // one at a time: the next waits its turn
+    }
+    else if (dx && isNew && !moment && !callouts.length) callouts.push({ path: p, at: null, life: 2.4, big: false });
+  }
+  for (const [key, p] of paths) {
+    if (p.landed === null) {
+      const star = moment && moment.path === p;
+      p.progress = Math.min(1, p.progress + (star ? dt / DX_GROW : dt * Math.max(speed, 0.35) / (p.dx ? 1.1 : GROW)));
+      if (p.progress >= 1) {
+        p.landed = clock; (p.q ? worked : heard).set(p.call, p.band);
+        if (star) callouts.push({ path: p, at: clock, life: Math.min(3.4, MOMENT * 0.8), big: true });
+        for (const c of callouts) if (c.path === p && c.at === null) c.at = clock;
+      }
+    } else if (minute - p.last > fade(p)) paths.delete(key);
+  }
+  if (moment && clock - moment.at > MOMENT) moment = null;
+  while (!moment && queued.length) { const p = queued.shift(); if (p.landed === null || clock - p.landed < 0.6) { moment = { at: clock, path: p }; lastMomentAt = clock; } }
+  callouts = callouts.filter(c => c.at === null || clock - c.at < c.life);
+}
+
+// ---- the camera: planned for the whole day before it plays, so it moves slowly and smoothly and never misses DX ----
+// For every minute of the day the frame must hold your station, every nearby skimmer, and every DX path heard from AHEAD minutes before
+// its spot to STAY minutes after (so the map has already opened out when a DX path arrives). Each edge of that frame is then pushed out
+// to the widest it needs anywhere within SMOOTH minutes, and eased with a soft average over the same span: the averaged frame still holds
+// everything, and the camera glides instead of jumping.
+function bounds(pts) {
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  for (const [la, lo] of pts) { const [x, y] = world(la, lo, 0); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  return [x0, x1, y0, y1];
+}
+function makePlan(AHEAD, STAY, SMOOTH) {
+  const n = Math.ceil(LAST) + 1, base = bounds([D.home, ...near]), need = Array.from({ length: n }, () => base.slice());
+  for (const { m, call } of EV) {
+    if (!isDx(call)) continue;
+    const b = bounds(gc[call].filter((_, i) => i % 8 === 0 || i === 64));          // the whole arc, not just its end
+    for (let k = Math.max(0, Math.floor(m - AHEAD)); k <= Math.min(n - 1, Math.ceil(m + STAY)); k++) {
+      const f = need[k]; f[0] = Math.min(f[0], b[0]); f[1] = Math.max(f[1], b[1]); f[2] = Math.min(f[2], b[2]); f[3] = Math.max(f[3], b[3]);
+    }
+  }
+  for (let k = Math.max(0, n - 1 - AHEAD); k < n; k++) {                // the end of the day already holds the ending's whole-day map,
+    const f = need[k], g = wholeDay;                                    // so the camera settles there instead of zooming in and back out
+    f[0] = Math.min(f[0], g[0]); f[1] = Math.max(f[1], g[1]); f[2] = Math.min(f[2], g[2]); f[3] = Math.max(f[3], g[3]);
+  }
+  const wide = need.map((_, k) => {            // the widest each edge needs within SMOOTH minutes
+    const f = need[k].slice();
+    for (let j = Math.max(0, k - SMOOTH); j <= Math.min(n - 1, k + SMOOTH); j++) {
+      const g = need[j]; f[0] = Math.min(f[0], g[0]); f[1] = Math.max(f[1], g[1]); f[2] = Math.min(f[2], g[2]); f[3] = Math.max(f[3], g[3]);
+    }
+    return f;
+  });
+  return wide.map((_, k) => {                  // a soft (raised-cosine) average over the same span
+    const f = [0, 0, 0, 0]; let tw = 0;
+    for (let j = Math.max(0, k - SMOOTH); j <= Math.min(n - 1, k + SMOOTH); j++) {
+      const w = 1 + Math.cos(Math.PI * (j - k) / (SMOOTH + 1)); tw += w;
+      for (let i = 0; i < 4; i++) f[i] += w * wide[j][i];
+    }
+    return f.map(v => v / tw);
+  });
+}
+let plan = null;
+function frameOf(b, bx = box) {           // the camera that shows these bounds inside the frame bx (normally the map's frame)
+  const z = Math.max(zMin(), Math.min(5.2, Math.log2(Math.min(bx.w / Math.max(b[1] - b[0], 1e-3), bx.h / Math.max(b[3] - b[2], 1e-3)))));
+  const s = 256 * 2 ** z, X = (b[0] + b[1]) / 2 / 256 * s + box.cx - bx.cx, Y = (b[2] + b[3]) / 2 / 256 * s + box.cy - bx.cy;
+  return { lng: X / s * 360 - 180, lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * Y / s))) / rad, z };
+}
+function endBox() {                       // the ending's whole-day map: in a tall video it sits above the closing card
+  if (!SAFE) return box;
+  const top = 500 * U, bottom = cardTall().top - 20 * U;
+  return { cx: box.cx, cy: (top + bottom) / 2, w: box.w, h: bottom - top };
+}
+function cardTall() {                     // the tall closing card, just above the band buttons
+  const k = 0.82, y = H - 602 * U - 250 * k * U;
+  return { k, y, top: y - 90 * k * U, h: 340 * k * U, cx: (SAFE.l + SAFE.r) / 2, w: SAFE.r - SAFE.l - 20 * U };
+}
+function planAt(m) {
+  const k = Math.max(0, Math.min(plan.length - 1, m)), a = plan[Math.floor(k)], b = plan[Math.min(plan.length - 1, Math.floor(k) + 1)], t = k - Math.floor(k);
+  return frameOf(a.map((v, i) => v + (b[i] - v) * t));
+}
+const smooth = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+function blend(a, b, t) { return { lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t, z: a.z + (b.z - a.z) * t }; }
+function camera() {
+  let c = planAt(minute);
+  if (phase === "intro") c = blend({ lat: 20, lng: HLNG, z: zMin() }, planAt(0), smooth(clock / INTRO));        // from the whole world down to the day
+  else if (phase === "outro" || phase === "done") c = blend(planAt(LAST), frameOf(wholeDay, endBox()), smooth((clock - phaseT) / 2.8));   // out to the whole day
+  cam = clampCam(c);
+}
+
+// ---- drawing ----
+const FONT = 'system-ui, "Segoe UI", Roboto, sans-serif';
+function text(str, x, y, size, color, weight = 600, align = "left", alpha = 1) {
+  ctx.globalAlpha = alpha; ctx.font = `${weight} ${size * U}px ${FONT}`; ctx.fillStyle = color; ctx.textAlign = align;
+  ctx.shadowColor = "rgba(0,0,0,.9)"; ctx.shadowBlur = 12 * U; ctx.fillText(str, x, y); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+}
+function hhmm(m) { return new Date(START + m * 60000).toISOString().slice(11, 16); }
+const DAY = new Date(START).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const ease = x => 1 - (1 - x) ** 3;
+
+function pathLine(p, g) {
+  const q = gc[p.call], k = Math.max(1, Math.floor(ease(g) * 64)), s0 = scr(...q[0]);
+  ctx.beginPath(); ctx.moveTo(...s0);
+  for (let j = 1; j <= k; j++) ctx.lineTo(...scr(...q[j]));
+}
+const PARK = "#3fe07a";
+function parkMark(x, y, r, a) {      // a contact with another park: a green ring and a little green tree
+  ctx.globalAlpha = a; ctx.strokeStyle = PARK; ctx.lineWidth = 3 * U;
+  ctx.beginPath(); ctx.arc(x, y, r + 5 * U, 0, 7); ctx.stroke();
+  const tx = x + r + 9 * U, ty = y - r - 9 * U, s = 9 * U;
+  ctx.fillStyle = PARK; ctx.beginPath(); ctx.moveTo(tx, ty - s); ctx.lineTo(tx + s * 0.8, ty + s * 0.6); ctx.lineTo(tx - s * 0.8, ty + s * 0.6); ctx.closePath(); ctx.fill();
+  ctx.fillRect(tx - 1.5 * U, ty + s * 0.6, 3 * U, 4 * U); ctx.globalAlpha = 1;
+}
+// The end: the whole day on one map, while the day's paths fade away. Contacts: every station worked, with the park-to-park marks (the
+// QSO map). RBN: every skimmer that heard you, its dot coloured and sized by the best signal it heard (the RBN map).
+function dayMap() {
+  const best = new Map();
+  for (const e of EV) { const k = e.call + "|" + e.band, o = best.get(k); if (!o || e.snr > o.snr) best.set(k, e); }
+  return [...best.values()];
+}
+function snrDot(snr) { return D.dots[Math.max(0, Math.min(D.dots.length - 1, snr - D.snrLow))]; }
+function drawDayMap(t) {
+  const g = ease(Math.min(1, t / 1.6)), list = dayMap(), qso = MODE === "qso";
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  for (const e of list) {
+    pathLine(e, g); ctx.strokeStyle = D.colors[e.band]; ctx.globalAlpha = qso ? 0.18 : 0.12; ctx.lineWidth = (qso ? 9 : 7) * U; ctx.stroke();
+    ctx.globalAlpha = qso ? 0.9 : 0.75; ctx.lineWidth = (qso ? 3 : 2.2) * U; ctx.stroke();
+  }
+  if (g < 1) { ctx.globalAlpha = 1; return; }
+  const a = Math.min(1, (t - 1.6) / 0.4);
+  if (qso) {
+    for (const e of list) {
+      const [x, y] = scr(...gc[e.call][64]);
+      ctx.globalAlpha = a; ctx.fillStyle = D.colors[e.band]; ctx.beginPath(); ctx.arc(x, y, 6 * U, 0, 7); ctx.fill();
+      ctx.lineWidth = 1.5 * U; ctx.strokeStyle = "#fff"; ctx.stroke();
+    }
+    for (const c of Object.keys(QINFO)) if (QINFO[c].p2p) { const [x, y] = scr(...gc[c][64]); parkMark(x, y, 6 * U, a); }
+  } else {
+    const top = new Map();
+    for (const e of list) if (!top.has(e.call) || e.snr > top.get(e.call)) top.set(e.call, e.snr);
+    for (const [c, snr] of [...top].sort((x, y) => x[1] - y[1])) {        // the strongest drawn last, on top
+      const [x, y] = scr(...gc[c][64]), dot = snrDot(snr);
+      ctx.globalAlpha = a; ctx.fillStyle = dot[0]; ctx.beginPath(); ctx.arc(x, y, dot[1] * U * 0.9, 0, 7); ctx.fill();
+      ctx.lineWidth = 1.2 * U; ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+function drawSpots() {
+  const ending = phase === "outro" || phase === "done", fadeOut = ending ? Math.max(0, 1 - (clock - phaseT) / 1.2) : 1;
+  // a faint dot for every skimmer heard so far, or a small dot in the band's colour for every station worked so far
+  ctx.fillStyle = "rgba(255,255,255,0.4)"; ctx.globalAlpha = fadeOut;
+  for (const c of heard.keys()) { const [x, y] = scr(...gc[c][64]); ctx.beginPath(); ctx.arc(x, y, 3.2 * U, 0, 7); ctx.fill(); }
+  for (const [c, band] of worked) { const [x, y] = scr(...gc[c][64]); ctx.fillStyle = D.colors[band]; ctx.beginPath(); ctx.arc(x, y, 5 * U, 0, 7); ctx.fill(); }
+  ctx.globalAlpha = 1;
+  if (ending) drawDayMap(clock - phaseT);
+  const list = [...paths.values()].sort((a, b) => a.last - b.last);
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  for (const p of list) {           // the glow on paths heard in the last few minutes
+    if (minute - p.last > GLOW) continue;
+    pathLine(p, p.progress); ctx.strokeStyle = D.colors[p.band];
+    ctx.globalAlpha = (p.q ? (p.dx ? 0.38 : 0.28) : (p.dx ? 0.32 : 0.2)) * fadeOut; ctx.lineWidth = (p.q ? (p.dx ? 24 : 16) : (p.dx ? 20 : 11)) * U; ctx.stroke();
+  }
+  for (const p of list) {
+    const alpha = Math.max(0, 1 - (minute - p.last) / fade(p)) * fadeOut;
+    pathLine(p, p.progress); ctx.strokeStyle = D.colors[p.band]; ctx.globalAlpha = alpha;
+    ctx.lineWidth = (p.q ? (p.dx ? 6.5 : 5) : (p.dx ? 5 : 3.2)) * U; ctx.stroke();
+    if (p.landed === null) {        // the bright head of a path still growing
+      const q = gc[p.call][Math.floor(ease(p.progress) * 64)], [x, y] = scr(...q);
+      ctx.globalAlpha = 1; ctx.fillStyle = "#ffffff"; ctx.shadowColor = D.colors[p.band]; ctx.shadowBlur = (p.q ? 20 : 18) * U;
+      ctx.beginPath(); ctx.arc(x, y, (p.q ? (p.dx ? 8 : 6) : (p.dx ? 7 : 4.5)) * U, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
+      continue;
+    }
+    const [x, y] = scr(...gc[p.call][64]), t = (clock - p.landed) / POP, burst = t < 1 ? (1 - t) ** 2 : 0, rt = (clock - p.landed) / RING;
+    if (p.q) {                      // a contact: a bold dot in the band's colour with a white rim, a burst and a ring
+      const r = (p.dx ? 11 : 6.5) * U;           // nearby contacts land many at a time: kept small so they do not run together
+      ctx.beginPath(); ctx.arc(x, y, r * (1 + (p.dx ? 2.8 : 1.1) * burst), 0, 7);
+      ctx.fillStyle = D.colors[p.band]; ctx.globalAlpha = alpha; ctx.fill();
+      ctx.lineWidth = 2.5 * U; ctx.strokeStyle = "#ffffff"; ctx.stroke();
+      if (rt < 1) {
+        ctx.beginPath(); ctx.arc(x, y, r * (1.4 + (p.dx ? 6 : 1.8) * ease(rt)), 0, 7);
+        ctx.strokeStyle = D.colors[p.band]; ctx.lineWidth = (p.dx ? 4.5 : 2.2) * U; ctx.globalAlpha = (1 - rt) * (p.dx ? 0.95 : 0.6) * fadeOut; ctx.stroke();
+      }
+      if (p.p2p) parkMark(x, y, r, alpha);
+      continue;
+    }
+    // an RBN spot: the app's SNR dot, with a burst and a ring (as in the RBN video you liked)
+    const dot = snrDot(p.snr), r = dot[1] * 1.25 * U * (p.dx ? 1.3 : 0.8);
+    ctx.beginPath(); ctx.arc(x, y, r * (1 + (p.dx ? 2.6 : 1.6) * burst), 0, 7);
+    ctx.fillStyle = dot[0]; ctx.globalAlpha = alpha * (0.6 + 0.4 * burst); ctx.fill();
+    if (rt < 1) {                   // the ring that spreads out as the path lands
+      ctx.beginPath(); ctx.arc(x, y, r * (1.5 + (p.dx ? 7 : 2.6) * ease(rt)), 0, 7);
+      ctx.strokeStyle = D.colors[p.band]; ctx.lineWidth = (p.dx ? 4 : 2) * U; ctx.globalAlpha = (1 - rt) * (p.dx ? 0.9 : 0.55) * fadeOut; ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+  // your station
+  const [hx, hy] = scr(HLAT, HLNG);
+  ctx.beginPath(); ctx.arc(hx, hy, 17 * U, 0, 7); ctx.fillStyle = "#d63e2a"; ctx.shadowColor = "rgba(0,0,0,.7)"; ctx.shadowBlur = 10 * U; ctx.fill(); ctx.shadowBlur = 0;
+  ctx.lineWidth = 2.5 * U; ctx.strokeStyle = "#fff"; ctx.stroke();
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = (i % 2 ? 4.2 : 10) * U; ctx.lineTo(hx + r * Math.cos(a), hy + r * Math.sin(a)); }
+  ctx.closePath(); ctx.fillStyle = "#fff"; ctx.fill();
+}
+
+function drawCallout(c) {
+  if (c.at === null) return;
+  const p = c.path, [sx, sy] = scr(...gc[p.call][64]);
+  const age = clock - c.at, a = Math.min(1, age / 0.3) * Math.min(1, (c.life - age) / 0.5);
+  if (a <= 0) return;
+  const sc = c.big ? 1 : 0.75, col = D.colors[p.band];
+  // a contact says QSO and has no signal number (the logged report is not reliable); an RBN spot says who heard you and how strong
+  const about = p.q && /^center of/.test(QINFO[p.call].source) ? "about " : "";
+  const lines = [[name(p.call), 40 * sc, "#ffffff", 800], [countryOf(p.call), 28 * sc, "#ffd23c", 700],
+                 [p.q ? `${about}${miles(dist[p.call])} ${UNIT} · ${p.band} · ${hhmm(p.first)} UTC` : `${miles(dist[p.call])} ${UNIT} · ${p.band} · ${p.snr} dB · ${hhmm(p.first)} UTC`,
+                  22 * sc, "#dbe4ff", 500]];
+  const pp = p.q && QINFO[p.call].p2p;
+  ctx.font = `800 ${40 * sc * U}px ${FONT}`; let bw = ctx.measureText(name(p.call)).width + (pp ? 190 * sc * U : 0);     // room for "park to park"
+  ctx.font = `500 ${22 * sc * U}px ${FONT}`; bw = Math.max(bw, ctx.measureText(lines[2][0]).width) + 44 * sc * U;
+  const xl = SAFE ? SAFE.l : 30 * U, xr = SAFE ? SAFE.r : W - 30 * U, yb = SAFE ? box.cy + box.h / 2 : H - 220 * U;
+  const bh = 166 * sc * U, left = sx + 50 * U + bw > xr;
+  let bx = left ? sx - 50 * U - bw : sx + 50 * U, by = sy - 60 * U - bh;
+  bx = Math.max(xl, Math.min(xr - bw, bx)); by = Math.max(box.cy - box.h / 2, Math.min(yb - bh, by));
+  ctx.globalAlpha = a; ctx.strokeStyle = col; ctx.lineWidth = 2.5 * U;
+  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(left ? bx + bw : bx, by + bh); ctx.stroke();
+  ctx.fillStyle = "rgba(8,11,22,.88)"; ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 14 * U); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = col; ctx.fillRect(bx + 10 * U, by + 16 * U, 5 * U, bh - 32 * U);
+  ctx.globalAlpha = 1;
+  let y = by + 50 * sc * U;
+  for (const [t, size, color, weight] of lines) { text(t, bx + 28 * sc * U, y, size, color, weight, "left", a); y += (size + 14) * U; }
+  if (pp) { ctx.font = `800 ${40 * sc * U}px ${FONT}`; text("park to park", bx + 28 * sc * U + ctx.measureText(name(p.call)).width + 18 * sc * U, by + 46 * sc * U, 22 * sc, PARK, 800, "left", a); }
+}
+
+function drawTitles() {
+  const tall = W < H, m = (tall ? 66 : 46) * U, T = tall ? 190 * U : 0, ant = document.getElementById("ant").value.trim();     // tall: below the apps' top bar
+  const titleA = phase === "intro" ? Math.max(0, (clock - INTRO + 0.5) / 0.5) : 1;
+  // a dark band behind the titles, so they read over any part of the map
+  const g = ctx.createLinearGradient(0, 0, 0, box.cy - box.h / 2 + 40 * U);
+  g.addColorStop(0, "rgba(5,7,13,.92)"); g.addColorStop(0.75, "rgba(5,7,13,.6)"); g.addColorStop(1, "rgba(5,7,13,0)");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, box.cy - box.h / 2 + 40 * U);
+  const two = W <= H, gh = (tall ? 630 : two ? 210 : 150) * U;          // two rows of band buttons in tall and square; tall darkens the apps' caption area too
+  const g2 = ctx.createLinearGradient(0, H - gh, 0, H);
+  g2.addColorStop(0, "rgba(5,7,13,0)"); g2.addColorStop(tall ? 0.2 : 0.5, "rgba(5,7,13,.7)"); g2.addColorStop(1, "rgba(5,7,13,.95)");
+  ctx.fillStyle = g2; ctx.fillRect(0, H - gh, W, gh);
+
+  text(D.call, m, T + m + 66 * U, 76, "#ffffff", 800, "left", titleA);
+  text(D.ref ? `${D.ref} · ${D.grid}` : D.grid, m, T + m + 112 * U, 32, "#ffd23c", 700, "left", titleA);
+  let y = T + m + 152 * U;
+  if (ant) { text(ant, m, y, 28, "#ffffff", 600, "left", titleA); y += 38 * U; }
+  text(`${DAY} · ${MODES} · ${MODE === "qso" ? "contacts from my log" : "Reverse Beacon Network"}`, m, y, 24, "#b8c4e4", 500, "left", titleA);
+  if (tall) {                       // the name and the map credit, where the apps' caption cannot cover them
+    text("FarField Lab", m, y + 36 * U, 22, "#ffffff", 700, "left", 0.8 * titleA);
+    ctx.font = `700 ${22 * U}px ${FONT}`;
+    text("· map tiles © Esri", m + ctx.measureText("FarField Lab").width + 10 * U, y + 36 * U, 16, "#9aa4bf", 500, "left", 0.8 * titleA);
+  }
+  // the clock
+  const fade = (phase === "outro" || phase === "done" ? Math.max(0, 1 - (clock - phaseT - 0.4) / 0.6) : 1) * titleA, cx = W - m;
+  if (speed < 0.6) text("SLOWED DOWN", cx, T + m + 2 * U, 20, "#ffd23c", 800, "right", fade * (1 - speed));
+  text(`${hhmm(minute)}`, cx, T + m + 66 * U, 76, "#ffffff", 800, "right", fade);
+  text("UTC", cx, T + m + 100 * U, 22, "#b8c4e4", 700, "right", fade);
+  const bw = 260 * U, by = T + m + 116 * U;
+  ctx.globalAlpha = fade; ctx.fillStyle = "rgba(255,255,255,.2)"; ctx.fillRect(cx - bw, by, bw, 5 * U);
+  ctx.fillStyle = "#ffd23c"; ctx.fillRect(cx - bw, by, bw * minute / LAST, 5 * U); ctx.globalAlpha = 1;
+  // the counter: contacts (and how many with another park), or skimmers (and how many spots)
+  if (MODE === "qso") {
+    text(`${qCount} QSOs`, cx, by + 46 * U, 38, "#ffffff", 800, "right", fade);
+    let yy = by + 82 * U;
+    if (ppSeen.size) { text(`${ppSeen.size} park to park`, cx, yy, 22, PARK, 700, "right", fade); yy += 30 * U; }
+    if (HAS_RBN) text(`${upTo(SKIM_FIRST, minute)} RBN skimmers heard me`, cx, yy, 22, "#b8c4e4", 700, "right", fade);
+  } else {
+    text(`${heard.size} skimmers`, cx, by + 46 * U, 38, "#ffffff", 800, "right", fade);
+    text(`${qCount} spots`, cx, by + 82 * U, 22, "#b8c4e4", 700, "right", fade);
+    text(`${upTo(QSO_MIN, minute)} QSOs in my log`, cx, by + 112 * U, 22, "#ffffff", 700, "right", fade);
+  }
+  // the bands: in a tall video two rows under a heading, just above the apps' caption area (the right side is the apps' buttons); in
+  // square and wide a row along the bottom
+  ctx.font = `700 ${26 * U}px ${FONT}`;
+  const chips = BANDS.map(b => ({ b, label: `${b}  ${bandCount[b]}`, active: b in lastSeen && minute - lastSeen[b] < 6 }));
+  const widths = chips.map(c => ctx.measureText(c.label).width + 52 * U), gap = 14 * U;
+  const chip = (c, x, yy, w) => {
+    const col = D.colors[c.b];
+    ctx.globalAlpha = (c.active ? 1 : 0.55) * titleA;
+    ctx.fillStyle = "rgba(6,10,24,.8)"; ctx.strokeStyle = c.active ? col : "rgba(255,255,255,.22)"; ctx.lineWidth = 2.5 * U;
+    ctx.beginPath(); ctx.roundRect(x, yy - 34 * U, w, 46 * U, 23 * U); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(x + 22 * U, yy - 11 * U, 8 * U, 0, 7); ctx.fillStyle = col; ctx.fill();
+    ctx.font = `700 ${26 * U}px ${FONT}`; ctx.fillStyle = "#fff"; ctx.textAlign = "left"; ctx.fillText(c.label, x + 38 * U, yy - 2 * U);
+    ctx.globalAlpha = 1;
+  };
+  let keyY, keyX = null;
+  if (tall) {
+    const rows = [chips.slice(0, 4), chips.slice(4)].filter(r => r.length), hy = H - 568 * U;
+    const rowW = rows.map((row, ri) => row.reduce((a, _, i) => a + widths[ri * 4 + i] + gap, -gap));
+    const span = Math.max(520 * U, ...rowW), x0 = (SAFE.l + SAFE.r) / 2 - span / 2;
+    text(MODE === "qso" ? "QSOs per band" : "Spots per band", x0, hy, 22, "#b8c4e4", 700, "left", titleA);
+    rows.forEach((row, ri) => {
+      let x = x0 + (span - rowW[ri]) / 2;
+      row.forEach((c, i) => { chip(c, x, hy + (52 + ri * 58) * U, widths[ri * 4 + i]); x += widths[ri * 4 + i] + gap; });
+    });
+    keyY = hy; keyX = x0 + span;          // the park-to-park key on the heading's line, at its right
+  } else {
+    const rows = two ? [chips.slice(0, 4), chips.slice(4)] : [chips];
+    let wi = 0;
+    rows.forEach((row, ri) => {
+      const rowW = row.reduce((a, _, i) => a + widths[wi + i] + gap, -gap);
+      let x = (W - rowW) / 2;
+      const yy = H - m - 24 * U - (rows.length - 1 - ri) * 58 * U;
+      row.forEach((c, i) => { chip(c, x, yy, widths[wi + i]); x += widths[wi + i] + gap; });
+      wi += row.length;
+    });
+    keyY = H - m - 24 * U - (two ? 2 : 1) * 58 * U + 4 * U;
+  }
+  if (MODE === "qso" && ENDING.p2p) {             // the key: what the green tree means (only when there were park-to-park contacts) (in a tall video it gives way to the closing card)
+    const kA = titleA * (phase === "outro" || phase === "done" ? (tall ? 0 : 0.6) : 1);
+    ctx.font = `700 ${22 * U}px ${FONT}`;
+    const kw = ctx.measureText("park to park").width + 50 * U, kx = keyX === null ? (W - kw) / 2 : keyX - kw;
+    parkMark(kx + 14 * U, keyY - 6 * U, 6 * U, kA);
+    text("park to park", kx + 50 * U, keyY, 22, "#dbe4ff", 700, "left", kA);
+  }
+  const bigOn = callouts.some(c => c.big && c.at !== null);
+  callouts.filter(c => c.big || !bigOn).forEach(drawCallout);        // a big label hides any small one, so they never overlap; drawn over the bands
+  if (!tall) {
+    text("FarField Lab", m, H - 16 * U, 22, "#ffffff", 700, "left", 0.8);
+    text("Map tiles © Esri", W - m, H - 16 * U, 16, "#9aa4bf", 500, "right", 0.8);
+  }
+}
+
+function drawCards() {
+  const ant = document.getElementById("ant").value.trim();
+  if (phase === "intro") {          // the opening title card
+    const a = Math.min(1, Math.max(0, (INTRO - 0.4 - clock) / 0.5) + (clock < 0.05 ? 1 : 0));
+    ctx.globalAlpha = a * 0.55; ctx.fillStyle = "#05070d"; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+    const y = H / 2 - 90 * U;
+    text(D.call, W / 2, y, 130, "#ffffff", 800, "center", a);
+    text(D.ref || D.grid, W / 2, y + 72 * U, 46, "#ffd23c", 700, "center", a);
+    text(DAY, W / 2, y + 126 * U, 34, "#dbe4ff", 600, "center", a);
+    if (ant) text(ant, W / 2, y + 176 * U, 34, "#ffffff", 600, "center", a);
+    text(MODE === "qso" ? "Who I worked, from my log" : "Who heard my CW, on the Reverse Beacon Network", W / 2, y + 236 * U, 26, "#b8c4e4", 500, "center", a);
+  }
+  if ((phase === "outro" || phase === "done") && clock - phaseT > 1.0) {          // the closing card, once the day's map has drawn
+    const tall = W < H, a = Math.min(1, (clock - phaseT - 1.0) / 0.7), t = tall ? cardTall() : null;      // tall: above the band buttons
+    const k = tall ? t.k : 0.72, cw = tall ? t.w : (W > H ? 660 : 500) * U, ch = tall ? t.h : 268 * U;
+    const cx = tall ? t.cx : W - 40 * U - cw / 2, y = tall ? t.y : 40 * U + 66 * U;
+    ctx.globalAlpha = a * 0.86; ctx.fillStyle = "#070a14";
+    ctx.beginPath(); ctx.roundRect(cx - cw / 2, tall ? t.top : y - 66 * U, cw, ch, 22 * U); ctx.fill(); ctx.globalAlpha = 1;
+    const line = (str, dy, size, color, weight) => text(str, cx, y + dy * k * U, size * k, color, weight, "center", a);
+    if (MODE === "qso") {
+      line(`${ENDING.qsos} QSOs`, 0, 72, "#ffffff", 800);
+      line([ENDING.states ? `${ENDING.states} state${ENDING.states === 1 ? "" : "s"} and provinces` : "", `${ENDING.countries} countr${ENDING.countries === 1 ? "y" : "ies"}`].filter(Boolean).join(" · "), 56, 32, "#dbe4ff", 600);
+      if (ENDING.p2p) {             // only when there were any
+        ctx.font = `700 ${30 * k * U}px ${FONT}`;
+        const pw = ctx.measureText(`${ENDING.p2p} park to park`).width, px = cx - (pw + 34 * U) / 2;
+        parkMark(px + 6 * U, y + 92 * k * U, 6 * U, a);
+        text(`${ENDING.p2p} park to park`, px + 34 * U, y + 102 * k * U, 30 * k, PARK, 700, "left", a);
+      }
+      line(`Farthest: ${name(qfar[0])}, ${countryOf(qfar[0])}`, 152, 30, "#ffd23c", 700);
+      line(`${ENDING.qfarAbout}${miles(qfar[1])} ${UNIT_LONG}`, 192, 30, "#ffd23c", 700);
+    } else {
+      line(`${D.spots.length} spots`, 0, 72, "#ffffff", 800);
+      line(`${ENDING.skimmers} skimmers · ${BANDS.length} bands`, 62, 34, "#dbe4ff", 600);
+      line(`Farthest: ${far[0]}, ${countryOf(far[0])}`, 128, 30, "#ffd23c", 700);
+      line(`${miles(far[1])} ${UNIT_LONG}`, 168, 30, "#ffd23c", 700);
+    }
+    const other = MODE === "qso" ? (HAS_RBN ? ` · heard by ${ENDING.skimmers} RBN skimmers` : "") : ` · ${ENDING.qsos} QSOs in my log`;
+    line(`${hhmm(EV[0].m)}–${hhmm(LAST - 1)} UTC${other}`, MODE === "qso" ? 232 : 212, 24, "#b8c4e4", 600);
+  }
+}
+// The ending card's numbers. States and provinces only for contacts in the US and Canada (the log's state field holds other
+// things elsewhere); "about" when the farthest station is placed at its country's centre.
+const ENDING = (() => {
+  const st = new Set(), ct = new Set(), calls = new Set(), pp = new Set();
+  for (const [, call, band, , , p2p, country, , state] of D.qsos) {
+    calls.add(call); ct.add(country);
+    if (state && (country === "United States" || country === "Canada")) st.add(state);
+    if (p2p) pp.add(call + "|" + band);
+  }
+  return { qsos: D.qsos.length, skimmers: Object.keys(D.countries).filter(c => !isQ(c)).length, states: st.size, countries: ct.size, p2p: pp.size,
+           qfarAbout: /^center of/.test(QINFO[qfar[0]].source) ? "about " : "" };
+})();
+
+function frame(t) {
+  const dt = lastT === null ? 0 : Math.min(0.1, (t - lastT) / 1000); lastT = t;
+  if (playing) tick(dt);
+  camera();
+  ctx.fillStyle = "#1c1f26"; ctx.fillRect(0, 0, W, H);
+  ctx.filter = "brightness(1.18) contrast(1.08)"; drawTiles(); ctx.filter = "none";
+  night(); drawSpots(); drawTitles(); drawCards();
+  requestAnimationFrame(frame);
+}
+
+// ---- the buttons ----
+const $ = id => document.getElementById(id), status = $("status");
+// The length chosen is the whole video: the title cards and the DX slow-downs are taken out of the time the day itself plays in.
+// Found by playing the day through quickly, without drawing, and correcting a few times.
+function dryRun(play) {
+  len = play; reset(); clock = 0; phase = "intro"; playing = true; let f = 0;
+  while (playing && f < 20000) { tick(1 / 30); f++; }
+  playing = false; return f / 30;
+}
+function playFor(total) {
+  timing(total);
+  let play = Math.max(5, total - INTRO - OUTRO);
+  let best = play, err = 1e9;
+  for (let i = 0; i < 8; i++) { const got = dryRun(play); if (Math.abs(total - got) < err) { err = Math.abs(total - got); best = play; } if (err < 0.1) break; play = Math.max(4, play + (total - got) * (i < 4 ? 1 : 0.5)); }
+  return best;
+}
+function lock(on) { for (const id of ["save", "shape", "len", "show", "picQ", "picR"]) if ($(id)) $(id).disabled = on; $("play").textContent = on ? "Restart" : "Play"; }
+function start(record) {
+  len = playFor(+$("len").value); reset(); clock = 0; phase = "intro"; playing = true; lock(true);
+  status.textContent = record ? "Recording… keep this window in front until it ends." : "";
+  if (record) {
+    const type = ["video/mp4;codecs=avc1.640028", "video/mp4", "video/webm;codecs=vp9", "video/webm"].find(t => MediaRecorder.isTypeSupported(t));
+    const chunks = [];
+    recorder = new MediaRecorder(out.captureStream(30), { mimeType: type, videoBitsPerSecond: 16e6 });
+    recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
+    recorder.onstop = () => {
+      const blob = new Blob(chunks, { type }), name = `${D.file}-${D.start.slice(0, 10)}-${MODE === "qso" ? "contacts" : "rbn"}-replay-${$("shape").value}.${type.includes("mp4") ? "mp4" : "webm"}`;
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+      status.innerHTML = `Saved <a href="${a.href}" download="${name}">${name}</a> (${(blob.size / 1e6).toFixed(1)} MB).`;
+    };
+    recorder.start(1000);
+  }
+}
+function finish() { playing = false; phase = "done"; lock(false); if (recorder) { recorder.stop(); recorder = null; } }
+$("play").onclick = () => start(false);
+$("save").onclick = () => start(true);
+$("shape").onchange = e => { setShape(e.target.value); if (phase === "done" && !playing) showWholeDay(); };
+$("show").onchange = e => { setMode(e.target.value); reset(); clock = 0; phase = "idle"; cam = clampCam(planAt(0)); status.textContent = ""; };
+
+// ---- the pictures: the finished map of the whole day, with the titles and the card, saved as an image without playing the video ----
+function showWholeDay() {
+  reset(); minute = LAST; qCount = EV.length; clock = 100; phaseT = 0; phase = "done";
+  for (const e of EV) { bandCount[e.band]++; lastSeen[e.band] = LAST; if (e.p2p) ppSeen.add(e.call + "|" + e.band); (e.q ? worked : heard).set(e.call, e.band); }
+}
+function drawNow() {
+  camera(); ctx.fillStyle = "#1c1f26"; ctx.fillRect(0, 0, W, H);
+  ctx.filter = "brightness(1.18) contrast(1.08)"; drawTiles(); ctx.filter = "none"; night(); drawSpots(); drawTitles(); drawCards();
+}
+async function savePicture(mode) {
+  lock(true); status.textContent = "Making the picture…";
+  const was = MODE;
+  setMode(mode); showWholeDay();
+  for (let i = 0; i < 40; i++) {           // wait for the map tiles it needs (at most about 6 seconds)
+    drawNow(); await new Promise(r => setTimeout(r, 150));
+    if (i > 2 && [...tiles.values()].every(t => t.complete)) break;
+  }
+  drawNow();
+  const blob = await new Promise(r => out.toBlob(r, "image/png"));
+  const name = `${D.file}-${D.start.slice(0, 10)}-${mode === "qso" ? "qso" : "rbn"}-map-${$("shape").value}.png`;
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  status.innerHTML = `Saved <a href="${a.href}" download="${name}">${name}</a> (${(blob.size / 1e6).toFixed(1)} MB).`;
+  if (was !== mode) { $("show").value = mode; }           // leave the picture's map on screen, with Show set to match
+  lock(false); $("play").textContent = "Play";
+}
+$("picQ").onclick = () => savePicture("qso");
+if (!HAS_RBN) { $("show").querySelector('option[value="rbn"]').remove(); $("picR").remove(); }
+if (HAS_RBN) $("picR").onclick = () => savePicture("rbn");
+
+setMode("qso"); preload(); setShape("tall"); reset(); phase = "idle";
+requestAnimationFrame(frame);
+window._run = (seconds, until) => {        // for checking while the window is hidden: play frames by hand
+  let t = performance.now();
+  for (let i = 0; i < seconds * 30; i++) { t += 1000 / 30; frame(t); if (until && until()) break; }
+  lastT = null; return window._state();
+};
+window._state = () => ({ phase, minute: Math.round(minute), speed: +speed.toFixed(2), paths: paths.size, moment: moment && moment.path.call,
+  callouts: callouts.map(c => c.path.call), cam: { lat: +cam.lat.toFixed(1), lng: +cam.lng.toFixed(1), z: +cam.z.toFixed(2) } });
+</script>
+</body>
+</html>
+"""
