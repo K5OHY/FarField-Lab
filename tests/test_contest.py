@@ -1,0 +1,164 @@
+"""Contest logs (log_contest.py): run against S&P from N1MM's marks, the skimmers around each bar, and the 3830 claimed scores beside RBN.
+Made-up logs, spots and a made-up 3830 page in the site's layout; no network."""
+import os
+import sys
+import unittest
+
+import pandas as pd
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import log_check as lc  # noqa: E402
+import log_contest as kc  # noqa: E402
+
+T = pd.Timestamp
+
+
+def rec(call, hhmmss, run=None, freq="14.02750", band="20M", contest="CW-OPS"):
+    f = {"CALL": call, "QSO_DATE": "20260923", "TIME_ON": hhmmss, "BAND": band, "MODE": "CW", "FREQ": freq, "CONTEST_ID": contest}
+    if run is not None:
+        f["APP_N1MM_ISRUNQSO"] = "1" if run else "0"
+    return " ".join(f"<{k}:{len(v)}>{v}" for k, v in f.items()) + " <EOR>"
+
+
+def log_of(*records):
+    return lc.parse_adif("<ADIF_VER:5>3.1.4 <EOH>\n" + "\n".join(records) + "\n")
+
+
+def spots(*rows):
+    """(skimmer, band, 'HH:MM', snr[, continent])"""
+    return pd.DataFrame({"spotter": [r[0] for r in rows], "band": [r[1] for r in rows], "time": [T(f"2026-09-23 {r[2]}") for r in rows],
+                         "snr": [float(r[3]) for r in rows], "de_cont": [r[4] if len(r) > 4 else "NA" for r in rows], "speed": 30.0})
+
+
+class TheLog(unittest.TestCase):
+    def log(self):
+        return log_of(rec("W1AAA", "190010", True), rec("W2AAA", "190130", True), rec("W3AAA", "190400", True), rec("W4AAA", "190600", True),
+                      rec("W5AAA", "191200", False, "14.03100"), rec("W6AAA", "191400", False, "14.03300"), rec("W7AAA", "191800", True, "14.04280"))
+
+    def test_the_log_carries_the_contest_the_run_marks_and_the_frequency(self):
+        log = self.log()
+        self.assertEqual(list(log["run"]), [True, True, True, True, False, False, True])
+        self.assertEqual(log["freq"].iloc[0], 14.0275)
+        self.assertEqual(kc.contest_name(log), "CWT")                       # N1MM's CW-OPS, by its usual name
+        self.assertTrue(kc.has_run_marks(log))
+        plain = log_of(rec("W1AAA", "190010", contest=""))
+        self.assertEqual((kc.contest_name(plain), kc.has_run_marks(plain), kc.run_summary(plain)), ("", False, None))
+        self.assertIsNone(plain["run"].iloc[0])
+
+    def test_the_run_chart_counts_run_and_sp_and_the_skimmers_around_each_bar(self):
+        heard = spots(("W3LPL-2", "20m", "19:01", 10), ("W3LPL-3", "20m", "19:03", 12),     # one skimmer under two suffixes
+                      ("DL1SKM", "20m", "19:07", 5, "EU"), ("K9SKM", "20m", "19:19", 8))
+        t = kc.run_table(self.log(), heard)
+        self.assertEqual(list(t["slot"].dt.strftime("%H:%M")), ["19:00", "19:05", "19:10", "19:15"])
+        self.assertEqual(list(t["run"]), [3, 1, 0, 1])
+        self.assertEqual(list(t["sp"]), [0, 0, 2, 0])
+        # ±5 min: 19:00 → 18:55–19:05 (W3LPL); 19:05 → 19:00–19:10 (W3LPL, DL1SKM); 19:10 → DL1SKM; 19:15 → K9SKM
+        self.assertEqual(list(t["skimmers"]), [1, 2, 1, 1])
+        self.assertEqual(list(kc.run_table(self.log())["skimmers"]), [0, 0, 0, 0])
+
+    def test_the_summary_and_where_you_called(self):
+        s = kc.run_summary(self.log())
+        self.assertEqual((s["run"], s["best"]), (5, 4))
+        self.assertAlmostEqual(s["share"], 5 / 7)
+        self.assertEqual((s["calling"], s["hunting"]), (4.0, 3.0))           # 19:00 mostly run (4 of 4); 19:10 mostly hunting (2 S&P, 1 run)
+        f = kc.run_frequencies(self.log())
+        self.assertEqual([x[2] for x in f], [14027.5, 14042.8])           # the S&P contacts on other frequencies do not count
+        self.assertEqual((f[0][0], f[0][1]), (T("2026-09-23 19:00:10"), T("2026-09-23 19:06:00")))
+
+
+PAGE = """<html><head><title>3830 Scores Summary</title></head><body><div id="wrapper">
+<div id="rightcol"><p><strong><a href="listeditions.php?arg=X">CWops Test (CWT)</a> &nbsp; 2026 &nbsp; 1900Z Sep 23 &nbsp; Claimed Scores</strong></p>
+<table><tr><td>&nbsp;</td></tr>
+<tr><td colspan="4"><strong><a name="Academy Single Op LP">Academy Single Op LP</a></strong></td></tr>
+<tr><td class="blightgray">Call</td><td class="blightgray">OpMode</td><td class="blightgray">Remote</td><td class="blightgray">QSOs</td><td class="blightgray">Mults</td><td class="blightgray">Op Time</td><td class="blightgray">Score</td><td class="blightgray">Club</td></tr>
+<tr ><td class="nowrap"><a href="showrumor.php?arg=a0">KA1NEW</a></td><td>&nbsp;</td><td>&nbsp;</td><td>20</td><td>20</td><td>1</td><td>400</td><td></td></tr>
+<tr><td colspan="4"><strong><a name="Single Op HP">Single Op HP</a></strong></td></tr>
+<tr><td class="blightgray">Call</td><td class="blightgray">OpMode</td><td class="blightgray">Remote</td><td class="blightgray">QSOs</td><td class="blightgray">Mults</td><td class="blightgray">Op Time</td><td class="blightgray">Score</td><td class="blightgray">Club</td></tr>
+<tr ><td class="nowrap"><a href="showrumor.php?arg=a1">K3WW(@N2SR)</a></td><td>SO2R</td><td class="tctr">x</td><td>252</td><td>218</td><td>1</td><td>54,936</td><td>FRC</td></tr>
+<tr ><td class="nowrap"><a href="showrumor.php?arg=a2">AA3B</a></td><td>SO2R</td><td>&nbsp;</td><td>226</td><td>199</td><td>1</td><td>44,974</td><td>FRC</td></tr>
+<tr><td colspan="4"><strong><a name="Single Op LP">Single Op LP</a></strong></td></tr>
+<tr><td class="blightgray">Call</td><td class="blightgray">OpMode</td><td class="blightgray">Remote</td><td class="blightgray">QSOs</td><td class="blightgray">Mults</td><td class="blightgray">Op Time</td><td class="blightgray">Score</td><td class="blightgray">Club</td></tr>
+<tr ><td class="nowrap"><a href="showrumor.php?arg=b1">N4ZZ</a></td><td>SO2R</td><td>&nbsp;</td><td>165</td><td>143</td><td>1</td><td>23,595</td><td>AOCC</td></tr>
+<tr ><td class="nowrap"><a href="showrumor.php?arg=b3">W1LOW</a></td><td>&nbsp;</td><td>&nbsp;</td><td>40</td><td>40</td><td>1</td><td>1,600</td><td></td></tr>
+<tr ><td class="nowrap"><a href="showrumor.php?arg=b2">K5OHY</a></td><td>&nbsp;</td><td>&nbsp;</td><td>91</td><td>91</td><td>1</td><td>8,281</td><td>Midland ARC</td></tr>
+<tr><td>&nbsp;</td></tr>
+<tr><td colspan="4"><strong><a name="Single Op QRP">Single Op QRP</a></strong></td></tr>
+<tr><td class="blightgray">Call</td><td class="blightgray">OpMode</td><td class="blightgray">Remote</td><td class="blightgray">QSOs</td><td class="blightgray">Mults</td><td class="blightgray">Op Time</td><td class="blightgray">Score</td><td class="blightgray">Club</td></tr>
+<tr ><td class="nowrap"><a href="showrumor.php?arg=c1">PE2K</a></td><td>&nbsp;</td><td>&nbsp;</td><td>68</td><td>62</td><td>1</td><td>4,216</td><td></td></tr>
+</table></div></div></body></html>"""
+
+
+class The3830Page(unittest.TestCase):
+    def test_the_classes_rows_and_title_are_read(self):
+        p = kc.parse_3830(PAGE)
+        self.assertEqual(p["title"], "CWops Test (CWT) 2026 1900Z Sep 23")
+        self.assertEqual(list(p["classes"]), ["Academy Single Op LP", "Single Op HP", "Single Op LP", "Single Op QRP"])
+        hp = p["classes"]["Single Op HP"].iloc[0]
+        self.assertEqual((hp["call"], hp["station"], hp["qsos"], hp["score"], hp["op_mode"], bool(hp["remote"]), hp["club"]),
+                         ("K3WW(@N2SR)", "K3WW", 252, 54936, "SO2R", True, "FRC"))
+        lp = p["classes"]["Single Op LP"]
+        self.assertEqual(list(lp["station"]), ["N4ZZ", "K5OHY", "W1LOW"])              # ranked by score, whatever the page's order
+        self.assertEqual(list(lp["rank"]), [1, 2, 3])
+
+    def test_your_entry_and_the_classes_beside_it(self):
+        classes = kc.parse_3830(PAGE)["classes"]
+        name, row = kc.find_entry(classes, "k5ohy")
+        self.assertEqual((name, int(row["rank"]), int(row["score"])), ("Single Op LP", 2, 8281))
+        self.assertEqual(kc.find_entry(classes, "K3WW")[0], "Single Op HP")             # the call on the air, not the operator in brackets
+        self.assertEqual(kc.find_entry(classes, "N0NE"), (None, None))
+        self.assertEqual(kc.sibling_classes(classes, name), ["Single Op HP", "Single Op LP", "Single Op QRP"])
+        self.assertEqual(kc.sibling_classes(classes, None), ["Single Op HP", "Single Op LP", "Single Op QRP"])   # not Academy
+        self.assertEqual((kc.power_of("Single Op LP"), kc.power_of("SO-QRP"), kc.power_of("Multi-Single")), ("LP", "QRP", None))
+
+    def test_only_3830_score_lists_are_fetched(self):
+        import data_sources as ds
+        self.assertEqual(ds.scores_3830_url(" https://www.3830scores.com/currecscores.php?arg=Rvne7izV7n7DuU "),
+                         "https://www.3830scores.com/editionscores.php?arg=Rvne7izV7n7DuU")
+        for bad in ("https://example.com/editionscores.php?arg=X", "https://www.3830scores.com/showrumor.php?arg=X", "", None):
+            self.assertIsNone(ds.scores_3830_url(bad))
+
+
+class AgainstTheTop(unittest.TestCase):
+    def mine(self):
+        return spots(*[(f"SK{i}", "20m", "19:02", 10, "NA") for i in range(6)], ("DL1SKM", "20m", "19:03", 3, "EU"))
+
+    def field(self):
+        rows = [(f"SK{i}", "20m", "19:01", 18, "NA") for i in range(6)]                # 8 dB louder at the same 6 skimmers, same 5 minutes
+        rows += [(f"DL{i}SKM", "20m", "19:02", 12, "EU") for i in range(12)]           # and heard by 12 in Europe
+        f = spots(*rows).assign(dx="N4ZZ")
+        g = spots(("SK0", "20m", "19:04", 9, "NA")).assign(dx="W1LOW")                  # one shared skimmer: too few for a dB
+        return pd.concat([f, g], ignore_index=True)
+
+    def test_a_station_against_you(self):
+        s = kc.station_stats(self.field()[self.field()["dx"] == "N4ZZ"], self.mine())
+        self.assertEqual((s["skimmers"], s["by_cont"], s["shared"], s["louder"]), (18, {"EU": 12, "NA": 6}, 7, 8.0))   # DL1SKM heard both too (+9 dB)
+        w = kc.station_stats(self.field()[self.field()["dx"] == "W1LOW"], self.mine())
+        self.assertEqual((w["shared"], w["louder"]), (1, None))
+        self.assertEqual(kc.station_stats(None, self.mine())["skimmers"], 0)
+        missing = spots(("K1SKM", "20m", "19:01", 5)).assign(de_cont=[None])            # RBN's NA read as missing is North America
+        self.assertEqual(kc.station_stats(missing, None)["by_cont"], {"NA": 1})
+
+    def test_the_class_table_and_the_gap(self):
+        classes = kc.parse_3830(PAGE)["classes"]
+        _, me = kc.find_entry(classes, "K5OHY")
+        rows = kc.class_table(classes["Single Op LP"], self.field(), self.mine(), me, n=1)
+        self.assertEqual([(r["station"], r["you"]) for r in rows], [("N4ZZ", False), ("K5OHY", True)])     # the top 1, then you
+        self.assertEqual((rows[1]["skimmers"], rows[1]["by_cont"]), (7, {"EU": 1, "NA": 6}))
+        self.assertEqual(kc.biggest_gap(rows), ("EU", 1, 12.0))
+        top = kc.class_table(classes["Single Op LP"], self.field(), self.mine(), me, n=5)
+        self.assertEqual([r["station"] for r in top], ["N4ZZ", "K5OHY", "W1LOW"])      # in the top 5 already: not added twice
+        self.assertIsNone(kc.biggest_gap(kc.class_table(classes["Single Op HP"], self.field(), self.mine(), None)))   # not your class
+
+    def test_your_signal_against_the_whole_class(self):
+        classes = kc.parse_3830(PAGE)["classes"]
+        _, me = kc.find_entry(classes, "K5OHY")
+        s = kc.class_signal(classes["Single Op LP"], self.field(), self.mine(), me)
+        # N4ZZ shares 7 skimmers (+8 dB): compared; W1LOW shares 1: heard on RBN but not compared; you are not compared with yourself
+        self.assertEqual((s["compared"], s["louder"], s["weaker"], s["even"], s["middle"], s["on_rbn"], s["entries"]), (1, 1, 0, 0, 8.0, 2, 2))
+        self.assertIsNone(kc.class_signal(classes["Single Op LP"], self.field(), None, me))
+        self.assertEqual(kc.class_signal(classes["Single Op QRP"], self.field(), self.mine())["compared"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

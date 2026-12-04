@@ -15,6 +15,7 @@ import live_rbn
 import conditions as cond
 import log_check as lc
 import log_check_html as lh
+import log_contest as kc
 import log_examples
 import log_foundations as lf
 import log_highlights as hl
@@ -27,7 +28,7 @@ import share_card as sc
 import share_video as sv
 import space_weather as sw
 from compare_stats import locate as skimmer_location
-from data_sources import (_settled, download_rbn_day, load_contact_places, load_nearby, load_pota_park, load_rbn_listening, load_reference_places, load_sota_roll,
+from data_sources import (load_3830, rbn_field_spots, scores_3830_url, _settled, download_rbn_day, load_contact_places, load_nearby, load_pota_park, load_rbn_listening, load_reference_places, load_sota_roll,
                           load_sota_summit, place_old_skimmers, sota_activator,
                           skimmer_data)
 from maps import build_map, great_circle, p2p_map, park_map, reach_map
@@ -915,6 +916,144 @@ def _maps_section(log, result, spots, locs, home, label, who, tiles, units, dige
     right.caption(drawn["right_caption"])
 
 
+RUN_COLOUR, SP_COLOUR, SKIM_COLOUR = "#1f77b4", "#ff7f0e", "#2ca02c"
+
+
+def _contest_head(log, name):
+    """The contest's own line under its heading: what the log alone says (run share, best 10 minutes, rate calling vs hunting)."""
+    s = kc.run_summary(log)
+    if s is None:
+        st.caption(f"{len(log)} QSOs · no run/S&P marks in this log (N1MM writes them) → no run chart")
+        return
+    parts = [f"{len(log)} QSOs · {s['share']:.0%} run · best 10 min {s['best']}"]
+    if s["calling"] is not None and s["hunting"] is not None:
+        parts.append(f"calling ~{s['calling']:.0f} / 10 min · hunting ~{s['hunting']:.0f}")
+    st.caption(" · ".join(parts))
+
+
+def _contest_chart(log, heard):
+    """QSOs per 5 minutes, run (calling CQ) and S&P (hunting) stacked, and the skimmers that heard you around each bar on its own scale on the right."""
+    import altair as alt
+    table = kc.run_table(log, heard)
+    if table.empty:
+        return
+    table["end"] = table["slot"] + pd.Timedelta(minutes=kc.BIN_MIN - 0.6)
+    table["label"] = table["slot"].dt.strftime("%H:%M") + " UTC"
+    bars = table.melt(id_vars=["slot", "end", "label", "skimmers"], value_vars=["run", "sp"], var_name="kind", value_name="qsos")
+    bars["kind"] = bars["kind"].map({"run": "run", "sp": "S&P"})
+    x = alt.X("slot:T", axis=alt.Axis(format="%H:%M", title=None))
+    stack = alt.Chart(bars).mark_bar(strokeWidth=0).encode(
+        x=x, x2="end:T", y=alt.Y("sum(qsos):Q", title="QSOs / 5 min", stack="zero"),
+        color=alt.Color("kind:N", scale=alt.Scale(domain=["run", "S&P"], range=[RUN_COLOUR, SP_COLOUR]), legend=None),
+        order=alt.Order("kind:N", sort="descending"),
+        tooltip=[alt.Tooltip("label:N", title="From"), alt.Tooltip("kind:N", title=""), alt.Tooltip("qsos:Q", title="QSOs")])
+    line = alt.Chart(table.assign(mid=table["slot"] + pd.Timedelta(minutes=kc.BIN_MIN / 2))).mark_line(
+        color=SKIM_COLOUR, strokeWidth=2.2, point=alt.OverlayMarkDef(color=SKIM_COLOUR, size=26)).encode(
+        x=alt.X("mid:T"), y=alt.Y("skimmers:Q", title="skimmers (±5 min)", axis=alt.Axis(titleColor=SKIM_COLOUR, labelColor=SKIM_COLOUR, orient="right")),
+        tooltip=[alt.Tooltip("label:N", title="Around"), alt.Tooltip("skimmers:Q", title="Skimmers hearing your CQ")])
+    chart = alt.layer(stack, line).resolve_scale(y="independent").properties(height=230)
+    st.html(f'<div style="font-size:.85rem;opacity:.85"><span style="color:{RUN_COLOUR}">■</span> run &nbsp; <span style="color:{SP_COLOUR}">■</span> S&amp;P &nbsp; '
+            f'<span style="color:{SKIM_COLOUR}">━</span> skimmers hearing your CQ (±5 min)</div>')
+    st.altair_chart(chart, width="stretch")
+    freqs = kc.run_frequencies(log)
+    if freqs:
+        st.caption("CQ " + " → ".join(f"{f / 1000:.4f} ({a:%H:%M}–{b:%H:%M})" for a, b, f in freqs) + " · RBN only hears you calling CQ → hunting = a dip")
+
+
+def _cell(v, fmt="{}"):
+    return "—" if v is None or (isinstance(v, float) and pd.isna(v)) else fmt.format(v)
+
+
+def _class_rows_html(rows):
+    """One class: its top 5 and you, with what RBN heard from each."""
+    head = "".join(f'<th style="text-align:{a};padding:5px 8px;opacity:.7;font-weight:600">{h}</th>'
+                   for h, a in (("#", "right"), ("Call", "left"), ("QSOs", "right"), ("Score", "right"), ("Skimmers", "right"), ("EU", "right"),
+                                ("NA", "right"), ("wpm", "right"), ("Louder than you", "left")))
+    body = []
+    for r in rows:
+        if r["you"] and r is rows[-1] and len(rows) > kc.TOP_N:
+            body.append('<tr><td colspan="9" style="text-align:center;opacity:.5;padding:0">⋯</td></tr>')
+        if r["you"]:
+            louder = "—"
+        elif r["louder"] is None:
+            louder = f'<span style="opacity:.6">too few shared ({r["shared"]})</span>' if r["skimmers"] else '<span style="opacity:.6">not on RBN</span>'
+        else:
+            louder = ("≈ same" if abs(r["louder"]) < 1 else f'{r["louder"]:+.0f} dB') + f' <span style="opacity:.6">({r["shared"]} sk)</span>'
+        tag = "".join(f' <span style="font-size:.72rem;opacity:.75;border:1px solid rgba(128,128,128,.5);border-radius:4px;padding:0 3px">{x}</span>'
+                      for x in (r.get("op_mode") or "", "remote" if r.get("remote") else "") if x)
+        style = "background:rgba(31,119,180,.16);font-weight:600" if r["you"] else ""
+        cells = (str(r["rank"]), _html_escape(r["call"]) + (" (you)" if r["you"] else "") + tag, _cell(r["qsos"]), _cell(r["score"], "{:,}"), str(r["skimmers"]),
+                 str(r["by_cont"].get("EU", 0)), str(r["by_cont"].get("NA", 0)), _cell(r["wpm"], "{:.0f}"), louder)
+        body.append(f'<tr style="{style};border-top:1px solid rgba(128,128,128,.2)">' + "".join(
+            f'<td style="padding:6px 8px;text-align:{"left" if i in (1, 8) else "right"}">{c}</td>' for i, c in enumerate(cells)) + "</tr>")
+    return f'<table style="width:100%;border-collapse:collapse;font-size:.92rem"><tr>{head}</tr>{"".join(body)}</table>'
+
+
+def _html_escape(s):
+    import html
+    return html.escape(str(s))
+
+
+def _contest_compare(log, call, heard, days, digest):
+    """Your class against the top 5 of each power class, from the 3830 claimed scores you link, with what RBN heard from each station."""
+    st.markdown("##### Your class vs the top 5 · 3830 + RBN")
+    link = st.text_input("3830 scores link for this contest", key=f"log_3830_{digest[:10]}", placeholder="https://www.3830scores.com/editionscores.php?arg=…",
+                         help="Open your contest on 3830scores.com, then copy the link of its scores page (the one listing every score). "
+                              "Only that page is read, once, when you paste it.")
+    if not link:
+        st.caption("Paste the 3830 link → your place in your class, and the top 5 HP · LP · QRP beside what RBN heard from each")
+        return
+    url = scores_3830_url(link)
+    if url is None:
+        st.warning("That is not a 3830scores.com scores link (editionscores.php?arg=… or currecscores.php?arg=…).")
+        return
+    try:
+        with st.spinner("Reading the 3830 scores…"):
+            parsed = kc.parse_3830(load_3830(url))
+    except Exception as exc:                      # no connection, a timeout, the site down
+        st.warning(f"3830scores.com could not be read just now ({exc.__class__.__name__}). Try again in a few minutes.")
+        return
+    classes = parsed["classes"]
+    if not classes:
+        st.warning("No scores found on that page.")
+        return
+    mine, me = kc.find_entry(classes, call)
+    names = kc.sibling_classes(classes, mine)
+    where = f"#{me['rank']} of {len(classes[mine])} · {mine}" if me is not None else f"{call} not on this list"
+    st.caption(f"{parsed['title']} · {where} · [3830 list ↗]({url})")
+    calls = sorted({s for n in names for s in classes[n]["station"]} - {call})          # everyone in these classes: the top 5, and the whole class for the signal line
+    start, end = log["time"].min().floor("min"), log["time"].max().ceil("min") + pd.Timedelta(minutes=1)
+    try:
+        with st.spinner("Reading RBN for the top stations (the first time a day can take a minute)…"):
+            field = rbn_field_spots(tuple(days), tuple(calls), start, end)
+    except Exception as exc:
+        st.warning(f"RBN's file could not be read just now ({exc.__class__.__name__}), so the top stations' RBN numbers are left out.")
+        field = None
+    mine_spots = heard[(heard["time"] >= start) & (heard["time"] <= end)] if heard is not None and len(heard) else heard
+    labels = {n: f"{n} · {len(classes[n])}" + (" ← you" if n == mine else "") for n in names}
+    pick = st.segmented_control("Class", names, default=mine if mine in names else names[0], format_func=labels.get, key=f"log_3830_class_{digest[:10]}",
+                                label_visibility="collapsed") or (mine if mine in names else names[0])
+    rows = kc.class_table(classes[pick], field, mine_spots, me if pick == mine else None)
+    sig = kc.class_signal(classes[pick], field, mine_spots, me if pick == mine else None)
+    if sig and sig["compared"]:
+        mid = "≈ same as you" if abs(sig["middle"]) < 1 else f"{abs(sig['middle']):.1f} dB {'louder' if sig['middle'] > 0 else 'weaker'} than you"
+        st.markdown(f"**Your signal vs {pick}:** {sig['compared']} stations at shared skimmers → **{sig['louder']} louder · {sig['even']} ≈ same · "
+                    f"{sig['weaker']} weaker** than you · the middle one: {mid}")
+        st.caption(f"{sig['on_rbn']} of {sig['entries']} in the class heard calling CQ on RBN · ≥ {kc.MIN_SHARED} shared skimmers to compare")
+    elif sig is not None:
+        st.caption(f"Your signal vs {pick}: too few stations share ≥ {kc.MIN_SHARED} skimmers with you to compare")
+    st.html(_class_rows_html(rows))
+    notes = ["dB = same skimmer, band, 5 min · ≥ 5 shared skimmers · station + location: most skimmers are in E US and Europe"]
+    if all(not r["skimmers"] for r in rows if not r["you"]):
+        notes.insert(0, "Not on RBN in these hours → mostly hunting, RBN says little")
+    if pick == mine:
+        gap = kc.biggest_gap(rows)
+        if gap:
+            c, you, mid = gap
+            st.info(f"🌍 Your gap is {kc.CONTINENTS[c]}: {you} skimmers there vs ~{mid:.0f} for the top {kc.TOP_N} of your class", icon=None)
+    st.caption(" · ".join(notes))
+
+
 def _video_section(log, spots, skimmers, home, call, grid, digest, units):
     """The share video (see share_video.py): the session played back on a dark map, the stations you worked or the RBN skimmers that heard you, for a
     short video to post, and the two pictures of the whole session's map. It is drawn and recorded in the browser. The stations are placed as on the
@@ -1152,8 +1291,16 @@ def log_page():
     # The order of the page: what happened (the park, who worked you on more than one band, the highlights and the rate), who heard you (the session chart, the two
     # maps and, under them, the numbers by band), the openings and the space weather, the signals, and last the reference lists. Each group opens with a heading. The share section stays under the park card,
     # open, with its own heading and a link from the findings row: a video, or a picture and a text to post, near the top, not a scroll to the bottom.
-    (overview_head, pota_slot, share_slot, followers_slot, highlights_slot, heard_head, chart_slot, maps_slot, reach_slot, open_head, conditions_slot, space_slot, signal_head,
-     reports_slot, work, compare_slot, ref_slot) = (st.container() for _ in range(17))
+    (contest_slot, overview_head, pota_slot, share_slot, followers_slot, highlights_slot, heard_head, chart_slot, maps_slot, reach_slot, open_head, conditions_slot, space_slot,
+     signal_head, reports_slot, work, compare_slot, ref_slot) = (st.container() for _ in range(18))
+    contest = kc.contest_name(log)            # a contest log (N1MM writes CONTEST_ID) opens with its own section: run vs S&P, and your class on 3830
+    if contest:
+        with contest_slot:
+            st.html(lh.CSS + lh.section_heading_html("sec-contest", f"🏁 Contest · {contest}"))
+            _contest_head(log, contest)
+            contest_chart = st.empty()
+            contest_chart.caption("The run chart appears once the RBN spots have been read.")
+            contest_compare = st.container()
     for slot, ident, title in ((overview_head, "sec-overview", "Session overview"),
                                (heard_head, "sec-heard", "Who heard you" if not cw.empty else "Your session and who you worked"),
                                (open_head, "sec-reach", "Openings and reach"),
@@ -1255,8 +1402,8 @@ def log_page():
         if grid_of_conditions is not None and len(grid_of_conditions) > 0:
             openings_note = st.empty()
             openings_note.caption("How you used the openings is drawn once the RBN spots have been read (the first time a day can take a minute).")
-    with reports_slot:      # who hears whom comes from the log alone, so it is drawn at once
-        balance = _kept(digest, "balance", lambda: lh.balance_html(lc.reports_balance(log)))
+    with reports_slot:      # who hears whom comes from the log alone, so it is drawn at once; not for a contest, where every report is 599
+        balance = None if contest else _kept(digest, "balance", lambda: lh.balance_html(lc.reports_balance(log)))
         if balance:
             st.html(lh.CSS + balance)
     with space_slot:
@@ -1298,6 +1445,11 @@ def log_page():
         speed = lh.speed_line(log, heard)
         if speed:
             speed_hold.markdown(f":material/speed: {speed}")
+    if contest:
+        with contest_chart.container():
+            _contest_chart(log, heard if len(spots) else None)
+        with contest_compare:
+            _contest_compare(log, call, heard if len(spots) else None, [d for d in days if d not in unread], digest)
     reach_hold = reach_slot.empty()            # "Where RBN heard you": drawn once the skimmers that were listening have been counted
     if not cw.empty and len(unread) < len(days):
         reach_hold.caption("Counting the skimmers that were reporting while you were on each band…")

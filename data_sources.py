@@ -106,6 +106,51 @@ def _download_rbn_day(date, callsign):
     return _tidy_day(df)
 
 
+SCORES_3830 = re.compile(r"^https?://(www\.)?3830scores\.com/(editionscores|currecscores)\.php\?arg=([A-Za-z0-9]+)")
+
+
+def scores_3830_url(text):
+    """The full score list (editionscores.php) for a 3830scores.com link to a contest's scores (its summary page works too: both carry the same
+    arg), or None for anything else, so the page fetches nothing but 3830's own score lists."""
+    m = SCORES_3830.match((text or "").strip())
+    return f"https://www.3830scores.com/editionscores.php?arg={m.group(3)}" if m else None
+
+
+@st.cache_data(show_spinner=False, ttl=6 * 3600)
+def load_3830(url):
+    """The text of a 3830scores.com score list, fetched once when the user gives its link (claimed scores change little after a contest)."""
+    resp = requests.get(url, headers=HEADERS, timeout=30)
+    resp.raise_for_status()
+    return resp.text
+
+
+@st.cache_data(show_spinner=False, ttl=24 * 3600, max_entries=20)
+def rbn_field_spots(days, calls, start, end):
+    """The CW CQ spots of the stations in `calls` between `start` and `end` (UTC), from RBN's daily files for `days` (YYYYMMDD): spotter, band,
+    snr, time, speed, de_cont and dx, as the contest comparison reads them. Each day's file is read once (it is kept on disk for the Log page's own
+    spots), streamed, and nothing but these rows is kept."""
+    want, parts = set(calls), []
+    for day in days:
+        with zipfile.ZipFile(BytesIO(rbn_day_zip(day))) as z:
+            name = next((n for n in z.namelist() if n.endswith(".csv")), None)
+            if name is None:
+                continue
+            with z.open(name) as f:
+                for c in pd.read_csv(f, chunksize=500_000, usecols=["callsign", "de_cont", "band", "dx", "mode", "db", "date", "speed", "tx_mode"],
+                                     dtype={"de_cont": "str"}, keep_default_na=False, na_values={"db": [""], "speed": [""]}):   # RBN's "NA" is North America, not missing
+                    c = c[c["dx"].isin(want) & (c["tx_mode"] == "CW") & (c["mode"] == "CQ")]
+                    if len(c):
+                        c = c.assign(date=pd.to_datetime(c["date"]))
+                        parts.append(c[(c["date"] >= start) & (c["date"] <= end)])
+    cols = ["spotter", "band", "snr", "time", "speed", "de_cont", "dx"]
+    if not parts:
+        return pd.DataFrame({c: [] for c in cols})
+    df = pd.concat(parts, ignore_index=True).rename(columns={"callsign": "spotter", "db": "snr", "date": "time"})
+    for c in ("snr", "speed"):
+        df[c] = pd.to_numeric(df[c], errors="coerce").astype(float)
+    return df[cols]
+
+
 # A row copied from the RBN spots page:
 #   K1RA-4  K5OHY  DM81wx  1443 mi  14073.0  CW  CQ  7 dB  25 wpm  1908z 26 Sep  94 seconds ago
 PASTE_ROW_RE = re.compile(

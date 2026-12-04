@@ -138,6 +138,19 @@ def _watts(text):
     return float(m.group(1)) if m and float(m.group(1)) > 0 else None
 
 
+def _run_mark(text):
+    """N1MM's APP_N1MM_ISRUNQSO: True for a contact made calling CQ, False for one made hunting, None when the log does not say."""
+    text = (text or "").strip()
+    return True if text == "1" else False if text == "0" else None
+
+
+def _mhz(text):
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
 def parse_adif(text):
     """The contacts in an ADIF file as a table: call, time (UTC), band, mode, state, country, cont, pota_ref, and the reports
     (rst_sent: what you gave them, rst_rcvd: what they gave you). Raises ValueError
@@ -178,7 +191,8 @@ def parse_adif(text):
                      "my_pota": _sig_ref(f, "POTA", True).upper(),
                      "rst_sent": f.get("RST_SENT", ""), "rst_rcvd": f.get("RST_RCVD", ""),
                      "station": (f.get("STATION_CALLSIGN") or f.get("OPERATOR") or "").upper(), "my_grid": f.get("MY_GRIDSQUARE", ""),
-                     "my_lat": adif_coordinate(f.get("MY_LAT", "")), "my_lon": adif_coordinate(f.get("MY_LON", "")), "tx_pwr": _watts(f.get("TX_PWR"))})
+                     "my_lat": adif_coordinate(f.get("MY_LAT", "")), "my_lon": adif_coordinate(f.get("MY_LON", "")), "tx_pwr": _watts(f.get("TX_PWR")),
+                     "contest_id": f.get("CONTEST_ID", "").strip(), "run": _run_mark(f.get("APP_N1MM_ISRUNQSO")), "freq": _mhz(f.get("FREQ"))})
     if not rows:
         raise ValueError("No contacts with a call, a date, a time and a band were found in that file.")
     log = pd.DataFrame(rows).sort_values("time").reset_index(drop=True)
