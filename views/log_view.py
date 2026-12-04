@@ -938,12 +938,12 @@ def _video_section(log, spots, skimmers, home, call, grid, digest, units):
         return
     page, has_rbn = made
     first, last, parts = sv.busiest_stretch(log)
+    st.iframe(page, height="content")          # the page sizes itself to fit the browser window (share_video.fitFrame); how to use it is under it
     st.caption("Choose **Contacts** or **RBN**, a length and a shape, then **Play** to watch it, or **Save video** to download it: it plays through once "
                "while it records, so keep this window in front until it ends. The two picture buttons save the finished map of the whole session. "
                "The farthest stations get a label, with the clock slowed down for them. Everything is made in your browser; nothing is sent anywhere."
                + ("" if has_rbn else " There is no RBN video: RBN hears CW, and this log has no CW contacts (or RBN has no CW spots of them).")
                + (f" Your log has {parts} stretches of activity; the video shows the busiest, {first:%d %b %H:%M} to {last:%H:%M} UTC." if parts > 1 else ""))
-    st.iframe(page, height=900)
 
 
 def _glance(park_cards, rep, spots, skimmers, home, headline, result):
@@ -966,6 +966,8 @@ def _glance(park_cards, rep, spots, skimmers, home, headline, result):
         o = result["overall"]
         n = o.get("match_rx", o["matches"])
         items.append(("Signal vs nearby WSPR", f"About {o['stronger_db']:+.0f} dB, from {n} skimmer{'s' if n != 1 else ''} (experimental).", "sec-signal"))
+    if items:                   # and the share section, just under the park card, so it is not missed
+        items.append(("Share this session", "🎬 Make a video or a picture of this session to post.", "sec-share"))
     return lh.glance_html(items)
 
 
@@ -1156,8 +1158,8 @@ def log_page():
     # first; the RBN spots are added to the chart, and the maps appear, when the spots have been read.
     glance_slot = st.empty()
     # The order of the page: what happened (the park, who worked you on more than one band, the highlights and the rate), who heard you (the session chart, the two
-    # maps and, under them, the numbers by band), the openings and the space weather, the signals, and last the reference lists. Each group opens with a heading. The share box stays under the park card,
-    # where it was, folded: a picture and a text to post are one click away from the top, not a scroll to the bottom.
+    # maps and, under them, the numbers by band), the openings and the space weather, the signals, and last the reference lists. Each group opens with a heading. The share section stays under the park card,
+    # open, with its own heading and a link from the findings row: a video, or a picture and a text to post, near the top, not a scroll to the bottom.
     (overview_head, pota_slot, share_slot, followers_slot, highlights_slot, heard_head, chart_slot, maps_slot, reach_slot, open_head, conditions_slot, space_slot, signal_head,
      reports_slot, work, compare_slot, ref_slot) = (st.container() for _ in range(17))
     for slot, ident, title, note in ((overview_head, "sec-overview", "Session overview", "What happened: the park or summit, who worked you on more than one band, the highlights and how fast the contacts came in."),
@@ -1223,7 +1225,13 @@ def log_page():
     with pota_slot:         # a POTA log opens with how its park compares; the card is laid out above the rest and filled once the session chart is drawn
         park_cards = _pota_cards(counted, call)
     with share_slot:
-        with st.expander("Share this session: a picture and a short summary to post"):
+        st.html(lh.CSS + lh.section_heading_html("sec-share", "Share this session", "A short video of your session played back, for YouTube Shorts, Instagram Reels "
+                                                 "and other posts, or a picture and a summary to post. Both are made here from your log."))
+        video_tab, picture_tab = st.tabs(["🎬 Video", "🖼️ Picture and summary"])
+        with video_tab:
+            video_hold = st.empty()          # filled at the end, once the RBN spots have been read and the stations placed
+            video_hold.caption("The video appears here once the RBN spots have been read.")
+        with picture_tab:
             made = st.session_state.get("log_share")
             share_key = (digest, call, round(home[0], 3), round(home[1], 3), bool(park_cards))
             if not made or made["key"] != share_key:       # the picture and the text are made once for a log, not at every redraw
@@ -1251,9 +1259,6 @@ def log_page():
             st.caption("The summary, ready to copy (the copy button is at the top right of the box):")
             st.code(sc.share_text(facts), language=None)
             st.caption("Nothing here is saved or sent anywhere. The picture and the text are made on this page from your log.")
-        with st.expander("Share a video: your session played back, for YouTube Shorts, Reels and other posts"):
-            video_hold = st.empty()          # filled at the end, once the RBN spots have been read and the stations placed
-            video_hold.caption("The video appears here once the RBN spots have been read.")
     glance_slot.html(lh.CSS + _glance(park_cards, rep, None, skimmers, home, "", None))
     mode, zone = lc.condition_mode(log), _visitor_timezone()
     nearby = _nearby(digest, home, radius_km)          # the WSPR near you, fetched once for the session and shared by the band conditions and the comparison

@@ -131,9 +131,15 @@ _PAGE = r"""<!DOCTYPE html>
 <title>Replay video test</title>
 <style>
   :root { --bg: #05070d; --ink: #e8eefc; --muted: #8b97b5; --accent: #1E5BFF; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: system-ui, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
-  body { display: flex; flex-direction: column; }
-  #stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 6px 0; position: relative; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: system-ui, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  body { display: flex; flex-direction: column; height: 640px; }      /* the height is set to fit the window (fitFrame) */
+  #stage { flex: 1; min-height: 0; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 6px 0; position: relative; }
+  /* on a wide screen the buttons stand in a column beside a tall or square video, where there is room, instead of under it */
+  body.side { flex-direction: row; }
+  body.side #bar { width: 280px; flex: none; flex-direction: column; flex-wrap: nowrap; align-items: stretch; justify-content: center;
+                   border-top: none; border-left: 1px solid #1b2340; padding: 12px 16px; overflow-y: auto; }
+  body.side #bar label:not(.chk) { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  body.side #bar select, body.side #bar input:not([type=checkbox]) { width: 160px; box-sizing: border-box; }
   #guide { position: absolute; pointer-events: none; }
   #out { max-width: 100%; max-height: 100%; box-shadow: 0 0 0 1px #1b2340; background: #1c1f26; }
   #bar { min-height: 64px; display: flex; gap: 10px; align-items: center; justify-content: center;
@@ -154,8 +160,8 @@ _PAGE = r"""<!DOCTYPE html>
   <label>Length <select id="len"><option value="15">15 s</option><option value="20" selected>20 s</option><option value="30">30 s</option><option value="45">45 s</option><option value="60">60 s</option></select></label>
   <label>Shape <select id="shape"><option value="tall" selected>Tall 9:16 (Shorts, Reels)</option><option value="square">Square</option><option value="wide">Wide 16:9</option></select></label>
   <label>Antenna <input id="ant" value="" size="16" placeholder="optional, e.g. EFHW at 30 ft"></label>
-  <label><input type="checkbox" id="slow" checked> Slow down for DX</label>
-  <label title="Only on this screen: it is never in the saved video or picture"><input type="checkbox" id="guideOn"> Show where YouTube and Instagram put their buttons</label>
+  <label class="chk"><input type="checkbox" id="slow" checked> Slow down for DX</label>
+  <label class="chk" title="Only on this screen: it is never in the saved video or picture"><input type="checkbox" id="guideOn"> Show where YouTube and Instagram put their buttons</label>
   <button id="save">Save video</button>
   <button id="picQ">Save QSO map picture</button>
   <button id="picR">Save RBN map picture</button>
@@ -357,7 +363,23 @@ function setShape(name) {
     box = { cx: W / 2, cy: top + (H - top - bottom) / 2, w: W - 2 * side, h: H - top - bottom };
   }
   document.getElementById("guideOn").disabled = !tall;
-  cam = clampCam(planAt(0)); fitStage();
+  cam = clampCam(planAt(0)); fitFrame();
+}
+// The page sets its own height (the app's frame follows it): the whole video fits in the browser window, with the buttons beside it when
+// the frame is wide enough for that, or under it on a phone, where the video takes the width and the buttons follow.
+function fitFrame() {
+  if (!document.body) return;
+  const iw = document.documentElement.clientWidth || innerWidth;
+  let avail = 760;
+  try { avail = window.top.innerHeight - 150; } catch (e) {}       // less the app's header and the section's own heading
+  avail = Math.max(420, Math.min(1000, avail));
+  const side = iw >= 720 && W <= H;
+  document.body.classList.toggle("side", side);
+  const bar = document.getElementById("bar");
+  const h = side ? Math.max(Math.min(avail, (iw - 280) * H / W + 12), bar.scrollHeight)
+                 : Math.min(avail, iw * H / W + 12) + bar.offsetHeight;
+  document.body.style.height = Math.round(h) + "px";
+  fitStage();
 }
 function fitStage() {
   const st = document.getElementById("stage").getBoundingClientRect(), s = Math.min(st.width / W, st.height / H);
@@ -382,7 +404,8 @@ function drawGuide() {                 // only on screen, over the video: roughl
   zone(0, SAFE.b, SAFE.r, H, "Channel name, caption and music", W / 2 - 80 * U, SAFE.b + 60 * U, "center");
 }
 document.getElementById("guideOn").onchange = drawGuide;
-addEventListener("resize", fitStage);
+addEventListener("resize", fitFrame);
+try { window.top.addEventListener("resize", () => { try { fitFrame(); } catch (e) {} }); } catch (e) {}
 
 function tick(dt) {
   clock += dt;
