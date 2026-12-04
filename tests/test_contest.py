@@ -159,6 +159,32 @@ class AgainstTheTop(unittest.TestCase):
         self.assertIsNone(kc.class_signal(classes["Single Op LP"], self.field(), None, me))
         self.assertEqual(kc.class_signal(classes["Single Op QRP"], self.field(), self.mine())["compared"], 0)
 
+class ThePicture(unittest.TestCase):
+    def test_a_contest_log_makes_a_contest_picture_and_another_log_does_not(self):
+        import share_card as sc
+        log = TheLog().log()
+        run = kc.run_summary(log)
+        contest = {"name": "CWT", "run": run, "skimmers": 55, "standing": {"rank": 11, "entries": 173, "class": "Single Op LP"},
+                   "signal": {"compared": 34, "louder": 13, "weaker": 20, "even": 1}}
+        facts = sc.share_facts(log, lc.summary(log), lc.worked_summary(log), "K5OHY", contest=contest)
+        self.assertEqual(facts["title"], "CWT · 1900Z")
+        self.assertEqual(facts["subtitle"], "#11 of 173 Single Op LP · 3830")
+        self.assertEqual([label for _, label, _ in facts["numbers"]], ["QSOs", "run", "best 10 min", "RBN skimmers"])
+        self.assertEqual(facts["numbers"][1][0], f"{run['share']:.0%}")
+        self.assertIn("Louder than 20 of 34 in my class (same skimmers)", facts["lines"])
+        self.assertIn("CWT · 1900Z", sc.share_text(facts))
+        bare = sc.share_facts(log, lc.summary(log), lc.worked_summary(log), "K5OHY", contest=dict(contest, standing=None, signal=None))
+        self.assertEqual(bare["subtitle"], "7 QSOs · 7 stations")                  # no 3830 link pasted: no place, no signal line
+        self.assertFalse(any(x.startswith("Louder") for x in bare["lines"]))
+        plain = sc.share_facts(log, lc.summary(log), lc.worked_summary(log), "K5OHY")
+        self.assertEqual([label for _, label, _ in plain["numbers"]][0], "contacts")
+
+    def test_the_session_is_named_by_its_hour(self):
+        import share_card as sc
+        self.assertEqual(sc.contest_start(log_of(rec("W1AAA", "185930"), rec("W2AAA", "195900"))), "1900Z")
+        self.assertEqual(sc.contest_start(log_of(rec("W1AAA", "130010"))), "1300Z")
+
+
 
 if __name__ == "__main__":
     unittest.main()

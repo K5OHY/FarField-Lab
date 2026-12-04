@@ -28,6 +28,8 @@ from ui_common import BAND_COLORS, RBN_SNR_SCALE, WSPR_SNR_SCALE, snr_color, snr
 QUIET_MIN = 60          # My spots: a station heard again on a band within this many minutes keeps its path lit; only after a longer pause is a new
                         # path drawn (WSPR can be 18,000 spots a day). The counts still take every spot.
 MARGIN_MIN = 15         # RBN spots this many minutes before the first contact and after the last are played too (a CQ before the first answer)
+CUT_MIN = 3             # a log of several stretches (two days of an activation): the video minutes between one stretch and the next, whatever the
+                        # hours cut out between them; the clock then jumps to the next stretch's real time and a card says the date
 
 
 def busiest_stretch(log):
@@ -61,16 +63,42 @@ def _where_from(log):
     return "SOTA " + summits[0] if summits else ""
 
 
-def video_data(log, spots, places, skimmers, home, call, units="mi", grid="", antenna=""):
-    """What the video plays, as plain data for the page: the busiest stretch of the log, its contacts that could be placed (`places` is indexed by
-    callsign with lat, lon and source, as the contact maps use) and, when the stretch has CW contacts, the CW RBN spots of `spots` from MARGIN_MIN
-    minutes before its first contact to MARGIN_MIN after its last, at the skimmers that can be placed. Times are minutes from the start. None when no
-    contact can be placed."""
-    span = busiest_stretch(log)
-    if span is None:
+def stretch_labels(log):
+    """Each stretch of the log (a pause of some hours starts a new one), as it is named in the video's choice: '22 Nov 14:02–16:31 UTC · 48 QSOs'."""
+    out = []
+    for a, b in stretches(log):
+        n = int(((log["time"] >= a) & (log["time"] <= b)).sum())
+        end = f"{b:%H:%M}" if a.date() == b.date() else f"{b:%d %b %H:%M}"
+        out.append(f"{a:%d %b %H:%M}–{end} UTC · {n} QSO{'s' if n != 1 else ''}")
+    return out
+
+
+def _span_text(days):
+    """The dates a video covers: '3 Dec 2026', '2–3 Dec 2026', '30 Nov – 1 Dec 2026'."""
+    a, b = min(days), max(days)
+    if a == b:
+        return f"{a.day} {a:%b %Y}"
+    if (a.year, a.month) == (b.year, b.month):
+        return f"{a.day}–{b.day} {b:%b %Y}"
+    return f"{a.day} {a:%b} – {b.day} {b:%b %Y}" if a.year == b.year else f"{a.day} {a:%b %Y} – {b.day} {b:%b %Y}"
+
+
+def video_data(log, spots, places, skimmers, home, call, units="mi", grid="", antenna="", stretch=None):
+    """What the video plays, as plain data for the page: every stretch of the log (a pause of some hours starts a new one) played one after
+    another with the hours between them cut out, or only stretch number `stretch`; their contacts that could be placed (`places` is indexed by
+    callsign with lat, lon and source, as the contact maps use) and, when they have CW contacts, the CW RBN spots of `spots` from MARGIN_MIN
+    minutes before each stretch's first contact to MARGIN_MIN after its last, at the skimmers that can be placed. Times are minutes of the video
+    from the start; `segs` gives, for each stretch, the video minute it starts at and its real start in minutes after `start`, so the clock and the
+    night side show real time. None when no contact can be placed."""
+    parts = stretches(log)
+    if not parts:
         return None
-    first, last, _ = span
-    part = log[(log["time"] >= first) & (log["time"] <= last)]
+    if stretch is not None:
+        parts = [parts[stretch]]
+    inside = pd.Series(False, index=log.index)
+    for first, last in parts:
+        inside |= (log["time"] >= first) & (log["time"] <= last)
+    part = log[inside]
     modes = sorted({str(m).strip().upper() for m in part["mode"] if str(m).strip()})
     places = places[~places.index.duplicated()] if places is not None and len(places) else pd.DataFrame(columns=["lat", "lon", "source"])
 
@@ -79,11 +107,28 @@ def video_data(log, spots, places, skimmers, home, call, units="mi", grid="", an
     else:
         when = _naive(spots["time"])
         margin = pd.Timedelta(minutes=MARGIN_MIN)
-        keep = (when >= first - margin) & (when <= last + margin) & spots["snr"].notna()
+        near = pd.Series(False, index=spots.index)
+        for first, last in parts:
+            near |= ((when >= first - margin) & (when <= last + margin)).values
+        keep = near & spots["snr"].notna()
         if "tx_mode" in spots.columns:                         # a known other mode (RTTY) is left out; a spot with no mode is taken as CW
             keep &= spots["tx_mode"].astype(str).str.upper().eq("CW") | spots["tx_mode"].isna()
         sp, when = spots[keep.values], when[keep.values]
-    start = min([first] + ([when.min()] if len(when) else [])).floor("min")
+    # each stretch from its first contact (or an earlier CQ spotted) to its last contact (or a later spot); in the video they follow one another
+    # CUT_MIN minutes apart
+    bounds = []
+    for first, last in parts:
+        w = when[(when >= first - pd.Timedelta(minutes=MARGIN_MIN)) & (when <= last + pd.Timedelta(minutes=MARGIN_MIN))] if len(when) else when
+        bounds.append((min([first] + ([w.min()] if len(w) else [])).floor("min"), max([last] + ([w.max()] if len(w) else []))))
+    start = bounds[0][0]
+    segs, at = [], 0.0
+    for a, b in bounds:
+        segs.append([round(at, 2), round((a - start).total_seconds() / 60, 2)])
+        at += (b - a).total_seconds() / 60 + CUT_MIN
+
+    def vmin(t):
+        k = max(i for i, (a, _) in enumerate(bounds) if a <= t) if t >= bounds[0][0] else 0
+        return round(segs[k][0] + (t - bounds[k][0]).total_seconds() / 60, 2)
 
     rows, where, far = [], {}, {}
     for spotter, band, snr, t in zip(sp["spotter"], sp["band"], sp["snr"], when):
@@ -94,7 +139,7 @@ def video_data(log, spots, places, skimmers, home, call, units="mi", grid="", an
                 far[spotter] = round(distance_km(home, loc), 1)
         if where[spotter] is None:
             continue
-        rows.append([round((t - start).total_seconds() / 60, 2), spotter, band, int(round(float(snr)))])
+        rows.append([vmin(t), spotter, band, int(round(float(snr)))])
     rows.sort()
     skim = {c: p for c, p in where.items() if p is not None and any(r[1] == c for r in rows)}
 
@@ -108,7 +153,7 @@ def video_data(log, spots, places, skimmers, home, call, units="mi", grid="", an
         if not (math.isfinite(lat) and math.isfinite(lon)):
             continue
         far["Q:" + qcall] = round(distance_km(home, (lat, lon)), 1)
-        qsos.append([round((t - start).total_seconds() / 60, 2), qcall, band, round(lat, 3), round(lon, 3), 1 if p2p else 0,
+        qsos.append([vmin(t), qcall, band, round(lat, 3), round(lon, 3), 1 if p2p else 0,
                      country or _country(qcall), str(w.get("source", "") or ""), state or ""])
     qsos.sort()
     if not qsos:
@@ -117,7 +162,7 @@ def video_data(log, spots, places, skimmers, home, call, units="mi", grid="", an
     order = list(BAND_COLORS)
     bands = sorted({r[2] for r in rows} | {q[2] for q in qsos}, key=lambda b: order.index(b) if b in order else 99)
     lo, hi = (min(r[3] for r in rows), max(r[3] for r in rows)) if rows else (0, 0)
-    return {"call": call, "file": call.replace("/", "-") or "log", "ref": _where_from(log), "grid": grid or latlon_to_maidenhead(*home),
+    return {"call": call, "file": call.replace("/", "-") or "log", "ref": _where_from(log), "grid": grid or latlon_to_maidenhead(*home), "segs": segs, "dates": _span_text({t.date() for t in part["time"]}),
             "home": [round(float(home[0]), 4), round(float(home[1]), 4)], "start": start.strftime("%Y-%m-%dT%H:%M:00Z"), "modes": modes, "units": units,
             "antenna": antenna, "bands": bands, "colors": {b: glow_colour(BAND_COLORS.get(b, "#3388ff")) for b in bands},
             "places": skim, "countries": {c: _country(c.split("-")[0]) for c in skim}, "snrLow": lo,
@@ -282,6 +327,11 @@ function timing(len) {
 const rad = Math.PI / 180;
 const [HLAT, HLNG] = D.home;
 const START = Date.parse(D.start);
+// A log of several stretches plays them one after another with the hours between cut out: SEGS gives, for each, the video minute it starts at
+// and its real start (minutes after START), so the clock and the night side keep real time; DATES names the days the video covers.
+const SEGS = D.segs || [[0, 0]];
+const segAt = m => { let k = 0; while (k + 1 < SEGS.length && SEGS[k + 1][0] <= m) k++; return k; };
+const realMs = m => { const k = segAt(m); return START + (m - SEGS[k][0] + SEGS[k][1]) * 60000; };
 const NICE = { "Fed. Rep. of Germany": "Germany" };
 // Each station you worked is a place of its own ("Q:" + call), beside the skimmers, so the paths, distances and the camera cover both.
 const isQ = c => c.startsWith("Q:"), name = c => isQ(c) ? c.slice(2) : c;
@@ -411,7 +461,7 @@ function sun(ms) {
   return { lat: dec / rad, lng: ((ra - gmst) % 360 + 540) % 360 - 180, dec };
 }
 function night() {
-  const s = sun(START + minute * 60000), dec = Math.abs(s.dec) < 0.002 ? 0.002 : s.dec, edge = [];
+  const s = sun(realMs(minute)), dec = Math.abs(s.dec) < 0.002 ? 0.002 : s.dec, edge = [];
   for (let x = cam.lng - 400; x <= cam.lng + 400; x += 2) edge.push(scr(Math.max(-85, Math.min(85, Math.atan(-Math.cos((x - s.lng) * rad) / Math.tan(dec)) / rad)), x));
   const side = (pole, colour) => {
     ctx.beginPath(); edge.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p));
@@ -432,8 +482,9 @@ function night() {
 // ---- the play state ----
 const out = document.getElementById("out"), ctx = out.getContext("2d");
 let len = 20, playing = false, recorder = null, phase = "idle", phaseT = 0, minute = 0, speed = 1, clock = 0, lastT = null;
-let queued = [], next, paths, heard, worked, ppSeen, bandCount, qCount, lastSeen, moment, lastMomentAt, callouts;
+let queued = [], next, paths, heard, worked, ppSeen, bandCount, qCount, lastSeen, moment, lastMomentAt, callouts, seg = 0, jumpAt = null;
 function reset() {
+  seg = 0; jumpAt = null;
   next = 0; paths = new Map(); heard = new Map(); worked = new Map(); ppSeen = new Set(); qCount = 0;
   bandCount = Object.fromEntries(BANDS.map(b => [b, 0])); lastSeen = {};
   moment = null; queued = []; lastMomentAt = -99; callouts = []; minute = 0; speed = 1;
@@ -509,6 +560,12 @@ function tick(dt) {
   if (phase === "play") {
     minute = Math.min(LAST, minute + dt * speed * LAST / len);
     if (minute >= LAST && !moment) { phase = "outro"; phaseT = clock; }
+    const now = segAt(minute);
+    if (now > seg) {              // the next stretch (the next day): the last one's paths go, and a card says the new date and time
+      for (const p of paths.values()) { p.last = -1e9; p.until = -1e9; }
+      callouts = []; moment = null; queued = [];          // and its labels: the card has the middle of the map to itself
+      seg = now; jumpAt = clock;
+    }
   }
   if (phase === "outro" && clock - phaseT > OUTRO && playing) finish();
 
@@ -616,8 +673,9 @@ function text(str, x, y, size, color, weight = 600, align = "left", alpha = 1) {
   ctx.globalAlpha = alpha; ctx.font = `${weight} ${size * U}px ${FONT}`; ctx.fillStyle = color; ctx.textAlign = align;
   ctx.shadowColor = "rgba(0,0,0,.9)"; ctx.shadowBlur = 12 * U; ctx.fillText(str, x, y); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
 }
-function hhmm(m) { return new Date(START + m * 60000).toISOString().slice(11, 16); }
-const DAY = new Date(START).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+function hhmm(m) { return new Date(realMs(m)).toISOString().slice(11, 16); }
+const dayAt = m => new Date(realMs(m)).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const DAY = D.dates || dayAt(0);
 const ease = x => 1 - (1 - x) ** 3;
 
 function pathLine(p, g) {
@@ -771,7 +829,7 @@ function drawTitles() {
   text(ref ? `${ref} · ${D.grid}` : D.grid, m, T + m + 112 * U, 32, "#ffd23c", 700, "left", titleA);
   let y = T + m + 152 * U;
   if (ant) { text(ant, m, y, 28, "#ffffff", 600, "left", titleA); y += 38 * U; }
-  text([DAY, MODES, MODE === "qso" ? "contacts from my log" : WSPR ? "" : "Reverse Beacon Network"].filter(Boolean).join(" · "), m, y, 24, "#b8c4e4", 500, "left", titleA);
+  text([SEGS.length > 1 ? dayAt(minute) : DAY, MODES, MODE === "qso" ? "contacts from my log" : WSPR ? "" : "Reverse Beacon Network"].filter(Boolean).join(" · "), m, y, 24, "#b8c4e4", 500, "left", titleA);
   if (tall) {                       // the name and the map credit, where the apps' caption cannot cover them
     text("FarField Lab", m, y + 36 * U, 22, "#ffffff", 700, "left", 0.8 * titleA);
     ctx.font = `700 ${22 * U}px ${FONT}`;
@@ -785,6 +843,13 @@ function drawTitles() {
   const bw = 260 * U, by = T + m + 116 * U;
   ctx.globalAlpha = fade; ctx.fillStyle = "rgba(255,255,255,.2)"; ctx.fillRect(cx - bw, by, bw, 5 * U);
   ctx.fillStyle = "#ffd23c"; ctx.fillRect(cx - bw, by, bw * minute / LAST, 5 * U); ctx.globalAlpha = 1;
+  if (jumpAt !== null && clock - jumpAt < 2.2) {          // the card at a cut: the new date and time, in the middle of the map
+    const a = Math.min(1, (clock - jumpAt) / 0.25) * Math.min(1, (2.2 - (clock - jumpAt)) / 0.5);
+    ctx.globalAlpha = 0.75 * a; ctx.fillStyle = "rgba(5,7,13,1)";
+    ctx.fillRect(W / 2 - 300 * U, box.cy - 62 * U, 600 * U, 112 * U); ctx.globalAlpha = 1;
+    text(`⏭  ${dayAt(SEGS[seg][0])}`, W / 2, box.cy - 6 * U, 46, "#ffffff", 800, "center", a);
+    text(`${hhmm(SEGS[seg][0])} UTC · the hours between are cut`, W / 2, box.cy + 32 * U, 22, "#b8c4e4", 600, "center", a);
+  }
   // the counter: contacts (and how many with another park), or skimmers (and how many spots)
   if (MODE === "qso") {
     text(`${qCount} QSOs`, cx, by + 46 * U, 38, "#ffffff", 800, "right", fade);

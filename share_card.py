@@ -145,17 +145,39 @@ def card_numbers(facts):
     return out
 
 
-def share_facts(log, summary, worked, call, cards=None, rep=None, places=None, home=None):
+def contest_start(log):
+    """The session a contest log is from, as its start hour in UTC ("1900Z"): the first contact's time to the nearest hour (a CWT starts on the hour)."""
+    return f"{log['time'].min().round('h'):%H%M}Z"
+
+
+def share_facts(log, summary, worked, call, cards=None, rep=None, places=None, home=None, contest=None):
     """What goes on the picture and into the text: the callsign and dates, a title and subtitle (the park headline for a POTA log), four numbers,
     up to three plain lines (the standing at the park, the DX countries, who followed across bands) and, with `places` (lc.contact_places) and
-    `home`, the map of where the contacts were."""
+    `home`, the map of where the contacts were. With `contest` ({'name', 'run' (log_contest.run_summary or None), 'skimmers', 'standing'
+    ({'rank', 'entries', 'class'} from 3830, or None) and 'signal' (log_contest.class_signal for your class, or None)}) it is a contest result:
+    the contest and its session as the title, your place in your class, QSOs, run share, best 10 minutes and skimmers, the rate calling vs hunting and
+    your signal against your class."""
     contacts = int(summary["contacts"])
     numbers = [(f"{contacts:,}", "contacts", BLUE), (f"{worked['n_entities']:,}", "DXCC entities", TEAL), (f"{len(summary['bands'])}", "bands", AMBER)]
     numbers.append((f"{len(worked['states'])}", "US states", GREEN) if worked["has_us"] else (f"{len(worked['continents'])}", "continents", GREEN))
     title = subtitle = ""
     lines = []
     head = lc.pota_headline(cards[0]) if cards else None
-    if head:
+    if contest:
+        title = f"{contest['name']} · {contest_start(log)}"
+        standing, run, sig = contest.get("standing"), contest.get("run"), contest.get("signal")
+        subtitle = (f"#{standing['rank']} of {standing['entries']} {standing['class']} · 3830" if standing
+                    else f"{contacts:,} QSOs · {summary['stations']:,} stations")
+        if run is not None:
+            numbers = [(f"{contacts:,}", "QSOs", BLUE), (f"{run['share']:.0%}", "run", TEAL), (f"{run['best']}", "best 10 min", AMBER)]
+            if run["calling"] is not None and run["hunting"] is not None:
+                lines.append(f"Calling CQ ~{run['calling']:.0f} / 10 min · hunting ~{run['hunting']:.0f}")
+        else:
+            numbers = [(f"{contacts:,}", "QSOs", BLUE)] + numbers[1:3]
+        numbers.append((f"{contest.get('skimmers') or 0}", "RBN skimmers", GREEN))
+        if sig and sig.get("compared"):
+            lines.append(f"Louder than {sig['weaker']} of {sig['compared']} in my class (same skimmers)")
+    elif head:
         title, subtitle = head["title"], head["line"]
         if head["standing"]:
             lines.append(head["standing"])
@@ -168,7 +190,7 @@ def share_facts(log, summary, worked, call, cards=None, rep=None, places=None, h
     if len(away):
         names = list(away["name"])
         lines.append("DX: " + (", ".join(names[:3]) + (f" and {len(names) - 3} more countries." if len(names) > 3 else ".")))
-    if rep is not None and len(rep):
+    if rep is not None and len(rep) and not contest:
         top = rep.iloc[0]
         lines.append(f"{len(rep):,} stations worked on 2 or more bands, {rep.index[0]} on {int(top['k'])}.")
     counts = log["band"].value_counts()

@@ -72,8 +72,33 @@ class VideoData(unittest.TestCase):
         log = log_of(rec("W3AAA", "0100", day="20261202"), rec("W3AAA", "1400"), rec("DL1AAA", "1410", band="15m"), rec("JA1AAA", "1430"))
         first, last, parts = sv.busiest_stretch(log)
         self.assertEqual((first, last, parts), (pd.Timestamp("2026-12-03 14:00"), pd.Timestamp("2026-12-03 14:30"), 2))
-        d = sv.video_data(log, None, PLACES, SKIMMERS, HOME, "K5OHY", units="km", grid="DM92")
+        d = sv.video_data(log, None, PLACES, SKIMMERS, HOME, "K5OHY", units="km", grid="DM92", stretch=1)
         self.assertEqual(([q[1] for q in d["qsos"]], d["units"], d["grid"], d["ref"]), (["W3AAA", "DL1AAA", "JA1AAA"], "km", "DM92", ""))
+        self.assertEqual((d["segs"], d["dates"]), ([[0, 0]], "3 Dec 2026"))
+
+    def test_two_days_play_one_after_the_other_with_the_hours_between_cut(self):
+        log = log_of(rec("W3AAA", "2300", day="20261202"), rec("DL1AAA", "2330", day="20261202", band="15m"),
+                     rec("W3AAA", "1400"), rec("JA1AAA", "1430"))
+        self.assertEqual(sv.stretch_labels(log), ["02 Dec 23:00–23:30 UTC · 2 QSOs", "03 Dec 14:00–14:30 UTC · 2 QSOs"])
+        d = sv.video_data(log, self.spots(), PLACES, SKIMMERS, HOME, "K5OHY")
+        self.assertEqual([q[1] for q in d["qsos"]], ["W3AAA", "DL1AAA", "W3AAA", "JA1AAA"])
+        self.assertEqual(d["start"], "2026-12-02T23:00:00Z")
+        # day 1 is 23:00–23:30 (30 min), then CUT_MIN; day 2 starts at 13:50 (a CQ spotted before the first contact), 14h50m after the start
+        self.assertEqual(d["segs"], [[0, 0], [30 + sv.CUT_MIN, 890]])
+        self.assertEqual([q[0] for q in d["qsos"]], [0, 30, 33 + 10, 33 + 40])
+        self.assertEqual(d["spots"][0][:2], [33, "DL1SKM"])                    # the 13:50 CQ opens day 2
+        self.assertEqual(d["dates"], "2–3 Dec 2026")
+        one = sv.video_data(log, self.spots(), PLACES, SKIMMERS, HOME, "K5OHY", stretch=0)
+        self.assertEqual(([q[1] for q in one["qsos"]], one["spots"], one["dates"]), (["W3AAA", "DL1AAA"], [], "2 Dec 2026"))
+        page = sv.video_page(d)
+        self.assertIn("const realMs", page)                                    # the clock and the night side keep real time through the cut
+        self.assertIn("the hours between are cut", page)
+
+    def test_the_dates_a_video_covers(self):
+        import datetime as dt
+        day = dt.date
+        self.assertEqual(sv._span_text({day(2026, 11, 30), day(2026, 12, 1)}), "30 Nov – 1 Dec 2026")
+        self.assertEqual(sv._span_text({day(2026, 12, 31), day(2027, 1, 1)}), "31 Dec 2026 – 1 Jan 2027")
 
     def test_the_page_carries_the_data(self):
         d = sv.video_data(self.log(), self.spots(), PLACES, SKIMMERS, HOME, "K5OHY")

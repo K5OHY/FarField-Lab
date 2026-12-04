@@ -172,6 +172,15 @@ class ThePlacement(unittest.TestCase):
         log.attrs["call_places"] = {"JA1ABC": {"lat": 10.0, "lon": 10.0, "source": "area", "where": ""}}
         self.assertEqual(lc.contact_places(log, HOME).iloc[0]["c_source"], "grid")
 
+    def test_the_place_the_maps_looked_up_is_used_before_a_state_or_a_country(self):
+        log = log_of(rec("W1STATE", state="PA"), rec("W2NONE", "2011"), rec("W3GRID", "2012", gridsquare="FN20"))
+        found = {"W1STATE": (40.5, -75.0), "W2NONE": (42.5, -71.0), "W3GRID": (10.0, 10.0)}
+        rows = lc.contact_places(log, HOME, looked_up=found).set_index("call")
+        self.assertEqual(list(rows["c_source"]), ["lookup", "lookup", "grid"])          # a grid in the log still wins
+        self.assertEqual((rows.loc["W2NONE", "c_lat"], rows.loc["W2NONE", "c_lon"]), (42.5, -71.0))
+        self.assertFalse(rows.loc["W1STATE", "c_approx"])
+        self.assertEqual(list(lc.contact_places(log, HOME).set_index("call")["c_source"]), ["state", "country", "grid"])     # without it, as before
+
     def test_a_home_is_shown_only_as_the_centre_of_its_four_character_grid(self):
         log = log_of(rec("JA1ABC"))
         log.attrs["call_places"] = {"JA1ABC": {"lat": 34.7, "lon": 135.5, "source": "home", "where": "PM74QR"}}

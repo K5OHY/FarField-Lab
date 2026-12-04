@@ -919,16 +919,21 @@ def _maps_section(log, result, spots, locs, home, label, who, tiles, units, dige
 RUN_COLOUR, SP_COLOUR, SKIM_COLOUR = "#1f77b4", "#ff7f0e", "#2ca02c"
 
 
-def _contest_head(log, name):
-    """The contest's own line under its heading: what the log alone says (run share, best 10 minutes, rate calling vs hunting)."""
+def _contest_tiles(log, heard, found):
+    """The Session overview of a contest log, as a row of tiles: QSOs and the run share, the best 10 minutes and the rate calling vs hunting, the
+    skimmers that heard you calling CQ (once the RBN spots are read: `heard`) and your place in your class (once the 3830 link is pasted: `found`,
+    what _contest_compare returns)."""
     s = kc.run_summary(log)
-    if s is None:
-        st.caption(f"{len(log)} QSOs · no run/S&P marks in this log (N1MM writes them) → no run chart")
-        return
-    parts = [f"{len(log)} QSOs · {s['share']:.0%} run · best 10 min {s['best']}"]
-    if s["calling"] is not None and s["hunting"] is not None:
-        parts.append(f"calling ~{s['calling']:.0f} / 10 min · hunting ~{s['hunting']:.0f}")
-    st.caption(" · ".join(parts))
+    tiles = [lh._tile(f"{len(log):,}", "--b", "QSOs", f"{s['share']:.0%} run" if s else "no run/S&P marks in the log")]
+    if s:
+        rate = (f"calling ~{s['calling']:.0f} · hunting ~{s['hunting']:.0f} / 10 min" if s["calling"] is not None and s["hunting"] is not None else "")
+        tiles.append(lh._tile(s["best"], "--t", "best 10 min", rate))
+    if heard is not None:
+        tiles.append(lh._tile(lreach.reporter_count(heard), "--a", "RBN skimmers", "heard you calling CQ"))
+    standing = (found or {}).get("standing")
+    tiles.append(lh._tile(f"#{standing['rank']}", "--g", "place in class", _html_escape(standing["class"]) + " · 3830 claimed", f" of {standing['entries']}")
+                 if standing else lh._tile("–", "--g", "place in class", "paste the 3830 link ↑"))
+    return '<div class="lc"><div class="lc-tiles">' + "".join(tiles) + "</div></div>"
 
 
 def _contest_chart(log, heard):
@@ -1052,6 +1057,10 @@ def _contest_compare(log, call, heard, days, digest):
             c, you, mid = gap
             st.info(f"🌍 Your gap is {kc.CONTINENTS[c]}: {you} skimmers there vs ~{mid:.0f} for the top {kc.TOP_N} of your class", icon=None)
     st.caption(" · ".join(notes))
+    if me is None:
+        return None
+    mine_sig = sig if pick == mine else kc.class_signal(classes[mine], field, mine_spots, me)
+    return {"standing": {"rank": int(me["rank"]), "entries": len(classes[mine]), "class": mine}, "signal": mine_sig}
 
 
 def _video_section(log, spots, skimmers, home, call, grid, digest, units):
@@ -1060,21 +1069,69 @@ def _video_section(log, spots, skimmers, home, call, grid, digest, units):
     contact maps, looked up once for the log."""
     rows = list(log.drop_duplicates("call")[["call", "state", "country"]].itertuples(index=False, name=None))
     places = _places_for(rows, digest, skimmers, _log_grids(log), log.attrs.get("call_places"), _ref_grids(log))
-    key = ("share_video", call, round(home[0], 3), round(home[1], 3), grid, units, len(spots), len(places))
+    labels = sv.stretch_labels(log)
+    pick = None
+    if len(labels) > 1:            # two days (or two outings): all of them with the hours between cut out, or one
+        name = lambda o: f"All {len(labels)} · gaps cut" if o == "all" else labels[o]
+        options, key = ["all"] + list(range(len(labels))), f"log_video_part_{digest[:10]}"
+        choice = (st.segmented_control("Play", options, default="all", key=key, format_func=name) if len(labels) <= 3      # a long log of many outings: a list
+                  else st.selectbox("Play", options, key=key, format_func=name)) or "all"
+        pick = None if choice == "all" else choice
+    key = ("share_video", call, round(home[0], 3), round(home[1], 3), grid, units, len(spots), len(places), pick)
 
     def make():
-        data = sv.video_data(log, spots, places, skimmers, home, call, units, grid)
+        data = sv.video_data(log, spots, places, skimmers, home, call, units, grid, stretch=pick)
         return None if data is None else (sv.video_page(data), bool(data["spots"]))
     made = _kept(digest, key, make)
     if made is None:
         st.caption("None of the stations in this log could be placed on a map, so there is no video.")
-        return
+        return places
     page, has_rbn = made
-    first, last, parts = sv.busiest_stretch(log)
     st.iframe(page, height="content")          # the page sizes itself to fit the browser window (share_video.fitFrame); how to use it is under it
     st.caption("Contacts or RBN → **Play** or **Save video** (keep the window in front while it records) · made in your browser"
                + ("" if has_rbn else " · no CW spots → no RBN video")
-               + (f" · busiest of {parts} stretches: {first:%d %b %H:%M}–{last:%H:%M} UTC" if parts > 1 else ""))
+               + (f" · {len(labels)} stretches → the clock jumps over the hours between" if len(labels) > 1 and pick is None else ""))
+    return places
+
+
+def _picture_section(log, summary, worked, call, park_cards, rep, places, home, digest, contest):
+    """The picture and the summary to post (share_card.py): made once for a log, from `places` (lc.contact_places, with the places the contact maps
+    looked up) and, for a contest log, `contest` (what share_card.share_facts takes)."""
+    made = st.session_state.get("log_share")
+    share_key = (digest, call, round(home[0], 3), round(home[1], 3), bool(park_cards), int((places["c_source"] == "lookup").sum()), repr(contest))
+    if not made or made["key"] != share_key:       # the picture and the text are made once for a log, not at every redraw
+        facts = sc.share_facts(log, summary, worked, call, park_cards, rep, places, home, contest)
+        made = {"key": share_key, "facts": facts, "png": {}}
+        st.session_state["log_share"] = made
+    facts = made["facts"]
+    shape = st.segmented_control("Shape", list(sc.FORMATS), default=sc.DEFAULT_FORMAT, key="log_share_format",
+                                 format_func=lambda k: sc.FORMATS[k]["label"],
+                                 help="Each shape is drawn for where you will post it, not cropped from another: landscape for X, Facebook and LinkedIn; square or "
+                                      "portrait (4:5) for an Instagram or Facebook post; story (9:16) for an Instagram or TikTok story, with the text kept clear of "
+                                      "the top and bottom where those apps put their buttons.") or sc.DEFAULT_FORMAT
+    spec = sc.FORMATS[shape]
+    if shape not in made["png"]:                    # each shape is drawn once, the first time it is asked for, and not again at every click
+        made["png"][shape] = sc.share_png(facts, shape)
+    picture = made["png"][shape]
+    st.image(picture, width="stretch" if shape == sc.DEFAULT_FORMAT else 480)
+    pixels = f"{round(spec['size'][0] * sc.DPI)} \u00d7 {round(spec['size'][1] * sc.DPI)}"
+    st.caption(f"{spec['label']}, {pixels}: for {spec['where']}.")
+    stem = f"{call or 'log'}-session-{shape}".replace("/", "-")
+    c1, c2 = st.columns(2)
+    c1.download_button("Download PNG", picture, file_name=f"{stem}.png", mime="image/png", icon=":material/download:")
+    c2.download_button("Download JPG (smaller)", lambda: sc.share_jpg(facts, shape), file_name=f"{stem}.jpg", mime="image/jpeg", icon=":material/download:",
+                       help="The same picture as a JPEG: a smaller file, and what Instagram keeps whichever it is given. Made when you click.")
+    st.caption("The summary, ready to copy (the copy button is at the top right of the box):")
+    st.code(sc.share_text(facts), language=None)
+    st.caption("Nothing here is saved or sent anywhere. The picture and the text are made on this page from your log.")
+
+
+def _looked_up(places):
+    """The stations the contact maps placed by an exact lookup (the centre of their grid square), as {call: (lat, lon)}, for lc.contact_places."""
+    if places is None or not len(places):
+        return {}
+    d = places[places["level"] == "grid"]
+    return {str(c): (float(r["lat"]), float(r["lon"])) for c, r in d.iterrows()}
 
 
 def _glance(park_cards, rep, spots, skimmers, home, headline, result):
@@ -1299,14 +1356,16 @@ def log_page():
     if contest:
         with contest_slot:
             st.html(lh.CSS + lh.section_heading_html("sec-contest", f"🏁 Contest · {contest}"))
-            _contest_head(log, contest)
             contest_chart = st.empty()
             contest_chart.caption("The run chart appears once the RBN spots have been read.")
             contest_compare = st.container()
+    has_overview = bool(contest) or bool(lc.pota_refs(counted)) or bool(lc.sota_refs(counted))
     for slot, ident, title in ((overview_head, "sec-overview", "Session overview"),
                                (heard_head, "sec-heard", "Who heard you" if not cw.empty else "Your session and who you worked"),
                                (open_head, "sec-reach", "Openings and reach"),
                                (signal_head, "sec-signals", "Signal comparison")):
+        if ident == "sec-overview" and not has_overview:        # nothing under it (not a POTA, SOTA or contest log): no empty heading
+            continue
         with slot:
             st.html(lh.CSS + lh.section_heading_html(ident, title))
     home_cont = _home_continent(call)
@@ -1330,14 +1389,14 @@ def log_page():
             if still:
                 st.html(lh.CSS + still)
     with highlights_slot:
-        def highlights():
-            hl_places = _kept(digest, ("places", tuple(home)), lambda: lc.contact_places(log, home))
+        def highlights(hl_places):
             hl_first, hl_far = hl.first_by_continent(hl_places, home_cont), hl.farthest_by_band(hl_places)
             dated = log["time"].dt.date.nunique() > 1                 # a log over more than one UTC day: a time of day comes twice, so it carries its date
             return lh.highlights_html(hl_first, hl_far, hl.highlight_lines(hl_first, hl_far, hl.repeat_contacts(log), dated), dated)
-        hl_html = _kept(digest, ("highlights", tuple(home), home_cont), highlights)
+        hl_hold = st.empty()           # redrawn at the end with the places the contact maps looked up
+        hl_html = _kept(digest, ("highlights", tuple(home), home_cont), lambda: highlights(_kept(digest, ("places", tuple(home)), lambda: lc.contact_places(log, home))))
         if hl_html:
-            st.html(lh.CSS + hl_html)
+            hl_hold.html(lh.CSS + hl_html)
         rate = _kept(digest, "rate_charts", lambda: hl.rate_charts(counted, BAND_COLORS))       # without dupes, as the tiles count
         if rate is not None:
             st.markdown("#### How fast the contacts came in")
@@ -1360,6 +1419,9 @@ def log_page():
     chart.html(_session_chart(digest, log, early))
     speed_hold = chart_slot.empty()        # one line on how fast you sent, under the session chart, once the RBN spots have been read
     with pota_slot:         # a POTA log opens with how its park compares; the card is laid out above the rest and filled once the session chart is drawn
+        overview_hold = st.empty()
+        if contest:
+            overview_hold.html(lh.CSS + _contest_tiles(log, None, None))
         park_cards = _pota_cards(counted, call)
     with share_slot:
         st.html(lh.CSS + lh.section_heading_html("sec-share", "Share this session", "Video for YouTube Shorts / Instagram Reels · picture + summary to post"))
@@ -1368,33 +1430,8 @@ def log_page():
             video_hold = st.empty()          # filled at the end, once the RBN spots have been read and the stations placed
             video_hold.caption("The video appears here once the RBN spots have been read.")
         with picture_tab:
-            made = st.session_state.get("log_share")
-            share_key = (digest, call, round(home[0], 3), round(home[1], 3), bool(park_cards))
-            if not made or made["key"] != share_key:       # the picture and the text are made once for a log, not at every redraw
-                facts = sc.share_facts(log, summary, worked, call, park_cards, rep, _kept(digest, ("places", tuple(home)), lambda: lc.contact_places(log, home)), home)
-                made = {"key": share_key, "facts": facts, "png": {}}
-                st.session_state["log_share"] = made
-            facts = made["facts"]
-            shape = st.segmented_control("Shape", list(sc.FORMATS), default=sc.DEFAULT_FORMAT, key="log_share_format",
-                                         format_func=lambda k: sc.FORMATS[k]["label"],
-                                         help="Each shape is drawn for where you will post it, not cropped from another: landscape for X, Facebook and LinkedIn; square or "
-                                              "portrait (4:5) for an Instagram or Facebook post; story (9:16) for an Instagram or TikTok story, with the text kept clear of "
-                                              "the top and bottom where those apps put their buttons.") or sc.DEFAULT_FORMAT
-            spec = sc.FORMATS[shape]
-            if shape not in made["png"]:                    # each shape is drawn once, the first time it is asked for, and not again at every click
-                made["png"][shape] = sc.share_png(facts, shape)
-            picture = made["png"][shape]
-            st.image(picture, width="stretch" if shape == sc.DEFAULT_FORMAT else 480)
-            pixels = f"{round(spec['size'][0] * sc.DPI)} \u00d7 {round(spec['size'][1] * sc.DPI)}"
-            st.caption(f"{spec['label']}, {pixels}: for {spec['where']}.")
-            stem = f"{call or 'log'}-session-{shape}".replace("/", "-")
-            c1, c2 = st.columns(2)
-            c1.download_button("Download PNG", picture, file_name=f"{stem}.png", mime="image/png", icon=":material/download:")
-            c2.download_button("Download JPG (smaller)", lambda: sc.share_jpg(facts, shape), file_name=f"{stem}.jpg", mime="image/jpeg", icon=":material/download:",
-                               help="The same picture as a JPEG: a smaller file, and what Instagram keeps whichever it is given. Made when you click.")
-            st.caption("The summary, ready to copy (the copy button is at the top right of the box):")
-            st.code(sc.share_text(facts), language=None)
-            st.caption("Nothing here is saved or sent anywhere. The picture and the text are made on this page from your log.")
+            picture_hold = st.empty()        # filled at the end, once the stations are placed as on the contact maps
+            picture_hold.caption("The picture appears here once your contacts are placed on the map.")
     glance_slot.html(lh.CSS + _glance(park_cards, rep, None, skimmers, home, "", None))
     mode, zone = lc.condition_mode(log), _visitor_timezone()
     nearby = _nearby(digest, home, radius_km)          # the WSPR near you, fetched once for the session and shared by the band conditions and the comparison
@@ -1451,7 +1488,8 @@ def log_page():
         with contest_chart.container():
             _contest_chart(log, heard if len(spots) else None)
         with contest_compare:
-            _contest_compare(log, call, heard if len(spots) else None, [d for d in days if d not in unread], digest)
+            standing = _contest_compare(log, call, heard if len(spots) else None, [d for d in days if d not in unread], digest)
+        overview_hold.html(lh.CSS + _contest_tiles(log, heard if len(spots) else None, standing))
     reach_hold = reach_slot.empty()            # "Where RBN heard you": drawn once the skimmers that were listening have been counted
     if not cw.empty and len(unread) < len(days):
         reach_hold.caption("Counting the skimmers that were reporting while you were on each band…")
@@ -1493,7 +1531,19 @@ def log_page():
     with maps_hold.container():
         _maps_section(log, result, spots, skimmers, home, label, call, tiles, units, digest, lc.spots_link(call, grid, log))
     with video_hold.container():
-        _video_section(log, spots, skimmers, home, call, grid, digest, units)
+        placed = _video_section(log, spots, skimmers, home, call, grid, digest, units)
+    found = _looked_up(placed)
+    best_places = _kept(digest, ("places", tuple(home), len(found)), lambda: lc.contact_places(log, home, looked_up=found))
+    if found:                  # the highlights again, from the same places as the contact maps
+        hl_html = _kept(digest, ("highlights", tuple(home), home_cont, len(found)), lambda: highlights(best_places))
+        if hl_html:
+            hl_hold.html(lh.CSS + hl_html)
+    contest_facts = None
+    if contest:
+        contest_facts = {"name": contest, "run": kc.run_summary(log), "skimmers": lreach.reporter_count(heard) if len(spots) else 0,
+                         "standing": (standing or {}).get("standing"), "signal": (standing or {}).get("signal")}
+    with picture_hold.container():
+        _picture_section(log, summary, worked, call, park_cards, rep, best_places, home, digest, contest_facts)
     glance_slot.html(lh.CSS + _glance(park_cards, rep, heard, skimmers, home, headline, result))
     if result is None:
         return

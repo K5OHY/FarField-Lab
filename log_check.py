@@ -1237,7 +1237,7 @@ def coverage_table(grid):
         "What it can say": d["state"].tolist()}, columns=COVERAGE_COLUMNS)
 
 
-PRECISE_SOURCES = ("grid", "coords", "park", "summit", "home")      # a contact placed by one of these is at a known place (a station's HamQTH home is its own 4 character grid); a call area, a state or a country is only a centre, which can be hundreds of km away
+PRECISE_SOURCES = ("grid", "coords", "park", "summit", "home", "lookup")      # a contact placed by one of these is at a known place (a station's HamQTH home is its own 4 character grid); a call area, a state or a country is only a centre, which can be hundreds of km away
 AREA_SECTOR_MIN_KM = 2500                          # a call area (Kinki, a Brazilian state) is a region's centre, off by a few hundred km: far enough away that is too little to change the sector it is in
 ROUGH_MARGIN_KM = 1500                             # a centre placed farther than this beyond the farthest known place is certainly farther (a small country's centre is wrong by far less)
 
@@ -1362,11 +1362,12 @@ def _reference_point(pota_cell, sota_cell, ref_places):
     return None, ""
 
 
-def contact_places(log, home, ref_places=None):
+def contact_places(log, home, ref_places=None, looked_up=None):
     """Where each contact was, as columns added to the log. The place comes from the contact's own grid square when the log gives a valid one
     (the 6 character grid when there is one), read for each contact, so a station that moved is placed where it was each time; failing that, for a contact with another
     park or summit, from that park or summit's own place (`ref_places`, or the log's `attrs['ref_places']`, {reference: (lat, lon)}); failing that
-    the centre of its state (North America), then the centre of its country by its callsign. `c_source` says which ('grid', 'coords' (the station's own LAT and LON in the log), 'park', 'summit', 'home' (a station
+    the place the contact maps looked it up at (`looked_up`, {call: (lat, lon)}: its registered home, the centre of its grid square), failing that
+    the centre of its state (North America), then the centre of its country by its callsign. `c_source` says which ('grid', 'coords' (the station's own LAT and LON in the log), 'park', 'summit', 'lookup', 'home' (a station
     outside North America placed by its HamQTH callbook home, from `attrs['call_places']`), 'area' (the same, by its call area), 'state', 'country' or '' when it could not be placed), `c_approx` is True for the last two, `c_km` and `c_bearing` are the distance and the bearing from
     `home` to the place, `sector` is the compass sector of that bearing and `continent` comes from the log's CONT field, else from the callsign.
     `sector_whole` is the sector the contact can be counted in: the sector of its grid, park or summit, or, for a contact placed only by its state, the sector
@@ -1389,6 +1390,8 @@ def contact_places(log, home, ref_places=None):
         if point is None and ref_places:
             point, source = _reference_point(pota_cell, sota_cell, ref_places)
             point = point or None
+        if point is None and looked_up and call in looked_up:          # the place the contact maps found for it, so the picture and the highlights agree with them
+            point, source = looked_up[call], "lookup"
         guess = country_location(call)
         if point is None and call in call_places:            # a station outside North America with no grid in the log: its HamQTH home, else its call area
             found_at = call_places[call]
