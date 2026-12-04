@@ -15,13 +15,13 @@ TWILIGHT_DEG = -6.0         # below this it is night; between the two it is twil
 RUN_GAP_MIN = 30            # a pause this long ends a stretch of activity on a band
 NORTH = ("US East", "US Central", "US West", "Canada")
 
-# NOAA's radio blackout scale, in the words NOAA gives for what each level can do to HF on the sunlit side of the Earth
+# NOAA's radio blackout scale: each level's name, and NOAA's description of what it can do to HF on the sunlit side of the Earth, cut short
 R_SCALE = {
-    "R1": ("minor", "weak or minor degradation of HF radio on the sunlit side of the Earth, with occasional loss of contact for a short time"),
-    "R2": ("moderate", "a limited blackout of HF radio on the sunlit side, with loss of contact for tens of minutes"),
-    "R3": ("strong", "a wide area blackout of HF radio on the sunlit side, with loss of contact for about an hour"),
-    "R4": ("severe", "an HF blackout on most of the sunlit side for one to two hours"),
-    "R5": ("extreme", "a complete HF blackout on the entire sunlit side for a number of hours"),
+    "R1": ("minor", "weak HF fades, short losses of contact"),
+    "R2": ("moderate", "limited HF blackout, contact lost for tens of minutes"),
+    "R3": ("strong", "wide HF blackout, ~1 h"),
+    "R4": ("severe", "HF blackout over most areas, 1–2 h"),
+    "R5": ("extreme", "complete HF blackout for hours"),
 }
 
 
@@ -214,6 +214,12 @@ def article(cls):
     return "an" if (cls or " ")[:1] in "AMX" else "a"
 
 
+def _bands(names):
+    """'15m', '20m and 15m', '20m, 15m and 10m'."""
+    names = list(names)
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
 def _clock(t, spans_days):
     return f"{t:%d %b %H:%M}" if spans_days else f"{t:%H:%M}"
 
@@ -239,11 +245,11 @@ def headline(f):
         parts.append("Flare data is not available for these dates.")
     elif focus and focus["level"]:
         if focus["bands"]:
-            parts.append(f"{article(focus['class']).capitalize()} {focus['class']} flare peaked at {_clock(focus['peak'], span)} UTC during your logged {focus['bands'][0]} activity.")
+            parts.append(f"{article(focus['class']).capitalize()} {focus['class']} flare peaked at {_clock(focus['peak'], span)} UTC during your logged {_bands(focus['bands'])} activity.")
         elif focus["overlap"]:
             d = focus["detail"]
             parts.append(f"{article(focus['class']).capitalize()} {focus['class']} flare peaked at {_clock(focus['peak'], span)} UTC, between your logged sessions; it ran from "
-                         f"{_clock(d['begin'], span)} to {_clock(d['end'], span)} UTC and overlapped your logged {focus['overlap'][0]} activity.")
+                         f"{_clock(d['begin'], span)} to {_clock(d['end'], span)} UTC and overlapped your logged {_bands(focus['overlap'])} activity.")
         else:
             parts.append(f"{article(focus['class']).capitalize()} {focus['class']} flare peaked at {_clock(focus['peak'], span)} UTC, outside your logged activity.")
     else:
@@ -267,7 +273,7 @@ def bullets(f):
         out.append(("Flare effects:", "not shown, because the flare list could not be read for these dates."))
     elif focus and focus["level"]:
         word, says = R_SCALE[focus["level"]]
-        out.append(("Flare effects:", f"{article(focus['class'])} {focus['class']} flare is {focus['level']} ({word}) on NOAA's radio blackout scale: {says}. That is NOAA's general description, not a measurement of your paths."))
+        out.append(("Flare effects:", f"{focus['class']} = {focus['level']} ({word}) → {says}, sunlit side · NOAA's scale, not a measurement of your paths"))
     else:
         out.append(("Flare effects:", "no flare ≥ R1 → no blackout"))
     return out

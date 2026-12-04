@@ -197,8 +197,14 @@ class TheFacts(unittest.TestCase):
         f = ls.facts(self.log(), wx(flares=[(T("2025-10-23 15:08"), "X1.1"), (T("2025-10-23 13:05"), "M3.0")]), HOME)
         self.assertIn("An X1.1 flare peaked at 15:08 UTC during your logged 15m activity.", f["headline"])
         text = " ".join(a + " " + b for a, b in f["bullets"])
-        self.assertIn("an X1.1 flare is R3 (strong) on NOAA's radio blackout scale", text)
+        self.assertIn("X1.1 = R3 (strong) → wide HF blackout, ~1 h, sunlit side · NOAA's scale", text)
         self.assertIn("not a measurement of your paths", text)
+
+    def test_a_flare_during_two_bands_names_both(self):
+        log = log_of(("1300", "20m"), ("1310", "20m"), ("1500", "15m"), ("1505", "20m"), ("1520", "15m"), ("1530", "20m"))
+        f = ls.facts(log, wx(flares=[(T("2025-10-23 15:08"), "M1.1")]), HOME)
+        self.assertIn("An M1.1 flare peaked at 15:08 UTC during your logged 15m and 20m activity.", f["headline"])      # highest band first, as the page lists them
+        self.assertEqual(ls._bands(["20m", "15m", "10m"]), "20m, 15m and 10m")
 
     def test_missing_data_is_said_and_not_filled_in(self):
         f = ls.facts(self.log(), wx(flares=None), HOME)
