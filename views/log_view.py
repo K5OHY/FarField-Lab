@@ -205,10 +205,8 @@ def _p2p_block(col, log, ref, program, own, noun):
         return
     col.iframe(p2p_map(own, p2p, noun=noun).get_root().render(), height=320)
     stations = int(p2p["calls"].explode().nunique())
-    col.caption(f"{len(placed)} {noun}{'s' if len(placed) != 1 else ''} reached, {n['with_ref']} contact{'s' if n['with_ref'] != 1 else ''} with {stations} station{'s' if stations != 1 else ''}. "
-                f"This shows only the contacts where your log names the other station's {noun} ({n['with_ref']} of the {n['total']:,} made from {ref}); a contact the log does not "
-                f"mark is not found." + (f" {n['same']} more named {ref} itself, which is not {title.lower()} and is left off." if n.get("same") else "")
-                + (f" {n['unplaced']} could not be placed." if n["unplaced"] else ""))
+    col.caption(f"{n['with_ref']} contact{'s' if n['with_ref'] != 1 else ''} · {stations} station{'s' if stations != 1 else ''} · {len(placed)} {noun}{'s' if len(placed) != 1 else ''}"
+                + (f" · {n['same']} more named {ref} itself (left off)" if n.get("same") else "") + (f" · {n['unplaced']} not placed" if n["unplaced"] else ""))
 
 
 def _pota_cards(log, call):
@@ -303,14 +301,13 @@ def _what_was_read(log, name, call="", where="", dupes=0):
     """One line under the uploader: how many contacts were read, from which file, which callsign and place they are for, and, when records were left
     out, how many and why; and, for a POTA log, how many are dupes POTA would not count (so neither does the page)."""
     n, seen = len(log), log.attrs.get("records", len(log))
-    who = (f" for {call}" if call else "") + (f", at {where}" if where else "")
-    dupe_text = (f" {dupes} {'are dupes' if dupes != 1 else 'is a dupe'} by POTA's rules (the same station, band, mode and UTC day as an earlier contact), so "
-                 f"{n - dupes:,} count, as POTA counts them." if dupes else "")
+    who = (f" · {call}" if call else "") + (f" · {where}" if where else "")
+    dupe_text = f" · {dupes} dupe{'s' if dupes != 1 else ''} not counted" if dupes else ""
     if seen == n:
-        st.caption(f"Read {n} contacts from {name}{who}.{dupe_text}")
+        st.caption(f"Read {n} contacts{who}{dupe_text}")
         return
     why = [f"{k} without a usable {what}" for k, what in ((log.attrs.get("no_time", 0), "date or time"), (log.attrs.get("no_band", 0), "band")) if k]
-    st.caption(f"Read {n} of the {seen} records in {name}{who}. {seen - n} left out: {', '.join(why)}.{dupe_text}")
+    st.caption(f"Read {n} of {seen} records{who} · {seen - n} left out: {', '.join(why)}{dupe_text}")
 
 
 def _mixed_log_warning(log):
@@ -611,7 +608,7 @@ def _reach_map(grid, places, home, metric, f_band_default=None, digest=""):
     limited to the half hours you logged a contact on the band, to set the reach beside where you were, and to receivers farther than ground-wave distance."""
     with st.container(border=True):
         st.markdown("#### Heat map: where WSPR from near you was heard")
-        st.caption("Pick a band. The map shows where the WSPR stations near you were heard during your session. Red: heard often. Blue: heard only now and then.")
+        st.caption("Where WSPR stations near you were heard during your session · red = often · blue = now and then")
         bands = list(dict.fromkeys(grid["band"]))
         if not bands:
             st.caption("There is no WSPR picture for this log.")
@@ -630,10 +627,10 @@ def _reach_map(grid, places, home, metric, f_band_default=None, digest=""):
             st.caption(f"No receiving station decoded WSPR near you on {band} in that time" + (", with the distance set above." if far else "."))
             return
         st.iframe(reach_map(points, mine, home, band).get_root().render(), height=470)
-        strong = "" if metric == "heard" else " Only reports that, restated to your power, looked strong enough to hear you are counted."
+        strong = "" if metric == "heard" else " · only reports strong enough for your power"
         most = int(points["windows"].max())
-        st.caption(f"{len(points)} receiving stations. \"Often\" means up to {most} of the session's half hour{'s' if most != 1 else ''}.{strong} The star is you and the white "
-                   f"dots are your {band} contacts. Heat shows where a path was reported, not where you could have worked, and a blank area may simply have no receiver.")
+        st.caption(f"{len(points)} receivers · often = up to {most} half hour{'s' if most != 1 else ''}{strong} · ★ = you · white dots = your {band} contacts · "
+                   "blank may = no receiver")
 
 
 @st.fragment
@@ -855,9 +852,9 @@ def _maps_section(log, result, spots, locs, home, label, who, tiles, units, dige
     if spots_url and has_cw:
         st.link_button("Open this activation on the My spots map", spots_url, icon=":material/open_in_new:",
                        help="Opens My spots in a new tab, on the day of this log and the hours of this session, with your callsign and RBN spots loaded.")
-    st.caption(("RBN is compared with your CW contacts, so the maps start with them. " if has_cw else "RBN is compared with CW contacts and this log has none, so there is no skimmer map. ")
-               + "Where your contacts were is looked up in the background, so each band should be ready when you click it."
-               + (f" {callbook.ATTRIBUTION}." if log.attrs.get("call_places") else ""))
+    note = ("" if has_cw else "No CW in this log → no skimmer map. ") + (f"{callbook.ATTRIBUTION}." if log.attrs.get("call_places") else "")
+    if note:
+        st.caption(note)
     if result is not None:
         shown = set(result["bands"]["band"])
         bands = [b for b in lc.bands_top_down(log) if b in shown] or lc.bands_top_down(log)
@@ -891,17 +888,14 @@ def _maps_section(log, result, spots, locs, home, label, who, tiles, units, dige
                      if has_cw else ""),
             "right": build_map(spots.iloc[0:0], locs, home, label, who, False, tiles, units, None, title=f"{who} \u00b7 worked on {pick}",
                                contacts=worked if len(worked) else None, show_spots=False, contact_paths=False, view=view, show_legend=False).get_root().render(),
-            "left_caption": (f"{n_heard} skimmer{'s' if n_heard != 1 else ''} reported you on {pick} in the {half_hours} half hour{'s' if half_hours != 1 else ''} with your logged CW "
-                             "contacts, the same half hours and the same count as the card below the maps. Dots are coloured and sized by the best SNR."
-                             if len(heard) else (f"No skimmer reported you on {pick} in the {half_hours} half hour{'s' if half_hours != 1 else ''} with your logged CW contacts."
+            "left_caption": (f"{n_heard} skimmer{'s' if n_heard != 1 else ''} · {pick} · while you were working stations · dot = best SNR"
+                             if len(heard) else (f"No skimmer heard you on {pick} while you were working stations."
                                                  if half_hours and result is not None else
-                                                 f"There are no logged CW contacts on {pick}, so there are no half hours to look at." if not half_hours and result is not None else
-                                                 "The RBN spots are not available, so there is no skimmer map. The stations you worked are on the right.")),
-            "right_caption": (f"{worked['call'].nunique()} stations from {len(shown_log)} contact{'s' if len(shown_log) != 1 else ''}" + (f" ({missing} could not be placed)" if missing else "")
-                              + (f", {int((shown_log['mode'] != 'CW').sum())} of them in other modes, which are not compared with RBN" if has_cw and (shown_log["mode"] != "CW").any() else "")
-                              + ". Colour is the report they gave you, from weak (green) to strong (red), grey where the log has none. "
-                                "A black ring marks a station that worked you on more than one band. Click one for the contacts. "
-                                "Each is at the centre of its grid square, state or country."),
+                                                 f"No CW contacts on {pick} → no skimmer map." if not half_hours and result is not None else
+                                                 "No RBN spots → no skimmer map. The stations you worked are on the right.")),
+            "right_caption": (f"{worked['call'].nunique()} stations" + (f" · {missing} not placed" if missing else "")
+                              + (f" · {int((shown_log['mode'] != 'CW').sum())} in other modes (not compared with RBN)" if has_cw and (shown_log["mode"] != "CW").any() else "")
+                              + " · colour = report received · black ring = 2+ bands · click one for its contacts"),
         }
         if shown_log.empty and len(mine):            # e.g. a band worked only in SSB, with CW contacts only ticked: say why the map is empty and how to see the contacts
             drawn["right_caption"] = (f"There are no CW contacts on {pick}, only {len(mine)} in other modes, which are not compared with RBN. "
@@ -939,11 +933,9 @@ def _video_section(log, spots, skimmers, home, call, grid, digest, units):
     page, has_rbn = made
     first, last, parts = sv.busiest_stretch(log)
     st.iframe(page, height="content")          # the page sizes itself to fit the browser window (share_video.fitFrame); how to use it is under it
-    st.caption("Choose **Contacts** or **RBN**, a length and a shape, then **Play** to watch it, or **Save video** to download it: it plays through once "
-               "while it records, so keep this window in front until it ends. The two picture buttons save the finished map of the whole session. "
-               "The farthest stations get a label, with the clock slowed down for them. Everything is made in your browser; nothing is sent anywhere."
-               + ("" if has_rbn else " There is no RBN video: RBN hears CW, and this log has no CW contacts (or RBN has no CW spots of them).")
-               + (f" Your log has {parts} stretches of activity; the video shows the busiest, {first:%d %b %H:%M} to {last:%H:%M} UTC." if parts > 1 else ""))
+    st.caption("Contacts or RBN → **Play** or **Save video** (keep the window in front while it records) · made in your browser"
+               + ("" if has_rbn else " · no CW spots → no RBN video")
+               + (f" · busiest of {parts} stretches: {first:%d %b %H:%M}–{last:%H:%M} UTC" if parts > 1 else ""))
 
 
 def _glance(park_cards, rep, spots, skimmers, home, headline, result):
@@ -1162,15 +1154,12 @@ def log_page():
     # open, with its own heading and a link from the findings row: a video, or a picture and a text to post, near the top, not a scroll to the bottom.
     (overview_head, pota_slot, share_slot, followers_slot, highlights_slot, heard_head, chart_slot, maps_slot, reach_slot, open_head, conditions_slot, space_slot, signal_head,
      reports_slot, work, compare_slot, ref_slot) = (st.container() for _ in range(17))
-    for slot, ident, title, note in ((overview_head, "sec-overview", "Session overview", "What happened: the park or summit, who worked you on more than one band, the highlights and how fast the contacts came in."),
-                                     (heard_head, "sec-heard", "Who heard you" if not cw.empty else "Your session and who you worked",
-                                      "Your session against the RBN skimmers that spotted you, and the stations you worked." if not cw.empty
-                                      else "Your session band by band, and the stations you worked."),
-                                     (open_head, "sec-reach", "Openings and reach", "Where nearby WSPR showed a path, a heat map of where it reached, and the space weather around your session."),
-                                     (signal_head, "sec-signals", "Signal comparison", "How the reports you gave and got compare, and how the skimmers heard you against the WSPR stations near you." if not cw.empty
-                                      else "How the reports you gave and got compare.")):
+    for slot, ident, title in ((overview_head, "sec-overview", "Session overview"),
+                               (heard_head, "sec-heard", "Who heard you" if not cw.empty else "Your session and who you worked"),
+                               (open_head, "sec-reach", "Openings and reach"),
+                               (signal_head, "sec-signals", "Signal comparison")):
         with slot:
-            st.html(lh.CSS + lh.section_heading_html(ident, title, note))
+            st.html(lh.CSS + lh.section_heading_html(ident, title))
     home_cont = _home_continent(call)
     maps_hold = maps_slot.empty()
     if not cw.empty and st.session_state.get("log_maps_seen") != digest:        # only the first time: afterwards the maps stay on the page while it works
@@ -1184,7 +1173,7 @@ def log_page():
                              f"(worked on {lo_k}{'' if lo_k == hi_k else f' to {hi_k}'} bands)"):
                 st.html(_kept(digest, "ladder_rest", lambda: lh.CSS + lh.ladder_rest_html(log)))
     with ref_slot:
-        st.html(lh.CSS + lh.section_heading_html("sec-reference", "Reference", "The long lists, folded away."))
+        st.html(lh.CSS + lh.section_heading_html("sec-reference", "Reference"))
         shown_bands = lc.bands_top_down(log)
         with st.expander("What you worked, and what is still to work: countries, continents, states, provinces and zones"):
             st.html(_kept(digest, "worked_html", lambda: lh.CSS + lh.worked_html(worked, shown_bands, rows=worked["n_entities"])))
@@ -1200,18 +1189,17 @@ def log_page():
         hl_html = _kept(digest, ("highlights", tuple(home), home_cont), highlights)
         if hl_html:
             st.html(lh.CSS + hl_html)
-        rate = _kept(digest, "rate_charts", lambda: hl.rate_charts(log, BAND_COLORS))
+        rate = _kept(digest, "rate_charts", lambda: hl.rate_charts(counted, BAND_COLORS))       # without dupes, as the tiles count
         if rate is not None:
             st.markdown("#### How fast the contacts came in")
-            st.caption("Above, each bar is ten minutes and is as tall as the contacts you made in them, stacked by band; a triangle marks the first contact on each band. Below, the line is "
-                       "the contacts an hour over the hour around each bar, counting only the time you were on the air; a pause of more than 30 minutes breaks it. Hover for the details.")
+            st.caption("Top: contacts / 10 min by band (▲ = first on a band) · Bottom: contacts / hour (on-air time)")
             st.html(lh.CSS + lh.band_key_html(rate["bands"]))
             rate_columns = st.columns([c["weight"] for c in rate["columns"]]) if len(rate["columns"]) > 1 else [st.container()]
             for rate_column, pair in zip(rate_columns, rate["columns"]):
                 with rate_column:
                     st.altair_chart(pair["top"], width="stretch")
                     st.altair_chart(pair["bottom"], width="stretch")
-            for line in _kept(digest, "rate_lines", lambda: hl.rate_lines(log)):
+            for line in _kept(digest, "rate_lines", lambda: hl.rate_lines(counted)):
                 st.caption(line)
             if _kept(digest, "stretches", lambda: len(hl.stretches(log))) > 1:
                 st.caption("The log has long pauses, so each stretch of activity has its own chart and its own date, as on the session chart; the pauses are not drawn.")
@@ -1225,8 +1213,7 @@ def log_page():
     with pota_slot:         # a POTA log opens with how its park compares; the card is laid out above the rest and filled once the session chart is drawn
         park_cards = _pota_cards(counted, call)
     with share_slot:
-        st.html(lh.CSS + lh.section_heading_html("sec-share", "Share this session", "A short video of your session played back, for YouTube Shorts, Instagram Reels "
-                                                 "and other posts, or a picture and a summary to post. Both are made here from your log."))
+        st.html(lh.CSS + lh.section_heading_html("sec-share", "Share this session", "Video for YouTube Shorts / Instagram Reels · picture + summary to post"))
         video_tab, picture_tab = st.tabs(["🎬 Video", "🖼️ Picture and summary"])
         with video_tab:
             video_hold = st.empty()          # filled at the end, once the RBN spots have been read and the stations placed
@@ -1371,6 +1358,4 @@ def log_page():
             with st.expander(f"The {len(table)} receiver-band comparisons behind these bars ({table['Receiving station'].nunique()} receiving stations)"):
                 st.caption("One row for each band and receiving station (a comparison). A station that was matched in more than one stretch of the log has more than one match in its row; in the bars a skimmer still counts once, however many rows it has.")
                 st.dataframe(table, hide_index=True, width="stretch", height=min(420, 38 + 35 * len(table)))
-        st.caption(f"With fewer than {lc.MIN_MATCHES} skimmers behind it a bar is striped, and it is a hint, not a score. "
-                   "A log shows who worked you; RBN only shows who a skimmer decoded. "
-                   "The bars compare your reports with other stations' transmissions on WSPR, so a better or worse antenna than theirs shows up in them.")
+        st.caption(f"Striped = < {lc.MIN_MATCHES} skimmers → a hint only")

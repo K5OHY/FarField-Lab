@@ -84,8 +84,8 @@ class PotaValidDays(unittest.TestCase):
         card = lc.pota_compare(lc.counted(log), "US-3053", {"reference": "US-3053", "name": "Test park"}, acts, "K5OHY")
         self.assertEqual([(r["date"].day, r["valid"]) for r in card["rows"]], [(12, True), (13, False)])
         notes = " ".join(b for _, b in lc.pota_notes(card))
-        self.assertIn("A valid POTA activation", notes)
-        self.assertIn("Not a valid POTA activation on its own: fewer than 10", notes)
+        self.assertNotIn("A valid POTA activation", notes)                       # a valid day needs no saying
+        self.assertIn("Not a valid POTA activation on its own: < 10", notes)
 
     def test_dupes_do_not_make_up_the_ten(self):
         records = [rec(f"W{i}AW", hhmm=f"18{i:02d}") for i in range(9)] + [rec("W0AW", hhmm="1830")]      # the tenth is a dupe

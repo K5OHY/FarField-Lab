@@ -652,8 +652,8 @@ def _rule_note(r, program):
             return f"It qualifies: {n} different stations, and SOTA asks for {SOTA_MIN_STATIONS}."
         return f"It qualifies ({n} different stations) and is worth the summit's {r['points']} point{'s' if r['points'] != 1 else ''}."
     if r.get("valid"):
-        return f"A valid POTA activation: {POTA_MIN_QSOS} or more contacts that count, in the UTC day."
-    return f"Not a valid POTA activation on its own: fewer than {POTA_MIN_QSOS} contacts that count in this UTC day."
+        return ""                # a valid activation needs no saying
+    return f"Not a valid POTA activation on its own: < {POTA_MIN_QSOS} contacts that count in this UTC day."
 
 
 def pota_notes(card):
@@ -681,7 +681,7 @@ def pota_notes(card):
                 text += f" Your log has {r['ours']['total']:,} QSOs; {program} lists {use['total']:,}."
         else:
             text += f" {program} does not list this activation under {card['me']}, so the rank uses the {r['ours']['total']:,} QSOs in your log."
-        text += " " + _rule_note(r, program)
+        text += " " + _rule_note(r, program) if _rule_note(r, program) else ""
         notes.append((f"{r['date']:%d %b %Y}: {use['total']:,} QSOs.", text.strip()))
     head = pota_headline(card)
     if head is None and card.get("standing") and "qsos" in card["standing"]:

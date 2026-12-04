@@ -1377,9 +1377,7 @@ class LogCheckPictures(unittest.TestCase):
 
     def test_the_sending_speed_is_one_line_and_only_mentions_a_change_when_there_was_one(self):
         steady = lh.speed_line(self.log, self.spots_with_speed([24] * 11))
-        self.assertIn("**Sending speed: 24 wpm.**", steady)
-        self.assertIn("about 24 wpm for most spots", steady)
-        self.assertIn("not what you set", steady)
+        self.assertIn("**Sending speed: ~24 wpm (RBN).**", steady)
         self.assertNotIn("changed during the session", steady)
         varied = lh.speed_line(self.log, self.spots_with_speed([20, 20, 21, 20, 28, 28, 29, 28, 20, 21, 20]))
         self.assertIn("It changed during the session", varied)                # 20 and 28 wpm differ by more than 3
@@ -2048,7 +2046,7 @@ class LogCheckReportsAndPlaces(unittest.TestCase):
         self.assertIn("You are its 2nd activator of 3 by QSOs: 2 activations and 9 QSOs, 8 of them CW.", banner)    # 15 for N5NU, 9 for you, 3 for AI5YA
         self.assertIn("The park's top activators", html)
         self.assertIn("K5OHY <small>(you)</small>", html)                                         # your own rows in the lists are marked
-        self.assertIn("can be out of date", html)
+        self.assertIn("may lag uploads", html)
         self.assertLess(html.index("N5NU"), html.index("AI5YA", html.index("The biggest")))       # biggest first
         self.assertEqual(card["standing"]["qsos"], (2, 3, 9))
         self.assertIsNone(lc.pota_compare(self.pota_log(), "US-3053", park, self.pota_acts(), "W9XYZ")["standing"])    # not listed under that callsign

@@ -207,7 +207,7 @@ class TheFacts(unittest.TestCase):
         g = ls.facts(self.log(), wx(kp=None, flux=None), HOME)                                               # the flare list alone
         self.assertIsNone(g["kp_peak"])
         self.assertIsNone(g["flux"])
-        self.assertEqual([a for a, _ in g["bullets"]], ["Flare effects:", "Usable frequency:"])              # no flux or Kp line is made up
+        self.assertEqual([a for a, _ in g["bullets"]], ["Flare effects:"])              # no flux or Kp line is made up
         self.assertIsNone(ls.facts(self.log(), {"kp": None, "flux": None, "flares": None}, HOME))            # nothing at all: no card
 
     def test_the_words_pass_the_wording_guard(self):

@@ -215,10 +215,10 @@ def tiles_html(s, repeats):
     return ('<div class="lc"><div class="lc-tiles">'
             + _tile(s["contacts"], "--b", "contacts", escape(where))
             + _tile("–" if np.isnan(s["per_hour"]) else f"{s['per_hour']:.0f}", "--t", "estimated active rate",
-                    f"busiest hour {s['best_hour']} contacts, from {s['best_hour_start']:%H:%M}Z" + (" · pauses over 30 min not counted" if s["on_air_hours"] else ""),
+                    f"busiest hour {s['best_hour']}, from {s['best_hour_start']:%H:%M}Z" + (" · pauses > 30 min not counted" if s["on_air_hours"] else ""),
                     "" if np.isnan(s["per_hour"]) else "/ hour", RATE_NOTE)
             + _tile(len(bands), "--a", "bands worked", escape(span))
-            + _tile(repeats, "--g", "came back on another band", "stations worked on 2 or more bands")
+            + _tile(repeats, "--g", "came back on another band", "worked on 2+ bands")
             + '</div></div>')
 
 
@@ -686,10 +686,8 @@ def balance_html(bal):
         label = f"<b>{escape(r.band)}</b>"
         rows.append(f"<tr><td>{label}</td><td>{r.n}</td><td>S{r.got:.1f}</td><td>S{r.gave:.1f}</td><td>{diff}</td><td>{escape(r.reading)}</td></tr>")
     return ('<div class="lc"><div class="lc-card"><h4>Do they hear you as well as you hear them?</h4>'
-            '<p class="sub">From the reports in your log. A report is the S in RST (579 is S7). The difference is in S-units: a positive one means the stations '
-            'you worked gave you stronger reports than you gave them. Many operators send a 9 out of habit, and a difference can come from their antenna, their noise or their '
-            'habits as easily as from your station, so this is a rough picture, not a measurement. A band needs at least '
-            f'{BALANCE_MIN} contacts with a report both ways before it says anything.</p>'
+            '<p class="sub">From your log\'s RST · many send 599 by habit → rough only · + = they gave you stronger · '
+            f'a band needs ≥ {BALANCE_MIN} contacts with reports both ways</p>'
             '<div class="lc-cgw"><table class="lc-reg"><tr><th>Band</th><th>Contacts with reports both ways</th><th>They gave you</th><th>You gave them</th>'
             '<th>Difference</th><th>Reading</th></tr>' + "".join(rows) + "</table></div></div></div>")
 
@@ -905,20 +903,19 @@ def destination_html(view, tl, colours=None, empty=(), limit_note="", selected=N
         out.append(head + f'<div class="dv-row top"><div class="dv-lab" title="The band of each contact you logged, every band shown. A gap means no contact was logged for more than 15 minutes, not that you were off the air.">Logged activity</div><div class="dv-strip">{strip}</div></div>{lanes}<div class="dv-axis">{axis}</div>' + panel_notes_html(panel, colours))
     nothing = ""
     if empty:
-        nothing += f"Not shown: {_join(empty)} (no nearby WSPR path, no RBN skimmer and no contact there). "
+        nothing += f"Not shown: {_join(empty)}. "
     if limit_note:
         nothing += limit_note + " "
     legend = ""
-    estimate = ("what WSPR showed" if observed else f"an estimate for {power_w:g} W in {escape(mode)}")
-    idea = (f'<p class="sub" style="margin:0 0 6px">Nearby WSPR stations act as test signals from your area. When receivers in {escape(name)} decode them, that shows a path from where you were '
-            f'(read as {estimate}). A bar says a path was reported. It does not say whether a contact was possible, or what you were doing at the time.</p>')
+    estimate = ("as WSPR showed it" if observed else f"~{power_w:g} W {escape(mode)}")
+    idea = f'<p class="sub" style="margin:0 0 6px">Bars = nearby WSPR heard in {escape(name)} → a path from your area ({estimate})</p>'
     rbn = f'<p class="sub">{escape(tl["rbn_line"])}</p>' if tl.get("rbn_line") and not str(tl["rbn_line"]).startswith("RBN skimmers") else ""
     return (f'<div class="lc"><div class="lc-card" id="sec-openings"><h4>{escape(name)}: reported paths and your contacts</h4>{idea}'
             + source_key_html(name)
             + '<div style="margin-top:12px">' + "".join(out) + "</div>" + legend
-            + (f'<p class="sub" style="margin-top:8px">The details below describe <b>{escape(str(selected[0]))}, {pd.Timestamp(selected[1]):%H:%M} to {(pd.Timestamp(selected[1]) + pd.Timedelta(minutes=tl["bin_min"])):%H:%M} UTC</b> '
-               '(the dashed outline). Change it under <i>Details for one band and time</i>.</p>' if selected is not None else "")
-            + f'<p class="sub" style="margin-top:8px">{escape(nothing.strip())} Each bar covers {tl["bin_min"]} minutes, judged on the hour of WSPR up to its end.</p>{rbn}</div></div>')
+            + (f'<p class="sub" style="margin-top:8px">Details below: <b>{escape(str(selected[0]))}, {pd.Timestamp(selected[1]):%H:%M}–{(pd.Timestamp(selected[1]) + pd.Timedelta(minutes=tl["bin_min"])):%H:%M} UTC</b> '
+               '(dashed outline)</p>' if selected is not None else "")
+            + (f'<p class="sub" style="margin-top:8px">{escape(nothing.strip())}</p>' if nothing.strip() else "") + f'{rbn}</div></div>')
 
 
 def with_id(html, ident):
@@ -970,8 +967,7 @@ def pota_html(card, rankings=True):
                  f'{total["bonus"]:,} bonus) from {total["summits"]:,} summit{"s" if total["summits"] != 1 else ""}; {place} of {total["of"]:,} activators on SOTA\'s '
                  f'Roll of Honour, {escape(total["as_of"])}. It counts the logs uploaded to SOTA, so an activation not yet uploaded is not in it.</p>')
     return (f'<div class="lc"><div class="lc-card"><h4>How this {noun} compares: ' + escape(place_title(card["ref"], card["park"], card.get("program") == "SOTA")) + "</h4>"
-            f'<p class="sub">Counts from {program}\'s public activation list, as the activators uploaded them, so they can be out of date. '
-            f'An activation is one UTC day at the {noun}. Ranks are by QSOs, with the most first; a tie shares a rank.</p>' + tiles + says
+            f'<p class="sub">From {program}\'s list (may lag uploads)</p>' + tiles + says
             + (_pota_tables(card) if rankings else "") + '</div></div>')
 
 
@@ -1070,9 +1066,8 @@ def signal_intro_html(offset_db, overall=None, power_w=None):
                 + (f"; the receivers spread {spread:.1f} dB" if spread is not None and spread == spread and overall["matches"] > 2 else "") + ".</p>")
     reference = f"{power_w:g} W" if power_w else "your power"
     return ('<div class="lc"><div class="lc-card" id="sec-signal"><h4>Signal comparison: RBN skimmers against the nearby WSPR reference</h4>'
-            f'<p class="sub"><b>Experimental.</b> Each bar below is how far the skimmers\' reports of you sat above (blue) or below (amber) what the WSPR stations near you would give at the same '
-            f'receivers, restated to {reference}; the line through a bar is where the middle half of its skimmers fell. The reference is an estimate with a fixed {offset_db:.0f} dB correction '
-            'between RBN and WSPR, not an established benchmark, and a bar says how you were heard, not how your antenna performs.</p>' + line + '</div></div>')
+            f'<p class="sub"><b>Experimental</b> · skimmers vs nearby WSPR at the same receivers, @ {reference} · blue ↑ amber ↓ · line = middle half of the skimmers</p>'
+            + line + '</div></div>')
 
 
 def signal_method_html(power_w, mode, offset_db, example=None, thresholds=None):
@@ -1265,9 +1260,7 @@ def speed_line(log, spots):
     if overall is None:
         return ""
     low, high = round(overall["low"]), round(overall["high"])
-    text = (f"**Sending speed: {overall['median']:.0f} wpm.** "
-            + (f"The skimmers measured about {low} wpm for most spots." if low == high else f"The skimmers measured {low} to {high} wpm for most spots.")
-            + " That is their measurement, not what you set.")
+    text = f"**Sending speed: ~{overall['median']:.0f} wpm (RBN).**"
     s = cw_speed.cw_speeds(spots)
     stretches = s.assign(slot=s["time"].dt.floor("15min")).groupby("slot").agg(v=("speed", "median"), n=("speed", "size"))
     firm = stretches[stretches["n"] >= 3]
@@ -1481,8 +1474,7 @@ def followers_html(log, summary, rows=LADDER_ROWS):
         facts.append(_fact("Outside North America", names + (f" and {len(far) - 6} more" if len(far) > 6 else "")))
     spans_days = log["time"].dt.date.nunique() > 1
     when = f"{summary['best_hour_start']:%d %b %H:%M}Z" if spans_days else f"{summary['best_hour_start']:%H:%M}Z"
-    facts.append(_fact("Busiest stretch", f"<b>{summary['best_hour']} contacts</b> in the hour from {when}. "
-                                        f"Longest quiet gap: {_long_time(summary['longest_gap_min'])}."))
+    facts.append(_fact("Busiest stretch", f"<b>{summary['best_hour']} contacts</b> in the hour from {when} · longest gap {_long_time(summary['longest_gap_min'])}"))
     if summary["park_to_park"] or summary.get("park_same"):
         same = summary.get("park_same", 0)
         text = (f"<b>{summary['park_to_park']} contact{'s' if summary['park_to_park'] != 1 else ''}</b> with {summary['parks']} other park{'s' if summary['parks'] != 1 else ''}"
@@ -1490,10 +1482,6 @@ def followers_html(log, summary, rows=LADDER_ROWS):
         facts.append(_fact("Park to park", text + (f"; {same} more named your own park." if same else ".")))
     if summary.get("summit_to_summit"):
         facts.append(_fact("Summit to summit", f"<b>{summary['summit_to_summit']} contacts</b> with {summary['summits']} summit{'s' if summary['summits'] != 1 else ''}."))
-    dupes = summary.get("dupes", 0)
-    if summary.get("pota") and dupes:
-        facts.append(_fact("Dupes", f"{dupes} contact{'s' if dupes != 1 else ''} with the same station, band, mode and UTC day as an earlier one. POTA does not count "
-                                    f"{'them' if dupes != 1 else 'it'}, and the counts on this page leave {'them' if dupes != 1 else 'it'} out too."))
     head = f'<div class="lc"><div class="lc-card"><h4>Who followed you</h4><p class="sub">{followers_headline(rep)}</p>'
     if not len(rep):                                   # the headline already says nobody was worked on more than one band: no second sentence, no empty column
         return head + f'<div class="lc-facts">{"".join(facts)}</div></div></div>'

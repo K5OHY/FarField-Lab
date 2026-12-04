@@ -126,8 +126,7 @@ class TheCardBlock(unittest.TestCase):
         col = self.block(log_of(mine("K1AAA", pota_ref="US-1111"), mine("W7CCC", "2020", pota_ref="US-2222"), mine("N0PLAIN", "2025")))
         col.iframe.assert_called_once()
         caption = col.caption.call_args[0][0]
-        self.assertIn("2 parks reached, 2 contacts with 2 stations", caption)
-        self.assertIn("(2 of the 3 made from US-3053)", caption)
+        self.assertEqual("2 contacts · 2 stations · 2 parks", caption)
 
     def test_with_none_it_says_why_instead_of_leaving_a_gap(self):
         col = self.block(log_of(mine("N0PLAIN", "2025")))

@@ -794,10 +794,10 @@ class TheDestinationView(Session):
         tl = self.timeline()
         views, empty = lo.destination_views(tl)
         html = lh.destination_html(views[0], tl, {"20m": "#800080", "15m": "#444444"}, empty, "Inside the 3,000 mile limit, so not counted as DX: Aruba.")
-        for text in ("Europe: reported paths and your contacts", "Nearby WSPR stations act as test signals", "Logged activity", "DL1AAA",
+        for text in ("Europe: reported paths and your contacts", "Bars = nearby WSPR heard in Europe → a path from your area", "Logged activity", "DL1AAA",
                      "a receiver in Europe decoded another transmitter near you (striped: one receiver)", "you completed a contact with Europe", "a skimmer in Europe decoded your signal",
                      "<b>Your log</b>", "<b>RBN</b>", "<b>Nearby WSPR</b>",
-                     "Not shown: Africa, Oceania and South America (no nearby WSPR path, no RBN skimmer and no contact there).", "not counted as DX: Aruba.", 'id="sec-openings"'):
+                     "Not shown: Africa, Oceania and South America.", "not counted as DX: Aruba.", 'id="sec-openings"'):
             self.assertIn(text, html)
         self.assertEqual(lo.unsupported_claims(html), [])
 
@@ -816,7 +816,7 @@ class TheDestinationView(Session):
         band, slot = views[0]["panels"][0]["focus"]
         html = lh.destination_html(views[0], tl, None, empty, "", (band, slot))
         self.assertIn('class="dv-sel"', html)
-        self.assertIn(f"The details below describe <b>{band}, {slot:%H:%M} to ", html)
+        self.assertIn(f"Details below: <b>{band}, {slot:%H:%M}–", html)
         self.assertNotIn('class="dv-sel"', lh.destination_html(views[0], tl, None, empty))              # nothing selected, nothing outlined
         self.assertNotIn('class="dv-sel"', lh.destination_html(views[0], tl, None, empty, "", ("15m", slot)))   # a band with no lane here has nothing to outline
 
@@ -914,8 +914,7 @@ class TheSignalComparison(unittest.TestCase):
         html = lh.signal_intro_html(10.0)
         self.assertIn('id="sec-signal"', html)
         self.assertIn("Signal comparison", html)
-        self.assertIn("<b>Experimental.</b>", html)
-        self.assertIn("not an established benchmark", html)
+        self.assertIn("<b>Experimental</b>", html)
         self.assertNotIn("typical", html)                                                     # a reference, not a typical station
         self.assertNotIn("How a bar is worked out", html)                                    # the steps are under the bars, in a folded box
         self.assertEqual(lo.unsupported_claims(html), [])
@@ -923,7 +922,7 @@ class TheSignalComparison(unittest.TestCase):
     def test_the_result_comes_first_with_the_receiving_stations_it_rests_on(self):
         html = lh.signal_intro_html(10.0, {"stronger_db": 2.4, "matches": 106, "match_rx": 27, "spread_db": 8.5}, 100.0)
         self.assertIn("<b>Overall +2 dB</b> from 27 skimmers (106 matches); the receivers spread 8.5 dB.", html)
-        self.assertIn("restated to 100 W", html)
+        self.assertIn("@ 100 W", html)
         none = lh.signal_intro_html(10.0, {"stronger_db": float("nan"), "matches": 3, "match_rx": 2, "spread_db": float("nan")}, 100.0)
         self.assertNotIn("Overall", none)                                                     # no overall result to state, so none is stated
 

@@ -162,7 +162,7 @@ class ALogWithNoCwLeavesTheRbnPartsOut(unittest.TestCase):
         heat = inspect.getsource(log_view._reach_map)
         self.assertNotIn("st.expander", heat)                 # the WSPR heat map is easy to find: a box of its own, not a folded one
         self.assertIn("Heat map: where WSPR from near you was heard", heat)
-        self.assertIn("Red: heard often. Blue: heard only now and then.", heat)          # said in plain words, the colours the map really uses
+        self.assertIn("red = often · blue = now and then", heat)          # said in a few words, the colours the map really uses
         self.assertNotIn("did so", heat)
 
 

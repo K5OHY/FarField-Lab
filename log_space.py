@@ -141,12 +141,12 @@ def flux_label(flux):
 def flux_note(flux):
     """What the flux says about the background, as a tendency and no more."""
     if flux < 90:
-        return "low, which tends to limit openings on the higher bands"
+        return "weak on the higher bands"
     if flux < 120:
-        return "fair, a modest level of solar activity that tends to favour the middle bands over the highest"
+        return "favours the middle bands"
     if flux < 150:
-        return "good, which tends to open the higher bands when the sun is up on the path"
-    return "high, which tends to open the highest bands more often"
+        return "good for the higher bands"
+    return "good for the highest bands"
 
 
 def r_level(cls):
@@ -256,7 +256,7 @@ def bullets(f):
     out = []
     if f["flux"] is not None:
         which = f" (the latest daily reading, from {f['flux_latest'][0]:%d %b}; the day's own is not published yet)" if f.get("flux_latest") else ""
-        out.append(("Solar flux:", f"{f['flux']:.0f} sfu{which} was {flux_note(f['flux'])}. Which bands were open also depended on the time of day, the season and the path."))
+        out.append(("Solar flux:", f"{f['flux']:.0f} sfu{which} → {flux_note(f['flux'])}"))
     peak = f["kp_peak"]
     if peak:
         v = peak[1]
@@ -269,8 +269,7 @@ def bullets(f):
         word, says = R_SCALE[focus["level"]]
         out.append(("Flare effects:", f"{article(focus['class'])} {focus['class']} flare is {focus['level']} ({word}) on NOAA's radio blackout scale: {says}. That is NOAA's general description, not a measurement of your paths."))
     else:
-        out.append(("Flare effects:", "no flare reached R1 (M1) in these hours, so none was large enough to count on NOAA's radio blackout scale."))
-    out.append(("Usable frequency:", "varies with route, distance and time; the openings above show what WSPR stations near you reported."))
+        out.append(("Flare effects:", "no flare ≥ R1 → no blackout"))
     return out
 
 
