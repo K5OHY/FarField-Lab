@@ -177,14 +177,16 @@ def find_edition(editions, log):
 HISTORY_NAMES = {"CWopsT": "CWT", "ICWC MST": "MST", "KRC SST": "SST", "CWOpen": "CW Open", "CQWW CW": "CQ WW CW", "CQWPX CW": "CQ WPX CW",
                  "ARRLDX CW": "ARRL DX CW", "ARRL FD": "Field Day", "ARRLSS CW": "Sweepstakes CW", "ARRL SS CW": "Sweepstakes CW", "NAQP CW": "NAQP CW",
                  "IARU HF": "IARU HF"}
-HISTORY_COLUMNS = ["contest", "session", "label", "date", "year", "call_used", "cls", "power", "score", "window"]
+HISTORY_COLUMNS = ["contest", "session", "label", "date", "year", "call_used", "cls", "power", "score", "window", "arg"]
+_SCORES_ARG = re.compile(r'editionscores\.php\?(?:c=1&(?:amp;)?)?arg=([A-Za-z0-9]+)', re.I)
+PLACE_FINAL_DAYS = 14    # a session's claimed scores are taken as settled this long after it: its place is then read once
 
 
 def parse_3830_call(page):
     """3830scores.com's search by call (findcall.php): every score the call posted, as a table of contest (its usual name: CWT, MST, SST…),
     session (as 3830 writes it, "CWopsT 1900Z Sep 23"), label ("1900Z Sep 23"), date (the session's start, UTC; none for CW Open, whose list
     gives only its hours), year, call_used ("KD5C(K5OHY)" when operating another station), cls, power, score and window (as _edition_window
-    gives it, to match a log). Oldest first. The year is written on a header row above each year's scores."""
+    gives it, to match a log) and arg (its score page on 3830). Oldest first. The year is written on a header row above each year's scores."""
     rows, year = [], None
     for r in _ROW.findall(page or ""):
         cells = [_text(c) for c in _CELL.findall(r)]
@@ -203,10 +205,45 @@ def parse_3830_call(page):
         else:
             continue
         date = pd.NaT if window[0] == "hours" else window[0] + (pd.Timedelta(minutes=EARLY_MIN) if "Z " in label else pd.Timedelta(0))
+        link = _SCORES_ARG.search(r)
         rows.append({"contest": HISTORY_NAMES.get(prefix, prefix), "session": cells[1], "label": label, "date": date, "year": year,
-                     "call_used": cells[2], "cls": cells[3], "power": cells[4], "score": _number(cells[5]), "window": window})
+                     "call_used": cells[2], "cls": cells[3], "power": cells[4], "score": _number(cells[5]), "window": window,
+                     "arg": link.group(1) if link else ""})
     out = pd.DataFrame(rows, columns=HISTORY_COLUMNS)
     return out.sort_values(["year", "date"], na_position="first", kind="stable").reset_index(drop=True)
+
+
+def place_in(page, station):
+    """Where `station` placed in one 3830 score list: {'rank', 'entries' (in its class), 'class'}, or None when it is not on it."""
+    classes = parse_3830(page)["classes"]
+    mine, me = find_entry(classes, station)
+    return None if me is None else {"rank": int(me["rank"]), "entries": int(len(classes[mine])), "class": mine}
+
+
+def history_station(call_used):
+    """The call on the air in a history row: 'KD5C(K5OHY)' (K5OHY operating KD5C) → 'KD5C'."""
+    return str(call_used).split("(")[0].strip().upper()
+
+
+def settled(row, now=None):
+    """True when a history row's session is old enough that its claimed scores, and so its place, will not change (PLACE_FINAL_DAYS)."""
+    now = pd.Timestamp.now() if now is None else now
+    if pd.notna(row["date"]):
+        return now - row["date"] > pd.Timedelta(days=PLACE_FINAL_DAYS)
+    return int(row["year"]) < now.year
+
+
+def place_summary(places):
+    """The places of one contest's sessions (a table with rank, entries, class and date, as the page reads them): the best (by share of the
+    class beaten), and the median 'top %' of the last 12 months. None when no place is known."""
+    d = places.dropna(subset=["rank"])
+    if d.empty:
+        return None
+    d = d.assign(top=d["rank"] / d["entries"] * 100)
+    best = d.loc[d["top"].idxmin()]
+    recent = d[d["date"] > pd.Timestamp.now() - pd.Timedelta(days=365)]
+    return {"best": {"rank": int(best["rank"]), "entries": int(best["entries"]), "class": best["class"], "label": f"{best['label']} {best['year']}"},
+            "top_median": float(recent["top"].median()) if len(recent) else None, "known": len(d)}
 
 
 def history_summary(hist, contest, log=None, now=None):

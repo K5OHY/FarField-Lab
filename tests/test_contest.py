@@ -258,6 +258,38 @@ class YourHistory(unittest.TestCase):
         self.assertIsNone(kc.history_summary(h, "CWT", log_of(rec("W1AAA", "030000")))["this"])
 
 
+class YourPlace(unittest.TestCase):
+    def test_each_history_row_keeps_its_score_page(self):
+        h = kc.parse_3830_call(CALL_PAGE)
+        self.assertEqual(set(h["arg"]), {"X"})
+        self.assertEqual(kc.history_station("KD5C(K5OHY)"), "KD5C")
+        self.assertEqual(kc.history_station("k5ohy"), "K5OHY")
+
+    def test_your_place_on_a_score_page(self):
+        classes = kc.parse_3830(PAGE)["classes"]
+        name, me = next((n, t.iloc[-1]) for n, t in classes.items() if len(t) > 1)       # the last of a class with more than one entry
+        self.assertEqual(kc.place_in(PAGE, me["station"]), {"rank": int(me["rank"]), "entries": len(classes[name]), "class": name})
+        self.assertIsNone(kc.place_in(PAGE, "ZZ9ZZZ"))
+
+    def test_a_session_settles_after_two_weeks(self):
+        now = T("2026-12-04")
+        self.assertTrue(kc.settled({"date": T("2026-11-01 19:00"), "year": 2026}, now))
+        self.assertFalse(kc.settled({"date": T("2026-12-02 19:00"), "year": 2026}, now))
+        self.assertTrue(kc.settled({"date": pd.NaT, "year": 2025}, now))                  # CW Open: by its year
+        self.assertFalse(kc.settled({"date": pd.NaT, "year": 2026}, now))
+
+    def test_the_best_place_is_by_the_share_of_the_class(self):
+        now = pd.Timestamp.now()
+        places = pd.DataFrame({"rank": [11, 4, None, 30], "entries": [173, 40, None, 150], "class": ["Single Op LP"] * 4,
+                               "label": ["1900Z Sep 23", "1300Z Jan 7", "1900Z Jan 7", "1900Z Oct 7"], "year": [2026, 2025, 2025, 2026],
+                               "date": [now - pd.Timedelta(days=70), now - pd.Timedelta(days=700), now - pd.Timedelta(days=700), now - pd.Timedelta(days=58)]})
+        p = kc.place_summary(places)
+        self.assertEqual(p["best"]["rank"], 11)                                           # 11 of 173 (6%) beats 4 of 40 (10%)
+        self.assertEqual(p["known"], 3)
+        self.assertAlmostEqual(p["top_median"], (11 / 173 * 100 + 30 / 150 * 100) / 2)
+        self.assertIsNone(kc.place_summary(places.iloc[2:3]))
+
+
 
 if __name__ == "__main__":
     unittest.main()

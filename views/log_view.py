@@ -28,7 +28,7 @@ import share_card as sc
 import share_video as sv
 import space_weather as sw
 from compare_stats import locate as skimmer_location
-from data_sources import (load_3830, load_3830_call, load_3830_list, rbn_field_spots, scores_3830_url, _settled, download_rbn_day, load_contact_places, load_nearby, load_pota_park, load_rbn_listening, load_reference_places, load_sota_roll,
+from data_sources import (load_3830, load_3830_call, load_3830_list, place_3830, rbn_field_spots, scores_3830_url, _settled, download_rbn_day, load_contact_places, load_nearby, load_pota_park, load_rbn_listening, load_reference_places, load_sota_roll,
                           load_sota_summit, place_old_skimmers, sota_activator,
                           skimmer_data)
 from maps import build_map, great_circle, p2p_map, park_map, reach_map
@@ -1018,6 +1018,30 @@ def _history_table_html(hist):
     return f'<table style="width:100%;border-collapse:collapse;font-size:.9rem"><tr>{head}</tr>{"".join(body)}</table>'
 
 
+def _history_places(rows):
+    """Your place in your class in each of these history rows' sessions (one 3830 score page each; a settled session is read once and kept),
+    as columns rank, entries and class beside the rows. A page that cannot be read leaves that session's place empty."""
+    from concurrent.futures import ThreadPoolExecutor
+    jobs = [(i, r["arg"], kc.history_station(r["call_used"]), kc.settled(r)) for i, r in rows.iterrows() if r["arg"]]
+    found, bar = {}, (st.progress(0.0, text="Reading your place in each session on 3830…") if len(jobs) > 3 else None)
+
+    def one(job):
+        i, arg, station, final = job
+        try:
+            return i, place_3830(arg, station, final)
+        except Exception:
+            return i, None
+    with ThreadPoolExecutor(max_workers=3) as pool:                     # a few at a time, to go easy on the site
+        for n, (i, got) in enumerate(pool.map(one, jobs), 1):
+            found[i] = got
+            if bar:
+                bar.progress(n / len(jobs), text=f"Reading your place in each session on 3830… {n} of {len(jobs)}")
+    if bar:
+        bar.empty()
+    return rows.assign(rank=[(found.get(i) or {}).get("rank") for i in rows.index], entries=[(found.get(i) or {}).get("entries") for i in rows.index],
+                       **{"class": [(found.get(i) or {}).get("class") for i in rows.index]})
+
+
 def _contest_history(log, call, contest):
     """Your claimed scores on 3830 for this contest over time (one line for each session hour), with the session of this log marked, a line on
     the best, the last 12 months against the 12 before and where this one stands; and every contest you posted, in a box."""
@@ -1046,7 +1070,19 @@ def _contest_history(log, call, contest):
         if s["this"]:
             parts.append(f"this one {s['this']['score']:,} = your #{s['this']['place']} of {s['sessions']}")
         st.markdown(" · ".join(parts))
-        d = hist[(hist["contest"] == contest) & hist["date"].notna()].copy()
+        placed = _history_places(hist[hist["contest"] == contest])
+        p = kc.place_summary(placed)
+        if p:
+            b = p["best"]
+            line = [f"**Place in class:** best #{b['rank']} of {b['entries']} {b['class']} ({b['label']})"]
+            if p["top_median"] is not None:
+                line.append(f"last 12 months: typically top {p['top_median']:.0f}%")
+            if s["this"]:
+                mine = placed.loc[s["this"]["index"]]
+                if pd.notna(mine["rank"]):
+                    line.append(f"this one #{int(mine['rank'])} of {int(mine['entries'])} (top {mine['rank'] / mine['entries'] * 100:.0f}%)")
+            st.markdown(" · ".join(line))
+        d = placed[placed["date"].notna()].copy()
         if len(d) >= 2:
             d["hour"] = d["label"].str.extract(r"^(\d{4}Z)", expand=False).fillna(contest)
             d["this"] = [bool(s["this"]) and i == s["this"]["index"] for i in d.index]
@@ -1061,7 +1097,22 @@ def _contest_history(log, call, contest):
                 layers.append(alt.Chart(d[d["this"]]).mark_point(size=260, shape="circle", filled=False, strokeWidth=2.5, color="#ffffff").encode(
                     x="date:T", y="score:Q", tooltip=tip))
             st.altair_chart(alt.layer(*layers).properties(height=230), width="stretch")
-            st.caption("Claimed scores as posted on 3830 · ○ = this log" if d["this"].any() else "Claimed scores as posted on 3830")
+            ranked = d.dropna(subset=["rank"]).copy()
+            if len(ranked) >= 2:              # the place in class as the share of the class ahead of you: 'top 6%' is #11 of 173; best at the top
+                ranked["top"] = (ranked["rank"] / ranked["entries"] * 100).round(1)
+                ranked["place"] = ["#" + f"{int(r)} of {int(n)} {c}" for r, n, c in zip(ranked["rank"], ranked["entries"], ranked["class"])]
+                ptip = [alt.Tooltip("session:N", title="Session"), alt.Tooltip("year:Q", title="Year", format="d"), alt.Tooltip("place:N", title="Place"),
+                        alt.Tooltip("top:Q", title="Top %")]
+                pbase = alt.Chart(ranked).encode(x=alt.X("date:T", title=None), y=alt.Y("top:Q", title="top % of class", scale=alt.Scale(reverse=True, zero=True)),
+                                                 color=alt.Color("hour:N", scale=alt.Scale(domain=hours, range=HOUR_COLOURS[:len(hours)] or ["#e6a117"]), legend=None),
+                                                 tooltip=ptip)
+                players = [pbase.mark_line(strokeWidth=1.3, opacity=0.8), pbase.mark_circle(size=34, opacity=1)]
+                if ranked["this"].any():
+                    players.append(alt.Chart(ranked[ranked["this"]]).mark_point(size=260, shape="circle", filled=False, strokeWidth=2.5, color="#ffffff").encode(
+                        x="date:T", y="top:Q", tooltip=ptip))
+                st.altair_chart(alt.layer(*players).properties(height=170), width="stretch")
+            st.caption("Claimed scores and places as posted on 3830 · place = top % of your class (#11 of 173 = top 6%)"
+                       + (" · ○ = this log" if d["this"].any() else ""))
     with st.expander(f"All your 3830 scores · {len(hist)} in {hist['contest'].nunique()} contests"):
         st.html(_history_table_html(hist))
         st.caption(f"[3830 search for {station} ↗](https://www.3830scores.com/) · the site's Search box · scores as claimed, before any log checking")

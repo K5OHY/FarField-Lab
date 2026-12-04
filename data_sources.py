@@ -116,6 +116,26 @@ def scores_3830_url(text):
     return f"https://www.3830scores.com/editionscores.php?arg={m.group(3)}" if m else None
 
 
+def place_3830(arg, station, final):
+    """Your place in your class in one 3830 session, from its score page: {'rank', 'entries', 'class'}, or None when the station is not on it.
+    Only the answer is kept, on disk: a settled session (`final`) is read once, a recent one again after 6 hours."""
+    import log_contest as kc
+    if not re.fullmatch(r"[A-Za-z0-9]+", str(arg or "")):
+        return None
+    key = f"{arg}|{station}"
+    hit = disk_cache.get_frame("3830place", key)
+    if hit is not None:
+        frame, meta = hit
+        if meta.get("final") or time.time() - meta.get("at", 0) < 6 * 3600:
+            return None if frame.empty else {"rank": int(frame.iloc[0]["rank"]), "entries": int(frame.iloc[0]["entries"]), "class": str(frame.iloc[0]["class"])}
+    resp = requests.get(f"https://www.3830scores.com/editionscores.php?arg={arg}", headers=HEADERS, timeout=30)
+    resp.raise_for_status()
+    found = kc.place_in(resp.text, station)
+    frame = pd.DataFrame([found]) if found else pd.DataFrame(columns=["rank", "entries", "class"])
+    disk_cache.put_frame("3830place", key, frame, {"at": time.time(), "final": bool(final)})
+    return found
+
+
 @st.cache_data(show_spinner=False, ttl=12 * 3600)
 def load_3830_call(call):
     """The text of 3830scores.com's search by call (findcall.php) for one callsign: every score it posted, read when a contest log is loaded
