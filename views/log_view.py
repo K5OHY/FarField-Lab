@@ -409,8 +409,8 @@ def _reach_card(cw, log, spots, locs, home, days, missing, live=()):
     except (RuntimeError, OSError, ValueError, zipfile.BadZipFile):
         listening = None
     rows = lreach.reach_by_band(log, spots, listening, locs, home, set(missing) | set(live))
-    base = spots["spotter"].map(lc._base) if len(spots) else pd.Series(dtype=str)
-    html = lh.reach_html(rows, BAND_COLORS, len(spots), int(base.nunique()), title=False)
+    heard = lreach.session_spots(log, spots)          # "over the whole log": this log's spots, not the whole day's
+    html = lh.reach_html(rows, BAND_COLORS, len(heard), lreach.reporter_count(heard), title=False)
     if html:                    # folded: the findings row and the maps for CW already say who heard you and where; the counts against the skimmers listening are here
         with st.expander(REACH_TITLE, expanded=False):
             st.html(lh.CSS + lh.with_id(html, "sec-rbn"))
@@ -1292,9 +1292,10 @@ def log_page():
                        "Which skimmers were listening (the counts in Where RBN heard you and the regions in the comparison) is only in RBN's daily file. "
                        + lc.rbn_ready_message([d for d, _ in live], _visitor_timezone(), "Load this log again then for those counts."))
     unread = missing + [d for d, _ in failed]         # the days with no RBN spots to compare, for whatever reason
+    heard = lreach.session_spots(log, spots)          # the day's spots that belong to this log (not another outing that day): for the tile and the speed
     if len(spots) and spots is not early:
         chart.html(_session_chart(digest, log, spots))
-        speed = lh.speed_line(log, spots)
+        speed = lh.speed_line(log, heard)
         if speed:
             speed_hold.markdown(f":material/speed: {speed}")
     reach_hold = reach_slot.empty()            # "Where RBN heard you": drawn once the skimmers that were listening have been counted
@@ -1306,7 +1307,7 @@ def log_page():
         with conditions_slot:
             _openings_section(grid_of_conditions, log, home, power, mode, zone, radius_km, skimmers, digest, home_cont, spots, not cw.empty and len(unread) < len(days))
         headline = st.session_state.get("log_openings_headline", "")
-    glance_slot.html(lh.CSS + _glance(park_cards, rep, spots, skimmers, home, headline, None))
+    glance_slot.html(lh.CSS + _glance(park_cards, rep, heard, skimmers, home, headline, None))
     result = None
     with work:
         if not cw.empty:
@@ -1339,7 +1340,7 @@ def log_page():
         _maps_section(log, result, spots, skimmers, home, label, call, tiles, units, digest, lc.spots_link(call, grid, log))
     with video_hold.container():
         _video_section(log, spots, skimmers, home, call, grid, digest, units)
-    glance_slot.html(lh.CSS + _glance(park_cards, rep, spots, skimmers, home, headline, result))
+    glance_slot.html(lh.CSS + _glance(park_cards, rep, heard, skimmers, home, headline, result))
     if result is None:
         return
     with compare_slot:

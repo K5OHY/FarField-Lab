@@ -123,6 +123,21 @@ class TheCounts(unittest.TestCase):
         empty, count = lr.window_spots(self.log(), None, "20m")
         self.assertEqual((len(empty), count), (0, 2))
 
+    def test_the_tile_and_the_speed_read_only_this_logs_spots(self):
+        # the day also holds another outing (20m at 09:00, slower) and a warm-up on 17m, a band with no contact: both are left out, as on the map
+        day = pd.concat([self.spots(), spots(("W6AAA", "20m", "2026-11-18 09:05"), ("W0BBB", "17m", "2026-11-18 13:55"))], ignore_index=True)
+        kept = lr.session_spots(self.log(), day)
+        self.assertEqual(sorted(kept["spotter"]), ["DL1AAA", "VK6ANC", "W1AW-2", "W1AW-3"])
+        self.assertEqual(lr.reporter_count(kept), 3)
+        self.assertEqual(lc.bands_top_down(kept), ["20m", "40m"])                      # 2 bands, not the 17m warm-up
+        self.assertTrue(lr.session_spots(self.log(), day.iloc[0:0]).empty)
+        self.assertIsNone(lr.session_spots(self.log(), None))
+        session = [("W1AW-2", "20m", f"2026-11-18 14:{m:02d}") for m in range(0, 30, 3)]           # this log: 33 wpm
+        morning = [("W6AAA", "20m", f"2026-11-18 09:{m:02d}") for m in range(0, 30, 3)]            # another outing that day: 25 wpm
+        sp = spots(*(session + morning)).assign(speed=[33.0] * len(session) + [25.0] * len(morning), tx_mode="CW")
+        self.assertIn("It changed", lh.speed_line(self.log(), sp))                                  # the whole day: a change that never happened in this log
+        self.assertNotIn("It changed", lh.speed_line(self.log(), lr.session_spots(self.log(), sp)))
+
     def test_the_old_whole_stretch_counts_are_kept_to_show_what_narrowing_changes(self):
         r = self.rows()["20m"]
         self.assertGreaterEqual(r["active_wide"], r["reporters_wide"])

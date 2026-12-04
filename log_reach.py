@@ -38,6 +38,15 @@ def window_spots(log, spots, band, minutes=WINDOW_MIN):
     return spots[keep], len(wins)
 
 
+def session_spots(log, spots, minutes=WINDOW_MIN):
+    """Your spots that belong to this log: on each band, the ones in the half hours holding a logged CW contact on it, as the map and the card count them. Spots from
+    another outing the same day, or on a band with no CW contact (a warm-up, a quick check), are left out, so the tile and the sending speed describe this session."""
+    if spots is None or len(spots) == 0:
+        return spots
+    parts = [window_spots(log, spots, band, minutes)[0] for band in sorted(set(log.loc[log["mode"] == "CW", "band"]))]
+    return pd.concat(parts).sort_index() if parts else spots.iloc[0:0]
+
+
 def reporter_count(spots):
     """How many different skimmers are in a table of spots, a skimmer being its callsign without a -# suffix, as the card counts them."""
     return int(spots["spotter"].map(lc._base).nunique()) if len(spots) else 0
