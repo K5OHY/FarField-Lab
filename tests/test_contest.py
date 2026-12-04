@@ -185,6 +185,39 @@ class ThePicture(unittest.TestCase):
         self.assertEqual(sc.contest_start(log_of(rec("W1AAA", "130010"))), "1300Z")
 
 
+LIST = """<p>Contest: <strong>CWops Test (CWT)</strong></p><table>
+<tr><td>2026 &nbsp;</td><td>1900Z Sep 23 &nbsp;</td><td><a href="editionscores.php?c=1&arg=AAA1900">Scores</a> &nbsp; </td></tr>
+<tr><td> &nbsp;</td><td>1300Z Sep 23 &nbsp;</td><td><a href="editionscores.php?c=1&arg=AAA1300">Scores</a> &nbsp; </td></tr>
+<tr><td>2025 &nbsp;</td><td>1900Z Dec 31 &nbsp;</td><td><a href="editionscores.php?c=1&arg=OLD">Scores</a> &nbsp; </td></tr>
+</table>"""
+WEEKEND = '<tr><td>2026 &nbsp;</td><td>Nov 28 &nbsp;</td><td><a href="editionscores.php?arg=CQWW26">Scores</a></td></tr>'
+OPEN = ('<tr><td>2026 &nbsp;</td><td>2000Z-2359Z &nbsp;</td><td><a href="editionscores.php?arg=OPEN3">Scores</a></td></tr>'
+        '<tr><td> &nbsp;</td><td>1200Z-1559Z &nbsp;</td><td><a href="editionscores.php?arg=OPEN2">Scores</a></td></tr>')
+
+
+class FindingTheSession(unittest.TestCase):
+    def test_the_list_carries_the_year_down_and_reads_each_kind_of_label(self):
+        e = kc.parse_3830_list(LIST)
+        self.assertEqual([(x["arg"], x["label"]) for x in e], [("AAA1900", "1900Z Sep 23 2026"), ("AAA1300", "1300Z Sep 23 2026"), ("OLD", "1900Z Dec 31 2025")])
+        self.assertEqual(e[0]["window"], (T("2026-09-23 18:50"), T("2026-09-23 20:10")))
+        self.assertEqual(kc.parse_3830_list(WEEKEND)[0]["window"], (T("2026-11-28"), T("2026-11-30")))
+        self.assertEqual(kc.parse_3830_list(OPEN)[1]["window"], ("hours", 2026, 720, 960))
+
+    def test_a_log_finds_its_own_session(self):
+        log = TheLog().log()                                                    # 19:00–19:18 on 23 Sep
+        self.assertEqual(kc.find_edition(kc.parse_3830_list(LIST), log)["arg"], "AAA1900")
+        two = log_of(rec("W1AAA", "130500"), rec("W2AAA", "190100"), rec("W3AAA", "190200"))     # the busier session wins
+        self.assertEqual(kc.find_edition(kc.parse_3830_list(LIST), two)["arg"], "AAA1900")
+        self.assertIsNone(kc.find_edition(kc.parse_3830_list(LIST), log_of(rec("W1AAA", "030000"))))
+        self.assertEqual(kc.find_edition(kc.parse_3830_list(OPEN), log_of(rec("W1AAA", "121500")))["arg"], "OPEN2")
+        weekend = log_of(rec("W1AAA", "235900", contest="CQ-WW-CW").replace("20260923", "20261129"))
+        self.assertEqual(kc.find_edition(kc.parse_3830_list(WEEKEND), weekend)["arg"], "CQWW26")
+
+    def test_every_contest_named_has_a_list(self):
+        self.assertTrue(set(kc.LISTS_3830) <= set(kc.NAMES.values()))
+        self.assertTrue(all(arg.isalnum() for arg in kc.LISTS_3830.values()))
+
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -28,7 +28,7 @@ import share_card as sc
 import share_video as sv
 import space_weather as sw
 from compare_stats import locate as skimmer_location
-from data_sources import (load_3830, rbn_field_spots, scores_3830_url, _settled, download_rbn_day, load_contact_places, load_nearby, load_pota_park, load_rbn_listening, load_reference_places, load_sota_roll,
+from data_sources import (load_3830, load_3830_list, rbn_field_spots, scores_3830_url, _settled, download_rbn_day, load_contact_places, load_nearby, load_pota_park, load_rbn_listening, load_reference_places, load_sota_roll,
                           load_sota_summit, place_old_skimmers, sota_activator,
                           skimmer_data)
 from maps import build_map, great_circle, p2p_map, park_map, reach_map
@@ -999,19 +999,39 @@ def _html_escape(s):
     return html.escape(str(s))
 
 
+def _find_3830(log):
+    """This log's session on 3830scores.com, from its contest's list of sessions: (the session, None), or (None, why not)."""
+    name = kc.contest_name(log)
+    arg = kc.LISTS_3830.get(name)
+    if not arg:
+        return None, f"3830 lookup not set up for {name}"
+    try:
+        with st.spinner("Finding your session on 3830…"):
+            found = kc.find_edition(kc.parse_3830_list(load_3830_list(arg)), log)
+    except Exception as exc:                      # no connection, a timeout, the site down
+        return None, f"3830scores.com could not be read just now ({exc.__class__.__name__})"
+    return (found, None) if found else (None, f"No {name} session on 3830 for {log['time'].min():%d %b %Y %H:%M}Z")
+
+
 def _contest_compare(log, call, heard, days, digest):
     """Your class against the top 5 of each power class, from the 3830 claimed scores you link, with what RBN heard from each station."""
     st.markdown("##### Your class vs the top 5 · 3830 + RBN")
-    link = st.text_input("3830 scores link for this contest", key=f"log_3830_{digest[:10]}", placeholder="https://www.3830scores.com/editionscores.php?arg=…",
-                         help="Open your contest on 3830scores.com, then copy the link of its scores page (the one listing every score). "
-                              "Only that page is read, once, when you paste it.")
-    if not link:
-        st.caption("Paste the 3830 link → your place in your class, and the top 5 HP · LP · QRP beside what RBN heard from each")
-        return
-    url = scores_3830_url(link)
-    if url is None:
-        st.warning("That is not a 3830scores.com scores link (editionscores.php?arg=… or currecscores.php?arg=…).")
-        return
+    link = st.text_input("3830 scores link for this contest", key=f"log_3830_{digest[:10]}",
+                         placeholder="found by the log's date and hour · paste a 3830 scores link to use another",
+                         help="The page looks up your session on 3830scores.com by the log's contest, date and hour. If it picks the wrong one, or cannot "
+                              "find it, open your contest on 3830scores.com and paste the link of its scores page (the one listing every score).")
+    found = None
+    if link:
+        url = scores_3830_url(link)
+        if url is None:
+            st.warning("That is not a 3830scores.com scores link (editionscores.php?arg=… or currecscores.php?arg=…).")
+            return
+    else:
+        found, why = _find_3830(log)
+        if found is None:
+            st.caption(f"{why} → paste the 3830 link: your place in your class, and the top 5 HP · LP · QRP beside what RBN heard from each")
+            return
+        url = f"https://www.3830scores.com/editionscores.php?arg={found['arg']}"
     try:
         with st.spinner("Reading the 3830 scores…"):
             parsed = kc.parse_3830(load_3830(url))
@@ -1020,12 +1040,15 @@ def _contest_compare(log, call, heard, days, digest):
         return
     classes = parsed["classes"]
     if not classes:
-        st.warning("No scores found on that page.")
+        if found:
+            st.caption(f"3830 has no scores for {found['label']} yet → try again later, or paste the link")
+        else:
+            st.warning("No scores found on that page.")
         return
     mine, me = kc.find_entry(classes, call)
     names = kc.sibling_classes(classes, mine)
     where = f"#{me['rank']} of {len(classes[mine])} · {mine}" if me is not None else f"{call} not on this list"
-    st.caption(f"{parsed['title']} · {where} · [3830 list ↗]({url})")
+    st.caption(f"{parsed['title']} · {where} · [3830 list ↗]({url})" + (" · found by date + hour" if found else ""))
     calls = sorted({s for n in names for s in classes[n]["station"]} - {call})          # everyone in these classes: the top 5, and the whole class for the signal line
     start, end = log["time"].min().floor("min"), log["time"].max().ceil("min") + pd.Timedelta(minutes=1)
     try:

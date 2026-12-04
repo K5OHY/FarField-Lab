@@ -114,6 +114,65 @@ def _number(text):
     return int(digits) if digits else None
 
 
+# Each contest's list of sessions on 3830scores.com (listeditions.php?arg=…), by the name contest_name gives it.
+LISTS_3830 = {"CWT": "Rvne7izVYU", "MST": "RvJeeizVYU", "SST": "RvJ0xizVYU", "CW Open": "RvnDDizVYU", "CQ WW CW": "Rv7nLizVYU",
+              "CQ WPX CW": "Rv0eizVYU", "ARRL DX CW": "Rv7eDizVYU", "Sweepstakes CW": "Rv77xizVYU", "NAQP CW": "Rv7JLizVYU",
+              "Field Day": "Rv7xYizVYU", "IARU HF": "RveJizVYU"}
+_EDITION = re.compile(r'<tr><td>([^<]*)</td><td>([^<]*)</td><td><a href="editionscores\.php\?(?:c=1&(?:amp;)?)?arg=([A-Za-z0-9]+)"', re.I)
+_MONTHS = {m: i for i, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), 1)}
+EARLY_MIN = 10           # a session of one hour (CWT, MST, SST) holds the contacts from this many minutes before its start to an hour and as much after
+
+
+def _edition_window(year, label):
+    """When a session on a 3830 list was, from its year and its label: '1900Z Sep 23' (one hour), 'Nov 28' (a weekend: two days from 0000Z) or
+    '2000Z-2359Z' (CW Open: those hours of that year, any day). Returns (start, end) or ('hours', year, from, to), or None for a label it cannot read."""
+    m = re.fullmatch(r"(\d{2})(\d{2})Z (\w{3}) (\d{1,2})", label)
+    if m and m.group(3) in _MONTHS:
+        start = pd.Timestamp(year, _MONTHS[m.group(3)], int(m.group(4)), int(m.group(1)), int(m.group(2)))
+        return start - pd.Timedelta(minutes=EARLY_MIN), start + pd.Timedelta(minutes=60 + EARLY_MIN)
+    m = re.fullmatch(r"(\w{3}) (\d{1,2})", label)
+    if m and m.group(1) in _MONTHS:
+        start = pd.Timestamp(year, _MONTHS[m.group(1)], int(m.group(2)))
+        return start, start + pd.Timedelta(days=2)
+    m = re.fullmatch(r"(\d{2})(\d{2})Z-(\d{2})(\d{2})Z", label)
+    if m:
+        return ("hours", year, int(m.group(1)) * 60 + int(m.group(2)), int(m.group(3)) * 60 + int(m.group(4)) + 1)
+    return None
+
+
+def parse_3830_list(page):
+    """A 3830scores.com contest's list of sessions (listeditions.php), newest first: [{'arg', 'label' ('1900Z Sep 23 2026'), 'window'}], the
+    window as _edition_window gives it. The year is written only on each year's first row, so it is carried down."""
+    out, year = [], None
+    for y, label, arg in _EDITION.findall(page or ""):
+        y, label = _text(y), _text(label)
+        if y.isdigit():
+            year = int(y)
+        window = _edition_window(year, label) if year else None
+        if window:
+            out.append({"arg": arg, "label": f"{label} {year}", "window": window})
+    return out
+
+
+def find_edition(editions, log):
+    """The session of a 3830 list this log is from: the one that holds the most of its contacts (a log of two sessions gets the busier one), with
+    'n', how many. None when no session holds any."""
+    t = pd.to_datetime(log["time"])
+    if getattr(t.dt, "tz", None) is not None:
+        t = t.dt.tz_convert("UTC").dt.tz_localize(None)
+    best = None
+    for e in editions:
+        w = e["window"]
+        if w[0] == "hours":
+            minutes = t.dt.hour * 60 + t.dt.minute
+            n = int(((t.dt.year == w[1]) & (minutes >= w[2]) & (minutes < w[3])).sum())
+        else:
+            n = int(((t >= w[0]) & (t < w[1])).sum())
+        if n and (best is None or n > best["n"]):
+            best = dict(e, n=n)
+    return best
+
+
 def parse_3830(page):
     """A 3830scores.com claimed-score list (editionscores.php) as {"title": "CWops Test (CWT) 2026 1900Z Sep 23", "classes": {class: table}},
     each table in the page's order with rank, call (as posted, "K3WW(@N2SR)"), station (the call on the air, "K3WW"), qsos, mults, score,

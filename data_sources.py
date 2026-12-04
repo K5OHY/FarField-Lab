@@ -116,6 +116,17 @@ def scores_3830_url(text):
     return f"https://www.3830scores.com/editionscores.php?arg={m.group(3)}" if m else None
 
 
+@st.cache_data(show_spinner=False, ttl=12 * 3600)
+def load_3830_list(arg):
+    """The text of a 3830scores.com contest's list of sessions (listeditions.php), read when a contest log is loaded to find its session's
+    scores; kept 12 hours for everyone, so the list is read about twice a day however many logs are loaded."""
+    if not re.fullmatch(r"[A-Za-z0-9]+", str(arg or "")):
+        raise ValueError("not a 3830 list")
+    resp = requests.get(f"https://www.3830scores.com/listeditions.php?arg={arg}", headers=HEADERS, timeout=30)
+    resp.raise_for_status()
+    return resp.text
+
+
 @st.cache_data(show_spinner=False, ttl=6 * 3600)
 def load_3830(url):
     """The text of a 3830scores.com score list, fetched once when the user gives its link (claimed scores change little after a contest)."""
