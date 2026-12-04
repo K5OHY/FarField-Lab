@@ -79,8 +79,9 @@ class OnTheSpotsPage(unittest.TestCase):
         import inspect
         from views import spots_view
         source = inspect.getsource(spots_view)
-        self.assertIn('["All spots", "Replay"]', source)
+        self.assertIn('["All spots", "Replay", "🎬 Video"]', source)       # the replay stays; the video is a third choice
         self.assertIn("_replay_html(spots", source)
+        self.assertIn("sv.spots_video_data(spots", source)
 
 
 if __name__ == "__main__":

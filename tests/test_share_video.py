@@ -84,5 +84,45 @@ class VideoData(unittest.TestCase):
         self.assertEqual(json.loads(page[start:page.index(";</script>", start)])["qsos"], d["qsos"])
 
 
+class SpotsVideoData(unittest.TestCase):
+    """My spots: the video of the spots alone, with no log."""
+
+    def test_a_station_stays_lit_until_a_pause(self):
+        sp = spots_of(("W1SKM", "20m", 10, "14:00", "CW"), ("W1SKM", "20m", 14, "14:40", "CW"), ("W1SKM", "20m", 8, "15:20", "CW"),
+                      ("W1SKM", "20m", 9, "16:30", "CW"),                  # 70 minutes quiet: a new path
+                      ("W1SKM", "15m", 6, "14:05", "CW"), ("XX1UNKNOWN", "20m", 9, "14:07", "CW"))
+        d = sv.spots_video_data(sp, SKIMMERS, HOME, "K5OHY")
+        self.assertEqual(d["spots"], [[0, "W1SKM", "20m", 14, 80], [5, "W1SKM", "15m", 6, 5], [150, "W1SKM", "20m", 9, 150]])
+        self.assertEqual(d["hits"], {"20m": [0, 40, 80, 150], "15m": [5]})                # every placed spot is counted
+        self.assertEqual((d["qsos"], d["kind"], d["modes"], d["ref"], d["first"], d["last"]), ([], "RBN", ["CW"], "", "14:00", "16:30"))
+        self.assertEqual(sorted(d["places"]), ["W1SKM"])
+
+    def test_the_busiest_stretch_and_day(self):
+        sp = spots_of(("W1SKM", "20m", 10, "02:00", "CW"), ("DL1SKM", "20m", 10, "14:00", "CW"), ("DL1SKM", "20m", 12, "14:02", "CW"))
+        d = sv.spots_video_data(sp, SKIMMERS, HOME, "K5OHY")
+        self.assertEqual((d["first"], d["last"], len(d["spots"])), ("14:00", "14:02", 1))       # the morning spot is hours away: left out
+        days = pd.Series(pd.to_datetime(["2026-12-02 23:00", "2026-12-03 01:00", "2026-12-03 02:00", "2026-12-03 03:00"]))
+        self.assertEqual(sv.busiest_spots(days), (pd.Timestamp("2026-12-02 23:00"), pd.Timestamp("2026-12-03 03:00")))
+        week = pd.Series(pd.date_range("2026-12-01", "2026-12-04", freq="2h").append(pd.date_range("2026-12-02 12:00", periods=5, freq="10min")))
+        self.assertEqual(sv.busiest_spots(week), (pd.Timestamp("2026-12-02 00:00"), pd.Timestamp("2026-12-02 22:00")))  # more than a day: its busiest day
+
+    def test_wspr(self):
+        sp = spots_of(("K1RX", "30m", -21, "10:00", None), ("K1RX", "30m", -15, "10:30", None))
+        d = sv.spots_video_data(sp, {"K1RX": (42.0, -72.0)}, HOME, "WB0RLJ", kind="WSPR", units="km")
+        self.assertEqual((d["kind"], d["modes"], d["units"], d["snrLow"], len(d["dots"])), ("WSPR", ["WSPR"], "km", -15, 1))      # a row keeps its best SNR
+        self.assertEqual(d["spots"], [[0, "K1RX", "30m", -15, 30]])
+
+    def test_nothing_to_play(self):
+        self.assertIsNone(sv.spots_video_data(spots_of(("XX1UNKNOWN", "20m", 9, "14:07", "CW")), SKIMMERS, HOME, "K5OHY"))
+        self.assertIsNone(sv.spots_video_data(spots_of(), SKIMMERS, HOME, "K5OHY"))
+
+    def test_the_page_carries_the_counts(self):
+        d = sv.spots_video_data(spots_of(("W1SKM", "20m", 10, "14:00", "CW")), SKIMMERS, HOME, "K5OHY")
+        page = sv.video_page(d)
+        start = page.index("window.REPLAY = ") + len("window.REPLAY = ")
+        self.assertEqual(json.loads(page[start:page.index(";</script>", start)])["hits"], {"20m": [0]})
+        self.assertIn('id="where"', page)                    # the park or place line, typed in, for a video with no log
+
+
 if __name__ == "__main__":
     unittest.main()

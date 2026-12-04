@@ -19,9 +19,12 @@ from compare_stats import locate as skimmer_location
 from conditions import latlon_to_maidenhead
 from log_highlights import stretches
 from rbn_data import country_location
+from maps import distance_km
 from replay import glow_colour
-from ui_common import BAND_COLORS, RBN_SNR_SCALE, snr_color, snr_radius
+from ui_common import BAND_COLORS, RBN_SNR_SCALE, WSPR_SNR_SCALE, snr_color, snr_radius
 
+QUIET_MIN = 60          # My spots: a station heard again on a band within this many minutes keeps its path lit; only after a longer pause is a new
+                        # path drawn (WSPR can be 18,000 spots a day). The counts still take every spot.
 MARGIN_MIN = 15         # RBN spots this many minutes before the first contact and after the last are played too (a CQ before the first answer)
 
 
@@ -80,11 +83,13 @@ def video_data(log, spots, places, skimmers, home, call, units="mi", grid="", an
         sp, when = spots[keep.values], when[keep.values]
     start = min([first] + ([when.min()] if len(when) else [])).floor("min")
 
-    rows, where = [], {}
+    rows, where, far = [], {}, {}
     for spotter, band, snr, t in zip(sp["spotter"], sp["band"], sp["snr"], when):
         if spotter not in where:
             loc = skimmer_location(spotter, skimmers)
             where[spotter] = None if loc is None else [round(float(loc[0]), 3), round(float(loc[1]), 3)]
+            if loc is not None:
+                far[spotter] = round(distance_km(home, loc), 1)
         if where[spotter] is None:
             continue
         rows.append([round((t - start).total_seconds() / 60, 2), spotter, band, int(round(float(snr)))])
@@ -100,6 +105,7 @@ def video_data(log, spots, places, skimmers, home, call, units="mi", grid="", an
         lat, lon = float(w["lat"]), float(w["lon"])
         if not (math.isfinite(lat) and math.isfinite(lon)):
             continue
+        far["Q:" + qcall] = round(distance_km(home, (lat, lon)), 1)
         qsos.append([round((t - start).total_seconds() / 60, 2), qcall, band, round(lat, 3), round(lon, 3), 1 if p2p else 0,
                      country or _country(qcall), str(w.get("source", "") or ""), state or ""])
     qsos.sort()
@@ -113,7 +119,76 @@ def video_data(log, spots, places, skimmers, home, call, units="mi", grid="", an
             "home": [round(float(home[0]), 4), round(float(home[1]), 4)], "start": start.strftime("%Y-%m-%dT%H:%M:00Z"), "modes": modes, "units": units,
             "antenna": antenna, "bands": bands, "colors": {b: glow_colour(BAND_COLORS.get(b, "#3388ff")) for b in bands},
             "places": skim, "countries": {c: _country(c.split("-")[0]) for c in skim}, "snrLow": lo,
-            "dots": [[snr_color(s, RBN_SNR_SCALE), round(snr_radius(s, RBN_SNR_SCALE), 1)] for s in range(lo, hi + 1)], "spots": rows, "qsos": qsos}
+            "dots": [[snr_color(s, RBN_SNR_SCALE), round(snr_radius(s, RBN_SNR_SCALE), 1)] for s in range(lo, hi + 1)], "spots": rows, "qsos": qsos,
+            "km": {c: d for c, d in far.items() if c in skim or c.startswith("Q:")}}
+
+
+def busiest_spots(times):
+    """The stretch of spots the My spots video plays: the busiest stretch (a pause of some hours starts a new one), and of a stretch longer
+    than a day its busiest UTC day. (first, last) or None."""
+    t = _naive(pd.Series(times)).dropna().sort_values().reset_index(drop=True)
+    if t.empty:
+        return None
+    parts = stretches(pd.DataFrame({"time": t}))
+    a, b = max(parts, key=lambda ab: int(((t >= ab[0]) & (t <= ab[1])).sum()))
+    if b - a > pd.Timedelta(hours=24):
+        part = t[(t >= a) & (t <= b)]
+        day = part.dt.floor("D").value_counts().idxmax()
+        part = part[part.dt.floor("D") == day]
+        a, b = part.min(), part.max()
+    return a, b
+
+
+def spots_video_data(spots, locs, home, call, kind="RBN", units="mi", grid="", antenna=""):
+    """What the My spots video plays: the spots alone, with no log, from the busiest stretch (busiest_spots), at the skimmers or WSPR
+    receivers that can be placed. A station's spots on one band go as one row [first minute, station, band, best SNR, last minute] until a pause
+    of QUIET_MIN minutes, so a busy WSPR day stays light; "hits" keeps the minute of every spot on each band, so the counts stay whole. None
+    when no spot can be placed."""
+    if spots is None or spots.empty:
+        return None
+    sp = spots[spots["snr"].notna()]
+    when = _naive(sp["time"])
+    span = busiest_spots(when)
+    if span is None:
+        return None
+    keep = ((when >= span[0]) & (when <= span[1])).values
+    sp, when = sp[keep], when[keep]
+    start = span[0].floor("min")
+    where, groups, hits, far = {}, {}, {}, {}
+    for spotter, band, snr, t in sorted(zip(sp["spotter"], sp["band"], sp["snr"], when), key=lambda r: r[3]):
+        if spotter not in where:
+            loc = skimmer_location(spotter, locs)
+            where[spotter] = None if loc is None else [round(float(loc[0]), 3), round(float(loc[1]), 3)]
+            if loc is not None:
+                far[spotter] = round(distance_km(home, loc), 1)
+        if where[spotter] is None:
+            continue
+        m, snr = round((t - start).total_seconds() / 60, 2), int(round(float(snr)))
+        hits.setdefault(band, []).append(int(m))
+        g = groups.setdefault((spotter, band), [])
+        if g and m - g[-1][4] < QUIET_MIN:
+            g[-1][3], g[-1][4] = max(g[-1][3], snr), m
+        else:
+            g.append([m, spotter, band, snr, m])
+    rows = sorted(r for g in groups.values() for r in g)
+    if not rows:
+        return None
+    wspr = kind == "WSPR"
+    if wspr:
+        modes = ["WSPR"]
+    else:
+        modes = sorted({str(m).strip().upper() for m in sp.get("tx_mode", pd.Series(dtype=str)).dropna() if str(m).strip()}) or ["CW"]
+    skim = {c: p for c, p in where.items() if p is not None}
+    order = list(BAND_COLORS)
+    bands = sorted({r[2] for r in rows}, key=lambda b: order.index(b) if b in order else 99)
+    lo, hi = min(r[3] for r in rows), max(r[3] for r in rows)
+    scale = WSPR_SNR_SCALE if wspr else RBN_SNR_SCALE
+    return {"call": call, "file": call.replace("/", "-") or "spots", "ref": "", "grid": grid or latlon_to_maidenhead(*home),
+            "home": [round(float(home[0]), 4), round(float(home[1]), 4)], "start": start.strftime("%Y-%m-%dT%H:%M:00Z"), "modes": modes, "units": units,
+            "antenna": antenna, "bands": bands, "colors": {b: glow_colour(BAND_COLORS.get(b, "#3388ff")) for b in bands},
+            "places": skim, "countries": {c: _country(c.split("-")[0]) for c in skim}, "snrLow": lo,
+            "dots": [[snr_color(s, scale), round(snr_radius(s, scale), 1)] for s in range(lo, hi + 1)], "spots": rows, "qsos": [],
+            "hits": hits, "km": {c: far[c] for c in skim}, "kind": "WSPR" if wspr else "RBN", "first": span[0].strftime("%H:%M"), "last": span[1].strftime("%H:%M")}
 
 
 def video_page(data):
@@ -156,10 +231,11 @@ _PAGE = r"""<!DOCTYPE html>
 <div id="stage"><canvas id="out"></canvas><canvas id="guide"></canvas></div>
 <div id="bar">
   <button id="play" class="primary">Play</button>
-  <label>Show <select id="show"><option value="qso" selected>Contacts (my log)</option><option value="rbn">RBN (who heard me)</option></select></label>
+  <label id="showL">Show <select id="show"><option value="qso" selected>Contacts (my log)</option><option value="rbn">RBN (who heard me)</option></select></label>
   <label>Length <select id="len"><option value="15">15 s</option><option value="20" selected>20 s</option><option value="30">30 s</option><option value="45">45 s</option><option value="60">60 s</option></select></label>
   <label>Shape <select id="shape"><option value="tall" selected>Tall 9:16 (Shorts, Reels)</option><option value="square">Square</option><option value="wide">Wide 16:9</option></select></label>
   <label>Antenna <input id="ant" value="" size="16" placeholder="optional, e.g. EFHW at 30 ft"></label>
+  <label id="whereL">Park / place <input id="where" value="" size="16" placeholder="optional, e.g. POTA US-2989"></label>
   <label class="chk"><input type="checkbox" id="slow" checked> Slow down for DX</label>
   <label class="chk" title="Only on this screen: it is never in the saved video or picture"><input type="checkbox" id="guideOn"> Show where YouTube and Instagram put their buttons</label>
   <button id="save">Save video</button>
@@ -215,15 +291,23 @@ for (const [m, call, band, lat, lon, p2p, country, source, state] of D.qsos) {
 // A video shows one or the other: your contacts (MODE "qso") or the RBN spots (MODE "rbn"). EV is that one timeline; LAST, the bands,
 // the places framed all through and the whole-day frame follow it (set by setMode).
 const ALL = {
-  rbn: D.spots.map(([m, call, band, snr]) => ({ m, call, band, snr, q: false })),
-  qso: D.qsos.map(([m, call, band, , , p2p]) => ({ m, call: "Q:" + call, band, snr: 0, q: true, p2p: !!p2p })).sort((a, b) => a.m - b.m),
+  rbn: D.spots.map(([m, call, band, snr, end]) => ({ m, call, band, snr, q: false, end: end === undefined ? m : end })),
+  qso: D.qsos.map(([m, call, band, , , p2p]) => ({ m, call: "Q:" + call, band, snr: 0, q: true, p2p: !!p2p, end: m })).sort((a, b) => a.m - b.m),
 };
+// My spots has no log: spots alone (ONLY), from the RBN or WSPR (D.kind). Its rows each stand for a station heard on a band until a pause, and
+// HITS holds the minute of every spot on each band, so the counts take every spot.
+const ONLY = D.qsos.length === 0, WSPR = D.kind === "WSPR", NOUN = WSPR ? "receivers" : "skimmers", HITS = D.hits || null;
+const TOTAL = HITS ? Object.values(HITS).reduce((a, l) => a + l.length, 0) : D.spots.length;
+const KIND = WSPR ? "wspr" : "rbn";
+const NEAR_DOT = WSPR ? 0.55 : 1;           // WSPR: hundreds of receivers close to home, so their dots and rings are smaller and do not run together
+const placeLine = () => { const w = document.getElementById("where"); return (w && w.value.trim()) || D.ref; };
 // The other kind's running count goes in the corner too: skimmers heard so far in the contacts video, contacts so far in the RBN video.
 // No CW in the log means no RBN at all (the RBN hears CW): pick.py then sends no spots, and the RBN choices are hidden.
 const HAS_RBN = D.spots.length > 0, MODES = (D.modes || ["CW"]).join(" / ");
-const SKIM_FIRST = Object.values(D.spots.reduce((o, [m, c]) => (c in o ? o : { ...o, [c]: m }), {})).sort((a, b) => a - b);
+const base = c => c.split("-")[0].toUpperCase();          // one station with several receivers (W1AW-1, W1AW-2) counts once, as the app's pages do
+const SKIM_FIRST = Object.values(D.spots.reduce((o, [m, c]) => (base(c) in o ? o : { ...o, [base(c)]: m }), {})).sort((a, b) => a - b);
 const QSO_MIN = D.qsos.map(q => q[0]).sort((a, b) => a - b);
-const upTo = (list, m) => { let n = 0; while (n < list.length && list[n] <= m) n++; return n; };
+const upTo = (list, m) => { let lo = 0, hi = list.length; while (lo < hi) { const k = (lo + hi) >> 1; if (list[k] <= m) lo = k + 1; else hi = k; } return lo; };   // how many of a sorted list are <= m
 let MODE = "qso", EV = ALL.qso, LAST = 1, BANDS = D.bands, near = [], wholeDay = null;
 const QFADE = 45;                           // minutes a contact's path stays (a DX contact: DX_FADE)
 
@@ -236,7 +320,7 @@ function km(a, b) {
 const unwrap = (lng, ref) => lng - 360 * Math.round((lng - ref) / 360);
 const dist = {}, gc = {};
 for (const [c, p] of Object.entries(D.places)) {
-  dist[c] = km(D.home, p);
+  dist[c] = (D.km && D.km[c]) || km(D.home, p);           // the app's own distance (WGS84), so the farthest matches the page
   const v = ll => [Math.cos(ll[0] * rad) * Math.cos(ll[1] * rad), Math.cos(ll[0] * rad) * Math.sin(ll[1] * rad), Math.sin(ll[0] * rad)];
   const a = v(D.home), b = v(p), w = Math.acos(Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])), s = Math.sin(w) || 1, pts = [];
   let prev = HLNG;
@@ -252,6 +336,7 @@ const isDx = c => dist[c] >= DX_KM;
 let far = ["", 0], qfar = ["", 0];          // the farthest skimmer, and the farthest station you worked
 for (const [c, d] of Object.entries(dist)) { if (isQ(c)) { if (d > qfar[1]) qfar = [c, d]; } else if (d > far[1]) far = [c, d]; }
 const fade = p => p.q ? (p.dx ? DX_FADE : QFADE) : (p.dx ? DX_FADE : FADE);
+const age = p => minute - Math.max(p.last, Math.min(p.until, minute));       // minutes since the path was last heard (0 while it is still being heard)
 const KM = D.units === "km", UNIT = KM ? "km" : "mi", UNIT_LONG = KM ? "km" : "miles";
 const miles = k => Math.round(KM ? k : k * 0.621371).toLocaleString("en-US");          // a distance in the page's units (miles or km)
 const countryOf = c => NICE[D.countries[c]] || D.countries[c] || "";
@@ -407,6 +492,10 @@ document.getElementById("guideOn").onchange = drawGuide;
 addEventListener("resize", fitFrame);
 try { window.top.addEventListener("resize", () => { try { fitFrame(); } catch (e) {} }); } catch (e) {}
 
+function countHits() {               // My spots: every spot up to this minute, on each band and in all
+  qCount = 0;
+  for (const b of BANDS) { bandCount[b] = upTo(HITS[b] || [], minute); qCount += bandCount[b]; }
+}
 function tick(dt) {
   clock += dt;
   if (phase === "intro" && clock >= INTRO) phase = "play";
@@ -419,12 +508,13 @@ function tick(dt) {
   if (phase === "outro" && clock - phaseT > OUTRO && playing) finish();
 
   while (phase !== "intro" && next < EV.length && EV[next].m <= minute) {
-    const { m, call, band, snr, q, p2p } = EV[next++], key = call + "|" + band, dx = isDx(call);
-    bandCount[band]++; qCount++; lastSeen[band] = m; if (p2p) ppSeen.add(key);         // contacts (or spots) so far, on each band and in all
+    const { m, call, band, snr, q, p2p, end } = EV[next++], key = call + "|" + band, dx = isDx(call);
+    if (!HITS) { bandCount[band]++; qCount++; }                                         // contacts (or spots) so far, on each band and in all
+    lastSeen[band] = Math.max(lastSeen[band] === undefined ? -1e9 : lastSeen[band], end); if (p2p) ppSeen.add(key);
     let p = paths.get(key);
-    if (p && m - p.last <= fade(p)) { p.last = m; p.snr = Math.max(p.snr, snr); p.p2p = p.p2p || p2p; continue; }
+    if (p && m - Math.max(p.last, p.until) <= fade(p)) { p.last = m; p.until = Math.max(p.until, end); p.snr = Math.max(p.snr, snr); p.p2p = p.p2p || p2p; continue; }
     const isNew = !(q ? worked : heard).has(call);
-    p = { call, band, dx, snr, q, p2p, first: m, last: m, progress: 0, landed: null };
+    p = { call, band, dx, snr, q, p2p, first: m, last: m, until: end, progress: 0, landed: null };
     paths.set(key, p);
     if (dx && isNew && chosen.has(call) && document.getElementById("slow").checked) {
       if (!moment) { moment = { at: clock, path: p }; lastMomentAt = clock; } else queued.push(p);      // one at a time: the next waits its turn
@@ -440,8 +530,9 @@ function tick(dt) {
         if (star) callouts.push({ path: p, at: clock, life: Math.min(3.4, MOMENT * 0.8), big: true });
         for (const c of callouts) if (c.path === p && c.at === null) c.at = clock;
       }
-    } else if (minute - p.last > fade(p)) paths.delete(key);
+    } else if (age(p) > fade(p)) paths.delete(key);
   }
+  if (HITS) countHits();
   if (moment && clock - moment.at > MOMENT) moment = null;
   while (!moment && queued.length) { const p = queued.shift(); if (p.landed === null || clock - p.landed < 0.6) { moment = { at: clock, path: p }; lastMomentAt = clock; } }
   callouts = callouts.filter(c => c.at === null || clock - c.at < c.life);
@@ -566,7 +657,7 @@ function drawDayMap(t) {
     for (const e of list) if (!top.has(e.call) || e.snr > top.get(e.call)) top.set(e.call, e.snr);
     for (const [c, snr] of [...top].sort((x, y) => x[1] - y[1])) {        // the strongest drawn last, on top
       const [x, y] = scr(...gc[c][64]), dot = snrDot(snr);
-      ctx.globalAlpha = a; ctx.fillStyle = dot[0]; ctx.beginPath(); ctx.arc(x, y, dot[1] * U * 0.9, 0, 7); ctx.fill();
+      ctx.globalAlpha = a; ctx.fillStyle = dot[0]; ctx.beginPath(); ctx.arc(x, y, dot[1] * U * 0.9 * (isDx(c) ? 1 : NEAR_DOT), 0, 7); ctx.fill();
       ctx.lineWidth = 1.2 * U; ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.stroke();
     }
   }
@@ -588,7 +679,7 @@ function drawSpots() {
     ctx.globalAlpha = (p.q ? (p.dx ? 0.38 : 0.28) : (p.dx ? 0.32 : 0.2)) * fadeOut; ctx.lineWidth = (p.q ? (p.dx ? 24 : 16) : (p.dx ? 20 : 11)) * U; ctx.stroke();
   }
   for (const p of list) {
-    const alpha = Math.max(0, 1 - (minute - p.last) / fade(p)) * fadeOut;
+    const alpha = Math.max(0, 1 - age(p) / fade(p)) * fadeOut;
     pathLine(p, p.progress); ctx.strokeStyle = D.colors[p.band]; ctx.globalAlpha = alpha;
     ctx.lineWidth = (p.q ? (p.dx ? 6.5 : 5) : (p.dx ? 5 : 3.2)) * U; ctx.stroke();
     if (p.landed === null) {        // the bright head of a path still growing
@@ -611,11 +702,11 @@ function drawSpots() {
       continue;
     }
     // an RBN spot: the app's SNR dot, with a burst and a ring (as in the RBN video you liked)
-    const dot = snrDot(p.snr), r = dot[1] * 1.25 * U * (p.dx ? 1.3 : 0.8);
+    const dot = snrDot(p.snr), r = dot[1] * 1.25 * U * (p.dx ? 1.3 : 0.8 * NEAR_DOT);
     ctx.beginPath(); ctx.arc(x, y, r * (1 + (p.dx ? 2.6 : 1.6) * burst), 0, 7);
     ctx.fillStyle = dot[0]; ctx.globalAlpha = alpha * (0.6 + 0.4 * burst); ctx.fill();
     if (rt < 1) {                   // the ring that spreads out as the path lands
-      ctx.beginPath(); ctx.arc(x, y, r * (1.5 + (p.dx ? 7 : 2.6) * ease(rt)), 0, 7);
+      ctx.beginPath(); ctx.arc(x, y, r * (1.5 + (p.dx ? 7 : 2.6 * NEAR_DOT) * ease(rt)), 0, 7);
       ctx.strokeStyle = D.colors[p.band]; ctx.lineWidth = (p.dx ? 4 : 2) * U; ctx.globalAlpha = (1 - rt) * (p.dx ? 0.9 : 0.55) * fadeOut; ctx.stroke();
     }
   }
@@ -658,6 +749,7 @@ function drawCallout(c) {
 }
 
 function drawTitles() {
+  const UU = U;
   const tall = W < H, m = (tall ? 66 : 46) * U, T = tall ? 190 * U : 0, ant = document.getElementById("ant").value.trim();     // tall: below the apps' top bar
   const titleA = phase === "intro" ? Math.max(0, (clock - INTRO + 0.5) / 0.5) : 1;
   // a dark band behind the titles, so they read over any part of the map
@@ -670,10 +762,11 @@ function drawTitles() {
   ctx.fillStyle = g2; ctx.fillRect(0, H - gh, W, gh);
 
   text(D.call, m, T + m + 66 * U, 76, "#ffffff", 800, "left", titleA);
-  text(D.ref ? `${D.ref} · ${D.grid}` : D.grid, m, T + m + 112 * U, 32, "#ffd23c", 700, "left", titleA);
+  const ref = placeLine();
+  text(ref ? `${ref} · ${D.grid}` : D.grid, m, T + m + 112 * U, 32, "#ffd23c", 700, "left", titleA);
   let y = T + m + 152 * U;
   if (ant) { text(ant, m, y, 28, "#ffffff", 600, "left", titleA); y += 38 * U; }
-  text(`${DAY} · ${MODES} · ${MODE === "qso" ? "contacts from my log" : "Reverse Beacon Network"}`, m, y, 24, "#b8c4e4", 500, "left", titleA);
+  text([DAY, MODES, MODE === "qso" ? "contacts from my log" : WSPR ? "" : "Reverse Beacon Network"].filter(Boolean).join(" · "), m, y, 24, "#b8c4e4", 500, "left", titleA);
   if (tall) {                       // the name and the map credit, where the apps' caption cannot cover them
     text("FarField Lab", m, y + 36 * U, 22, "#ffffff", 700, "left", 0.8 * titleA);
     ctx.font = `700 ${22 * U}px ${FONT}`;
@@ -694,17 +787,23 @@ function drawTitles() {
     if (ppSeen.size) { text(`${ppSeen.size} park to park`, cx, yy, 22, PARK, 700, "right", fade); yy += 30 * U; }
     if (HAS_RBN) text(`${upTo(SKIM_FIRST, minute)} RBN skimmers heard me`, cx, yy, 22, "#b8c4e4", 700, "right", fade);
   } else {
-    text(`${heard.size} skimmers`, cx, by + 46 * U, 38, "#ffffff", 800, "right", fade);
-    text(`${qCount} spots`, cx, by + 82 * U, 22, "#b8c4e4", 700, "right", fade);
-    text(`${upTo(QSO_MIN, minute)} QSOs in my log`, cx, by + 112 * U, 22, "#ffffff", 700, "right", fade);
+    text(`${new Set([...heard.keys()].map(base)).size} ${NOUN}`, cx, by + 46 * U, 38, "#ffffff", 800, "right", fade);
+    text(`${qCount.toLocaleString("en-US")} spots`, cx, by + 82 * U, 22, "#b8c4e4", 700, "right", fade);
+    if (!ONLY) text(`${upTo(QSO_MIN, minute)} QSOs in my log`, cx, by + 112 * U, 22, "#ffffff", 700, "right", fade);
   }
   // the bands: in a tall video two rows under a heading, just above the apps' caption area (the right side is the apps' buttons); in
   // square and wide a row along the bottom
   ctx.font = `700 ${26 * U}px ${FONT}`;
-  const chips = BANDS.map(b => ({ b, label: `${b}  ${bandCount[b]}`, active: b in lastSeen && minute - lastSeen[b] < 6 }));
-  const widths = chips.map(c => ctx.measureText(c.label).width + 52 * U), gap = 14 * U;
+  const chips = BANDS.map(b => ({ b, label: `${b}  ${bandCount[b].toLocaleString("en-US")}`, active: b in lastSeen && minute - lastSeen[b] < 6 }));
+  const widths = chips.map(c => ctx.measureText(c.label).width + 52 * U);
+  let gap = 14 * U, cs = 1;
+  {                                 // a row that would run past the edge (many bands, big counts) makes all the buttons a little smaller
+    const rowsW = (W <= H ? [widths.slice(0, 4), widths.slice(4)] : [widths]).map(r => r.reduce((a, w) => a + w + gap, -gap));     // the rows as drawn below
+    cs = Math.min(1, (tall ? SAFE.r - SAFE.l : W - 2 * m) / Math.max(1, ...rowsW));
+    widths.forEach((w, i) => { widths[i] = w * cs; }); gap *= cs;
+  }
   const chip = (c, x, yy, w) => {
-    const col = D.colors[c.b];
+    const col = D.colors[c.b], U = UU * cs;
     ctx.globalAlpha = (c.active ? 1 : 0.55) * titleA;
     ctx.fillStyle = "rgba(6,10,24,.8)"; ctx.strokeStyle = c.active ? col : "rgba(255,255,255,.22)"; ctx.lineWidth = 2.5 * U;
     ctx.beginPath(); ctx.roundRect(x, yy - 34 * U, w, 46 * U, 23 * U); ctx.fill(); ctx.stroke();
@@ -757,10 +856,11 @@ function drawCards() {
     ctx.globalAlpha = a * 0.55; ctx.fillStyle = "#05070d"; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
     const y = H / 2 - 90 * U;
     text(D.call, W / 2, y, 130, "#ffffff", 800, "center", a);
-    text(D.ref || D.grid, W / 2, y + 72 * U, 46, "#ffd23c", 700, "center", a);
+    text(placeLine() || D.grid, W / 2, y + 72 * U, 46, "#ffd23c", 700, "center", a);
     text(DAY, W / 2, y + 126 * U, 34, "#dbe4ff", 600, "center", a);
     if (ant) text(ant, W / 2, y + 176 * U, 34, "#ffffff", 600, "center", a);
-    text(MODE === "qso" ? "Who I worked, from my log" : "Who heard my CW, on the Reverse Beacon Network", W / 2, y + 236 * U, 26, "#b8c4e4", 500, "center", a);
+    text(MODE === "qso" ? "Who I worked, from my log" : WSPR ? "Who heard my WSPR" : `Who heard my ${ONLY ? MODES : "CW"}, on the Reverse Beacon Network`,
+         W / 2, y + 236 * U, 26, "#b8c4e4", 500, "center", a);
   }
   if ((phase === "outro" || phase === "done") && clock - phaseT > 1.0) {          // the closing card, once the day's map has drawn
     const tall = W < H, a = Math.min(1, (clock - phaseT - 1.0) / 0.7), t = tall ? cardTall() : null;      // tall: above the band buttons
@@ -781,12 +881,12 @@ function drawCards() {
       line(`Farthest: ${name(qfar[0])}, ${countryOf(qfar[0])}`, 152, 30, "#ffd23c", 700);
       line(`${ENDING.qfarAbout}${miles(qfar[1])} ${UNIT_LONG}`, 192, 30, "#ffd23c", 700);
     } else {
-      line(`${D.spots.length} spots`, 0, 72, "#ffffff", 800);
-      line(`${ENDING.skimmers} skimmers · ${BANDS.length} bands`, 62, 34, "#dbe4ff", 600);
+      line(`${TOTAL.toLocaleString("en-US")} spots`, 0, 72, "#ffffff", 800);
+      line(`${ENDING.skimmers} ${NOUN} · ${BANDS.length} band${BANDS.length === 1 ? "" : "s"}`, 62, 34, "#dbe4ff", 600);
       line(`Farthest: ${far[0]}, ${countryOf(far[0])}`, 128, 30, "#ffd23c", 700);
       line(`${miles(far[1])} ${UNIT_LONG}`, 168, 30, "#ffd23c", 700);
     }
-    const other = MODE === "qso" ? (HAS_RBN ? ` · heard by ${ENDING.skimmers} RBN skimmers` : "") : ` · ${ENDING.qsos} QSOs in my log`;
+    const other = MODE === "qso" ? (HAS_RBN ? ` · heard by ${ENDING.skimmers} RBN skimmers` : "") : ONLY ? "" : ` · ${ENDING.qsos} QSOs in my log`;
     line(`${hhmm(EV[0].m)}–${hhmm(LAST - 1)} UTC${other}`, MODE === "qso" ? 232 : 212, 24, "#b8c4e4", 600);
   }
 }
@@ -799,8 +899,8 @@ const ENDING = (() => {
     if (state && (country === "United States" || country === "Canada")) st.add(state);
     if (p2p) pp.add(call + "|" + band);
   }
-  return { qsos: D.qsos.length, skimmers: Object.keys(D.countries).filter(c => !isQ(c)).length, states: st.size, countries: ct.size, p2p: pp.size,
-           qfarAbout: /^center of/.test(QINFO[qfar[0]].source) ? "about " : "" };
+  return { qsos: D.qsos.length, skimmers: new Set(Object.keys(D.countries).filter(c => !isQ(c)).map(base)).size, states: st.size, countries: ct.size, p2p: pp.size,
+           qfarAbout: qfar[0] && /^center of/.test(QINFO[qfar[0]].source) ? "about " : "" };
 })();
 
 function frame(t) {
@@ -839,7 +939,7 @@ function start(record) {
     recorder = new MediaRecorder(out.captureStream(30), { mimeType: type, videoBitsPerSecond: 16e6 });
     recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
     recorder.onstop = () => {
-      const blob = new Blob(chunks, { type }), name = `${D.file}-${D.start.slice(0, 10)}-${MODE === "qso" ? "contacts" : "rbn"}-replay-${$("shape").value}.${type.includes("mp4") ? "mp4" : "webm"}`;
+      const blob = new Blob(chunks, { type }), name = `${D.file}-${D.start.slice(0, 10)}-${MODE === "qso" ? "contacts" : KIND}-replay-${$("shape").value}.${type.includes("mp4") ? "mp4" : "webm"}`;
       const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
       status.innerHTML = `Saved <a href="${a.href}" download="${name}">${name}</a> (${(blob.size / 1e6).toFixed(1)} MB).`;
     };
@@ -855,7 +955,8 @@ $("show").onchange = e => { setMode(e.target.value); reset(); clock = 0; phase =
 // ---- the pictures: the finished map of the whole day, with the titles and the card, saved as an image without playing the video ----
 function showWholeDay() {
   reset(); minute = LAST; qCount = EV.length; clock = 100; phaseT = 0; phase = "done";
-  for (const e of EV) { bandCount[e.band]++; lastSeen[e.band] = LAST; if (e.p2p) ppSeen.add(e.call + "|" + e.band); (e.q ? worked : heard).set(e.call, e.band); }
+  for (const e of EV) { if (!HITS) bandCount[e.band]++; lastSeen[e.band] = LAST; if (e.p2p) ppSeen.add(e.call + "|" + e.band); (e.q ? worked : heard).set(e.call, e.band); }
+  if (HITS) countHits();
 }
 function drawNow() {
   camera(); ctx.fillStyle = "#1c1f26"; ctx.fillRect(0, 0, W, H);
@@ -871,17 +972,19 @@ async function savePicture(mode) {
   }
   drawNow();
   const blob = await new Promise(r => out.toBlob(r, "image/png"));
-  const name = `${D.file}-${D.start.slice(0, 10)}-${mode === "qso" ? "qso" : "rbn"}-map-${$("shape").value}.png`;
+  const name = `${D.file}-${D.start.slice(0, 10)}-${mode === "qso" ? "qso" : KIND}-map-${$("shape").value}.png`;
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
   status.innerHTML = `Saved <a href="${a.href}" download="${name}">${name}</a> (${(blob.size / 1e6).toFixed(1)} MB).`;
-  if (was !== mode) { $("show").value = mode; }           // leave the picture's map on screen, with Show set to match
+  if (was !== mode && $("show")) { $("show").value = mode; }           // leave the picture's map on screen, with Show set to match
   lock(false); $("play").textContent = "Play";
 }
-$("picQ").onclick = () => savePicture("qso");
+if (ONLY) { $("showL").remove(); $("picQ").remove(); $("picR").textContent = "Save map picture"; }     // My spots: the spots alone
+else { $("whereL").remove(); $("picQ").onclick = () => savePicture("qso"); }
 if (!HAS_RBN) { $("show").querySelector('option[value="rbn"]').remove(); $("picR").remove(); }
 if (HAS_RBN) $("picR").onclick = () => savePicture("rbn");
+for (const id of ["ant", "where"]) if ($(id)) $(id).oninput = () => { if (!playing) drawNow(); };
 
-setMode("qso"); preload(); setShape("tall"); reset(); phase = "idle";
+setMode(ONLY ? "rbn" : "qso"); preload(); setShape("tall"); reset(); phase = "idle";
 requestAnimationFrame(frame);
 window._run = (seconds, until) => {        // for checking while the window is hidden: play frames by hand
   let t = performance.now();

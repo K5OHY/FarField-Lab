@@ -4,6 +4,7 @@ import streamlit as st
 
 import cw_speed
 import session_report as sr
+import share_video as sv
 from charts import _scorecard_display, bearing_chart
 from compare_stats import locate as skimmer_location, placed_by_base
 from data_sources import place_old_skimmers, skimmer_data
@@ -191,6 +192,20 @@ def _replay_html(spots, locs, home, label, callsign, tiles, scale, noun):
     return html
 
 
+def _video_view(spots, locs, home, callsign, kind, units):
+    """The Video choice above the map: the spots played back as a short video to post (share_video.py), in place of the map."""
+    data = sv.spots_video_data(spots, locs, home, callsign, kind, units)
+    if data is None:
+        st.info("No spots that can be placed on the map → no video.")
+        return
+    st.iframe(sv.video_page(data), height="content")
+    day = pd.Timestamp(data["start"]).strftime("%d %b")
+    whole = spots["time"].min().floor("min").strftime("%H:%M") == data["first"] and spots["time"].max().strftime("%H:%M") == data["last"]
+    st.caption(f":material/movie: {day} · {data['first']}–{data['last']} UTC"
+               + ("" if whole else " (busiest stretch · narrow the sidebar's time window for another)")
+               + " · Save video → MP4 made on your computer, nothing uploaded")
+
+
 def spots_page():
     if BANNER.exists():
         st.image(str(BANNER), width="stretch")
@@ -285,17 +300,23 @@ def spots_page():
                       f"{f' and {len(placed) - 3} more' if len(placed) > 3 else ''}" if placed else ""))
 
         _band_buttons(all_bands, band_options, band_counts)                   # just above the map, where it is in view while you look at it
-        replay = st.segmented_control("Map", ["All spots", "Replay"], default="All spots", key="spots_map_mode", label_visibility="collapsed",
-                                      help="Replay plays your spots back through the day (UTC), so you can watch the bands open and close.") == "Replay"
+        mode = st.segmented_control("Map", ["All spots", "Replay", "🎬 Video"], default="All spots", key="spots_map_mode", label_visibility="collapsed",
+                                    help="Replay plays your spots back through the day (UTC), so you can watch the bands open and close. "
+                                         "Video makes a short video of them to post (YouTube Shorts, Instagram Reels).")
+        replay, video = mode == "Replay", mode == "🎬 Video"
         replay_html = _replay_html(spots, locs, home, label, ss.callsign, tiles, scale, noun) if replay else None
         map_html = replay_html or _map_html(spots, locs, home, label, ss.callsign, show_all and not wspr, tiles, units, stats["farthest"], scale, noun)
-        st.iframe(map_html, height=720)
+        if video:
+            _video_view(spots, locs, home, ss.callsign, ss.kind, units)
+        else:
+            st.iframe(map_html, height=720)
         if replay_html:
             st.caption(f":material/play_circle: Press ▶ to play your spots through the day, in UTC. Each path flies out at the minute it was heard and "
                        f"fades over {FADE_MIN} minutes; faint white dots are {noun}s that heard you earlier. The shaded side is night, and its edge is the "
                        "grey line. Drag the slider, or click a bar under it (a taller bar has more spots), to jump to a time. The map style is in the "
                        "layer button at the bottom left.")
-        st.caption(ZOOM_HINT)
+        if not video:
+            st.caption(ZOOM_HINT)
         st.caption(":material/info: A quiet part of the map can mean no one was listening there, not that the path was closed.")
 
         # The PDF is built when the button is clicked, outside this script run, where st.session_state is not available,
