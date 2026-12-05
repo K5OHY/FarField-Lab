@@ -57,15 +57,13 @@ class PotaDupes(unittest.TestCase):
         log = log_of(rec("W1AW", mode="SSB", submode="USB"), rec("W1AW", hhmm="1810", mode="SSB", submode="USB"))
         self.assertEqual(lc.counted(log).attrs["dupes"], 1)
 
-    def test_the_contacts_card_says_how_many_dupes_are_left_out(self):
-        import log_check_html as lh
+    def test_the_summary_counts_the_contacts_without_the_dupes(self):
+        from views.log_view import _summary_card
         log = log_of(rec("W1AW", hhmm="1800"), rec("W1AW", hhmm="1830"), rec("K2XX", hhmm="1840"))
         counted = lc.counted(log)
-        card = lambda lg, n, pota: lh.tiles_html(dict(lc.summary(lg), dupes=n, pota=pota, states=0), 0)
-        self.assertIn("1 dupe not counted", card(counted, counted.attrs["dupes"], True))
-        self.assertIn(">2<", card(counted, counted.attrs["dupes"], True).replace(" ", ""))          # the number already leaves the dupe out
-        self.assertIn("no dupes", card(lc.counted(log_of(rec("W1AW"))), 0, True))                    # a POTA log with none says so
-        self.assertNotIn("dupe", card(log, 0, False))                                                 # not a POTA log: nothing said
+        card = _summary_card(counted, dict(lc.summary(counted), pota=True), lc.worked_summary(counted), lc.repeat_stations(counted), "K5OHY", "", 100, rbn=None)
+        self.assertIn('>2</div><div class="l">QSOs', card)                                            # the number already leaves the dupe out
+        self.assertNotIn("dupe", card)                                                                # said once, in the line above it ("Read 3 contacts · 1 dupe not counted")
 
     def test_a_log_not_made_from_a_park_keeps_every_contact(self):
         log = log_of(rec("W1AW", park=""), rec("W1AW", hhmm="1830", park=""))
@@ -83,7 +81,7 @@ class PotaValidDays(unittest.TestCase):
         acts = pd.DataFrame(columns=["call", "date", "total", "cw", "phone", "data"])
         card = lc.pota_compare(lc.counted(log), "US-3053", {"reference": "US-3053", "name": "Test park"}, acts, "K5OHY")
         self.assertEqual([(r["date"].day, r["valid"]) for r in card["rows"]], [(12, True), (13, False)])
-        notes = " ".join(b for _, b in lc.pota_notes(card))
+        notes = " ".join(lc.pota_brief(card))
         self.assertNotIn("A valid POTA activation", notes)                       # a valid day needs no saying
         self.assertIn("Not a valid POTA activation on its own: < 10", notes)
 
@@ -109,7 +107,7 @@ class SotaRules(unittest.TestCase):
         card = self.card(["W1AW", "K2XX", "W3XX", "W1AW"])
         row = card["rows"][0]
         self.assertEqual((row["stations"], row["qualified"], row["points"]), (3, False, 0))
-        self.assertIn("does not qualify", " ".join(b for _, b in lc.pota_notes(card)))
+        self.assertIn("does not qualify", " ".join(lc.pota_brief(card)))
 
     def test_points_once_a_calendar_year(self):
         earlier = pd.DataFrame({"call": ["K5OHY"], "date": [pd.Timestamp("2026-03-01")], "total": [12], "cw": [0], "phone": [0], "data": [0]})

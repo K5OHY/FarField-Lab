@@ -217,7 +217,7 @@ GUIDES = {
                 "were reported, and RBN shows which skimmers decoded your CW.",
         steps=["Set your power first, unless your log gives it (TX_PWR): the work starts as soon as a log is loaded.",
                "Upload your ADIF log (most logging programs can export one) and check the callsign and grid square taken from it.",
-               "Read the row of findings under the numbers: each one is a link to the part of the page it comes from.",
+               "Read the summary card, then use the buttons under it to jump to each part.",
                "In the openings, pick a destination from the tabs (only those with something to show are listed), read the lines worth a look, then open *Details for one band and time* and switch on *Show what is behind this window* to see the stations, spots and contacts behind a bar. *Nearby WSPR shows* switches between what was decoded and an estimate for your station. *Regional* shows the eight compass directions."],
         shows=["Your session in numbers: contacts, stations, bands, the active rate, and who worked you on more than one band.",
                "What you worked: DXCC entities, continents, US states, provinces and CQ zones, and session highlights: when each other continent first answered, the farthest contact on each band, and a note when stations were worked again on the same band.",
@@ -249,7 +249,7 @@ QUICK = [
          note="It uses WSPR stations near you, so you don't need a transmitter."),
     dict(key="log", goal="Make sense of a session", icon=":material/fact_check:", page="Log analysis",
          need="An ADIF file (.adi or .adif) exported from your logging program, and the power you used. Made with POTA and SOTA activations in mind; any log works.",
-         steps=["Set your power, unless your log gives it.", "Upload your ADIF file.", "Start with the row of findings under the numbers."],
+         steps=["Set your power, unless your log gives it.", "Upload your ADIF file.", "Start with the summary card and the buttons under it."],
          note="Example logs open from the page: a POTA activation, a SOTA summit, a solar-storm day."),
 ]
 

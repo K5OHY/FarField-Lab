@@ -1433,17 +1433,22 @@ class LogCheckPictures(unittest.TestCase):
         self.assertIn("CW contacts", html)
         self.assertIn("+21 other modes", html)
 
-    def test_the_four_tiles_are_facts_from_the_log(self):
+    def test_the_summary_card_says_each_number_once(self):
+        from views.log_view import _summary_card
         s = lc.summary(self.log)
-        html = lh.tiles_html(s, 1)
-        self.assertIn("bands worked", html)
-        self.assertIn("estimated active rate", html)
-        self.assertIn("came back on another band", html)
+        html = _summary_card(self.log, s, lc.worked_summary(self.log), lc.repeat_stations(self.log), "K5OHY", "EM12ab (where K5OHY is registered)", 100, rbn=None)
+        self.assertIn("<h3>K5OHY</h3>", html)                                               # not a park, summit or contest: your call
+        self.assertIn("18 Nov 2026 · 20:00–20:22 UTC · EM12ab · 100 W<", html)              # the place without its explanation
+        self.assertIn(">5</div><div class=\"l\">QSOs · ", html)
+        counts = self.log["band"].value_counts()
+        for b in ("10m", "15m", "20m"):                                                     # the bands as chips, each with its contacts
+            self.assertIn(f">{b}<b>{counts[b]}</b></span>", html)
+        self.assertIn("<b>On 2+ bands</b>1 station<", html)                                 # W1AAA came back on another band
+        self.assertNotIn("CQ zone", html)                                                   # zones, continents and provinces are in the reference lists
+        self.assertNotIn('class="tag"', html)                                               # not a park, summit or contest: no activity tag
+        self.assertNotIn("RBN skimmers", html)                                              # no CW to compare: no RBN tile
+        self.assertIn("…", _summary_card(self.log, s, lc.worked_summary(self.log), lc.repeat_stations(self.log), "K5OHY", "", 100))   # RBN not read yet
         self.assertNotIn("typical WSPR station", html)                                       # the strength estimate is in the comparison section
-        self.assertIn(f'<div class="n" style="color:var(--a)">{len(s["bands"])}', html)
-        self.assertIn("is an estimate", html)                                                # the hover note on the rate
-        one = dict(s, bands=["20m"])
-        self.assertIn(">20m</div>", lh.tiles_html(one, 0))                                   # a single band is named, not a range
 
     def test_the_notes_name_stations_outside_north_america(self):
         html = lh.followers_html(self.log, lc.summary(self.log))
@@ -1553,7 +1558,10 @@ class LogCheckReportsAndPlaces(unittest.TestCase):
         self.assertAlmostEqual(s["on_air_hours"], 8 / 60, places=3)                         # eight one minute gaps, not 24 hours
         lone = lc.summary(lc.parse_adif(self.adif(self.rec("W1AA", "2000"), self.rec("W2BB", "2200"))))
         self.assertTrue(np.isnan(lone["per_hour"]))                                         # no two contacts close enough to make a rate
-        self.assertIn("–", lh.tiles_html(lone, 0))
+        from views.log_view import _summary_card
+        lone_log = lc.parse_adif(self.adif(self.rec("W1AA", "2000"), self.rec("W2BB", "2200")))
+        card = _summary_card(lone_log, lone, lc.worked_summary(lone_log), lc.repeat_stations(lone_log), "K5OHY", "", 100, rbn=None)
+        self.assertIn('class="l">QSOs</div>', card)                                         # no rate to give
 
     def test_the_page_says_how_many_records_it_read_and_why_it_left_some_out(self):
         text = self.adif(self.rec("W1AA", "2000"), "<CALL:4>W2BB <QSO_DATE:8>20261118 <BAND:3>20m <EOR>",
@@ -2016,34 +2024,40 @@ class LogCheckReportsAndPlaces(unittest.TestCase):
         self.assertEqual((d12["nth"], d13["nth"]), (1, 2))
         self.assertFalse(d14["listed"])                                                          # not on POTA yet: ranked by the log's own 2
         self.assertEqual(d14["ranks"]["total"], (6, 6))
-        notes = dict(lc.pota_notes(card))
-        text13 = notes["13 Nov 2026: 5 QSOs."]
-        self.assertIn("the 3rd most QSOs of the 5 activations listed for this park", text13)
-        self.assertIn("By mode: 5 CW QSOs (2nd of 4).", text13)
-        self.assertIn("This was your 2nd activation listed here.", text13)
-        self.assertIn("It is your biggest there.", text13)                                         # 5 is more than the 4 of the other listed day
-        self.assertNotIn("biggest there", notes["12 Nov 2026: 4 QSOs."])
-        self.assertIn("POTA does not list this activation under K5OHY", notes["14 Nov 2026: 2 QSOs."])
+        lines = lc.pota_brief(card)
+        line12, line13, line14 = lines[:3]
+        self.assertTrue(line13.startswith("13 Nov 2026 · 5 QSOs → #3 / 5"))                     # several days: each opens with its day and its rank
+        self.assertIn("CW 5 → #2 / 4", line13)
+        self.assertIn("your 2nd here", line13)
+        self.assertIn("your biggest here", line13)                                                 # 5 is more than the 4 of the other listed day
+        self.assertNotIn("biggest", line12)
+        self.assertIn("not on POTA yet → ranked by your log's 2", line14)
         big = self.pota_acts().assign(total=lambda d: d["total"].where(d["call"] != "K5OHY", 50))
-        top = dict(lc.pota_notes(lc.pota_compare(self.pota_log(), "US-3053", park, big, "K5OHY")))["13 Nov 2026: 50 QSOs."]
-        self.assertIn("the most QSOs of any of the 5 activations listed", top)
-        self.assertIn("Your log has 5 QSOs; POTA lists 50.", top)                                  # when the counts differ, both are said
+        top = lc.pota_brief(lc.pota_compare(self.pota_log(), "US-3053", park, big, "K5OHY"))[1]
+        self.assertIn("50 QSOs → #1 / 5", top)
+        self.assertIn("log 5 · POTA 50", top)                                                      # when the counts differ, both are said
         empty = lc.pota_compare(self.pota_log(), "US-3053", None, self.pota_acts().iloc[0:0], "K5OHY")
         self.assertEqual(empty["n_acts"], 0)
-        self.assertIn("the only activation listed", dict(lc.pota_notes(empty))["12 Nov 2026: 4 QSOs."])
+        self.assertIn("4 QSOs → #1 / 1", lc.pota_brief(empty)[0])
 
     def test_the_park_card_shows_the_counts_the_notes_the_standing_and_the_biggest_activations(self):
         park = {"reference": "US-3053", "name": "San Angelo", "parktypeDesc": "State Park", "locationName": "Texas"}
         card = lc.pota_compare(self.pota_log(), "US-3053", park, self.pota_acts(), "K5OHY")
         html = lh.pota_html(card)
-        self.assertIn("How this park compares: US-3053 San Angelo", html)
-        self.assertIn("13 Nov 2026: 5 QSOs.", html)
-        self.assertNotIn("Across everything listed", html)                                         # the standing is in the banner, not repeated here
-        self.assertIn("activations at this park", html)
-        self.assertIn("your activations here", html)
-        banner = lh.pota_banner_html(card)
-        self.assertIn("Your biggest activation at San Angelo", banner)                              # 3rd of 5 is not a top rank, but more than your other listed day
-        self.assertIn("You are its 2nd activator of 3 by QSOs: 2 activations and 9 QSOs, 8 of them CW.", banner)    # 15 for N5NU, 9 for you, 3 for AI5YA
+        self.assertIn("<h4>US-3053 San Angelo</h4>", html)
+        self.assertIn("13 Nov 2026 · 5 QSOs", html)
+        self.assertIn("You here: 2 activations · 9 QSOs · 8 CW", html)
+        self.assertNotIn("activations at this park", html)                                         # the counts are in the summary at the top, not repeated here
+        from views.log_view import _summary_card
+        log = self.pota_log()
+        top = _summary_card(log, dict(lc.summary(log), pota=True), lc.worked_summary(log), lc.repeat_stations(log), "K5OHY", "", 100, [card], rbn=None)
+        self.assertIn('<span class="tag">🏞️ POTA</span>US-3053 · San Angelo', top)                 # the activity as a tag, then the park
+        self.assertIn('>3rd</div><div class="l">of 5 activations here · by QSOs', top)           # the best day against every activation listed
+        self.assertIn('class="bar"', top)                                                          # with a bar: 5 activations
+        self.assertIn('>2nd</div><div class="l">of 3 activators · by total QSOs', top)           # 15 for N5NU, 9 for you, 3 for AI5YA
+        self.assertNotIn(' good"', top)                                                            # green only for the top activator
+        small = lh.summary_card_html("x", "", [{"n": "1st", "label": "of 2 activations here · by QSOs", "rank": (1, 2)}])
+        self.assertNotIn('class="bar"', small)                                                     # 1st of 2 needs no bar
         self.assertIn("The park's top activators", html)
         self.assertIn("K5OHY <small>(you)</small>", html)                                         # your own rows in the lists are marked
         self.assertIn("may lag uploads", html)
@@ -2192,16 +2206,6 @@ class LogCheckReportsAndPlaces(unittest.TestCase):
     def test_the_worked_tiles_and_table_show_what_is_missing(self):
         log = self.worked_log()
         w = lc.worked_summary(log)
-        tiles = lh.worked_tiles_html(w)
-        self.assertIn("DXCC entities worked", tiles)
-        self.assertIn("of 340", tiles)
-        self.assertIn("3 outside North America", tiles)
-        self.assertIn("missing Africa, Oceania", tiles)
-        self.assertIn("US states", tiles)
-        self.assertIn("47 to go", tiles)
-        self.assertIn("1 Canadian provinces", tiles)
-        self.assertIn("CQ zones", tiles)
-        self.assertIn("6 ITU zones", tiles)
         table = lh.worked_html(w, lc.bands_top_down(log), rows=3)
         self.assertEqual(table.count("<tr><td><b>"), 3)                                                    # only the first three countries
         self.assertIn("worked on that band", table)
@@ -2214,8 +2218,6 @@ class LogCheckReportsAndPlaces(unittest.TestCase):
         self.assertIn("US states (47):", still)
         self.assertIn("Canadian provinces and territories (12):", still)
         self.assertIn("CQ zones (35):", still)
-        bare = lh.worked_tiles_html(lc.worked_summary(self.worked_log(with_numbers=False)))
-        self.assertNotIn("CQ zones", bare)                                                                 # a log without zones gets no zone tile
         complete = dict(w, missing_continents=[], missing_states=[], missing_provinces=[], missing_cq=[])
         self.assertEqual(lh.still_to_work_html(complete), "")                                              # nothing missing: no box
 
@@ -2237,8 +2239,8 @@ class LogCheckReportsAndPlaces(unittest.TestCase):
         self.assertEqual(solo["standing"], "")
         nothing = dict(lc.pota_compare(self.pota_log(), "US-3053", park, acts, "K5OHY"), rows=[])      # no day of the log has a rank
         self.assertIsNone(lc.pota_headline(nothing))
-        self.assertEqual(lh.pota_banner_html(nothing), "")
-        self.assertIn("lc-hero", lh.pota_banner_html(lc.pota_compare(self.pota_log(), "US-3053", park, acts, "K5OHY")))
+        self.assertIsNone(lc.pota_best(nothing))
+        self.assertEqual(lc.pota_best(lc.pota_compare(self.pota_log(), "US-3053", park, big, "K5OHY"))["ranks"]["total"], (1, 5))
 
     def test_a_session_can_be_shared_as_a_picture_and_as_text(self):
         import share_card as sc
@@ -2308,12 +2310,10 @@ class LogCheckReportsAndPlaces(unittest.TestCase):
         two = self.sota_acts().iloc[[0, 1]].assign(total=[200, 92])
         self.assertIn("the other activation", lc.pota_headline(lc.pota_compare(log, "W5N/CN-001", summit, two, "K5OHY", None, "SOTA"))["line"])
         html = lh.pota_html(listed)
-        self.assertIn("How this summit compares: W5N/CN-001 Camp Wilderness Ridge", html)
-        self.assertIn("activations at this summit", html)
-        self.assertIn("listed by SOTA", html)
+        self.assertIn("<h4>W5N/CN-001 Camp Wilderness Ridge</h4>", html)
+        self.assertIn("SOTA's list", html)
         self.assertNotIn("CW QSOs", html)                                                        # no mode columns for SOTA
         self.assertNotIn("<th>CW</th>", html)
-        self.assertIn("SOTA SUMMIT W5N/CN-001", lh.pota_banner_html(card))
         facts = lh.summit_facts_html(card)
         self.assertIn("Cornudas Mountains, USA - New Mexico", facts)
         self.assertIn("2,262 m (7,420 ft) high", facts)

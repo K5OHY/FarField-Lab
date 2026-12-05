@@ -607,22 +607,28 @@ def place_name(park, sota=False):
 
 
 def place_title(ref, park, sota=False):
-    """The reference and the name, as a card or a map labels the place: "US-10272 Bush Family Home", or for a summit with no name "W5T/GU-018 (no name, 7,916 ft)"."""
+    """The reference and the name, as a card or a map labels the place: "US-10272 Bush Family Home", or for a summit with no name its height, "W5T/GU-018 7,916 ft"."""
     name = place_name(park, sota)
     if name or not sota or not (park or {}).get("name"):
         return f"{ref} {name}".strip()
     feet = (park or {}).get("altFt") or str(park["name"]).replace(",", "")
-    return f"{ref} (no name, {int(feet):,} ft)"
+    return f"{ref} {int(feet):,} ft"
+
+
+def pota_best(card):
+    """The log's best day at a park or summit against every activation listed (the highest rank, the latest day when tied): the row of pota_compare,
+    or None when no day of the log has a rank."""
+    rows = [r for r in card["rows"] if "total" in r["ranks"]]
+    return min(rows, key=lambda r: (r["ranks"]["total"][0], -r["date"].value)) if rows else None
 
 
 def pota_headline(card):
     """The one thing to say about a park or summit first: the log's best day there against every activation listed, and where you stand among the
     activators. Returns {'title', 'line', 'standing'} (standing may be empty), or None when no day of the log has a rank."""
     noun, program = card.get("noun", "park"), card.get("program", "POTA")
-    rows = [r for r in card["rows"] if "total" in r["ranks"]]
-    if not rows:
+    best = pota_best(card)
+    if best is None:
         return None
-    best = min(rows, key=lambda r: (r["ranks"]["total"][0], -r["date"].value))     # the highest rank, the latest day when tied
     rank, n = best["ranks"]["total"]
     total = best["use"]["total"]
     name = card["name"] or card["ref"]
@@ -670,39 +676,41 @@ def _rule_note(r, program):
     return f"Not a valid POTA activation on its own: < {POTA_MIN_QSOS} contacts that count in this UTC day."
 
 
-def pota_notes(card):
-    """The comparison in plain words, as (lead, rest) pairs, one per activation in the log, with where you stand among the activators
-    added when the headline does not carry it."""
-    noun, program = card.get("noun", "park"), card.get("program", "POTA")
-    notes = []
+MODE_SHORT = {"cw": "CW", "phone": "Phone", "data": "Data"}
+
+
+def pota_brief(card):
+    """How each activation in the log ranks at the park or summit, in short lines for the card under the page's summary (which already has the best day's
+    rank and your place among the activators): the ranks by mode, which of your activations it was, and what the program's rules make of it. With more than
+    one day in the log each line opens with its day and its overall rank."""
+    program = card.get("program", "POTA")
+    lines, several = [], len(card["rows"]) > 1
     for r in card["rows"]:
         use, ranks = r["use"], r["ranks"]
-        text = ""
-        if "total" in ranks:
-            rank, n = ranks["total"]
-            text = (f"That is more QSOs than the other activation listed for this {noun}." if rank == 1 and n == 2 else
-                    f"That is the most QSOs of any of the {n:,} activations listed for this {noun}." if rank == 1 and n > 1 else
-                    f"That is the {_ordinal(rank)} most QSOs of the {n:,} activations listed for this {noun}." if n > 1 else f"It is the only activation listed for this {noun}.")
-        modes = [f"{use[k]:,} {label} ({_ordinal(ranks[k][0])} of {ranks[k][1]:,})" for k, label in POTA_METRICS[1:] if k in ranks]
-        if modes:
-            text += " By mode: " + ", ".join(modes) + "."
+        bits = []
+        if several:
+            head = f"{r['date']:%d %b %Y} · {use['total']:,} QSOs"
+            if "total" in ranks:
+                head += f" → #{ranks['total'][0]:,} / {ranks['total'][1]:,}"
+            bits.append(head)
+        bits += [f"{MODE_SHORT[k]} {use[k]:,} → #{ranks[k][0]:,} / {ranks[k][1]:,}" for k, _ in POTA_METRICS[1:] if k in ranks]
         if r["listed"]:
-            text += f" This was your {_ordinal(r['nth'])} activation listed here."
+            bits.append(f"your {_ordinal(r['nth'])} here")
             others = [t for d, t in card["my_totals"].items() if d != r["date"]]
             if others and use["total"] > max(others):
-                text += " It is your biggest there."
+                bits.append("your biggest here")
             if r["ours"]["total"] != use["total"]:
-                text += f" Your log has {r['ours']['total']:,} QSOs; {program} lists {use['total']:,}."
+                bits.append(f"log {r['ours']['total']:,} · {program} {use['total']:,}")
         else:
-            text += f" {program} does not list this activation under {card['me']}, so the rank uses the {r['ours']['total']:,} QSOs in your log."
-        text += " " + _rule_note(r, program) if _rule_note(r, program) else ""
-        notes.append((f"{r['date']:%d %b %Y}: {use['total']:,} QSOs.", text.strip()))
-    head = pota_headline(card)
-    if head is None and card.get("standing") and "qsos" in card["standing"]:
-        r, m, q = card["standing"]["qsos"]
-        notes.append((f"You are the {noun}'s {_ordinal(r)} activator of {m} by QSOs.", f"{q:,} QSOs listed under {card['me']}."))
-    return notes
-
+            bits.append(f"not on {program} yet → ranked by your log's {r['ours']['total']:,}")
+        note = _rule_note(r, program)
+        lines.append(" · ".join(bits) + (f". {note}" if note else ""))
+    s = card.get("standing")
+    if s and "qsos" in s:
+        acts = s["activations"][2] if "activations" in s else 0
+        cw = s["cw"][2] if "cw" in s else 0
+        lines.append(f"You here: {acts:,} activation{'s' if acts != 1 else ''} · {s['qsos'][2]:,} QSOs" + (f" · {cw:,} CW" if cw else ""))
+    return lines
 
 
 # ------------------------------------------------------------------------------------------------------------- what you worked

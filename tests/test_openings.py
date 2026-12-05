@@ -1156,20 +1156,13 @@ class TheSignalComparisonCountsEachSkimmerOnce(unittest.TestCase):
         self.assertIn("reads well above", html)
 
 
-class TheGlanceRow(unittest.TestCase):
-    """The row of short findings under the tiles, each a link to its section."""
+class TheJumpRow(unittest.TestCase):
+    """The row of short links under the summary card, each to a part of the page."""
 
     def test_an_id_goes_on_the_first_card_or_hero_and_nothing_else_changes(self):
         self.assertEqual(lh.with_id('<div class="lc"><div class="lc-card"><h4>x</h4></div></div>', "sec-a"), '<div class="lc"><div class="lc-card" id="sec-a"><h4>x</h4></div></div>')
         self.assertEqual(lh.with_id('<div class="lc"><div class="lc-hero"><h3>x</h3></div></div>', "sec-b"), '<div class="lc"><div class="lc-hero" id="sec-b"><h3>x</h3></div></div>')
         self.assertEqual(lh.with_id("<p>no card</p>", "sec-c"), "<p>no card</p>")
-
-    def test_each_finding_is_a_link_to_its_section_and_an_empty_one_is_left_out(self):
-        html = lh.glance_html([("Park", "46th of 468.", "sec-park"), ("RBN", "", "sec-session"), ("Openings", "A <path> showed.", "sec-openings")])
-        self.assertIn('href="#sec-park"', html)
-        self.assertNotIn("sec-session", html)                                                  # no sentence yet, so no card
-        self.assertIn("A &lt;path&gt; showed.", html)                                         # text is escaped
-        self.assertEqual(lh.glance_html([("RBN", "", "sec-session")]), "")
 
     def test_a_group_of_sections_opens_with_a_heading_a_link_can_reach(self):
         html = lh.section_heading_html("sec-reach", "Openings and reach", "Where nearby WSPR showed a path.")
@@ -1179,28 +1172,24 @@ class TheGlanceRow(unittest.TestCase):
         self.assertNotIn("<p>", lh.section_heading_html("sec-x", "Only a title"))
         self.assertIn("&lt;", lh.section_heading_html("sec-x", "A <b> title"))                  # text is escaped
 
-    def test_the_findings_row_ends_with_a_link_to_the_share_section(self):
-        from views.log_view import _glance
-        log = log_of(rec("DL1AAA", "2010", band="20m"), rec("DL1AAA", "2020", band="15m"))
-        html = _glance([], lc.repeat_stations(log), None, {}, HOME, "", None)
-        self.assertIn('href="#sec-hunters"', html)                                                  # the findings still link to their own sections
-        self.assertIn('href="#sec-share"', html)                                                    # the share section, open under the park card, so it is not missed
-        self.assertLess(html.index("sec-hunters"), html.index("sec-share"))                         # after the findings
-        self.assertEqual(_glance([], lc.repeat_stations(log_of(rec("W1AAA", "2010"))), None, {}, HOME, "", None), "")      # no findings, no row and no link
+    def test_each_link_goes_to_its_section_and_text_is_escaped(self):
+        html = lh.jump_html([("🏞️ Park", "sec-overview"), ("A <b>", "sec-x")])
+        self.assertIn('href="#sec-overview"', html)
+        self.assertIn("A &lt;b&gt;", html)
+        self.assertEqual(lh.jump_html([]), "")
 
-    def test_the_page_builds_the_row_from_what_is_known_so_far(self):
-        from views.log_view import _glance
-        log = log_of(rec("DL1AAA", "2010", band="20m"), rec("DL1AAA", "2020", band="15m"), rec("W1AAA", "2030", band="20m"))
-        rep = lc.repeat_stations(log)
-        early = _glance([], rep, None, {}, HOME, "", None)
-        self.assertIn("sec-hunters", early)
-        self.assertNotIn("sec-session", early)                                                 # RBN not read yet
-        spots = pd.DataFrame({"spotter": ["DL1SKM", "JA1SKM"], "band": ["20m", "15m"], "snr": [12.0, 8.0], "time": [T("2026-11-18 20:12"), T("2026-11-18 20:22")]})
-        later = _glance([], rep, spots, {"DL1SKM": (50.0, 10.0), "JA1SKM": (36.0, 140.0)}, HOME, "Looking at Europe: WSPR showed a path in 2 of 4 boxes.", None)
-        self.assertIn("2 skimmers on 2 bands.", later)
-        self.assertIn("Farthest: JA1SKM", later)
-        self.assertIn("1 on two bands.", later)                                                   # the short form of who followed you
-        self.assertIn("sec-openings", later)
+    def test_the_row_has_only_the_parts_this_log_has_in_page_order(self):
+        from views.log_view import _jumps
+        log = log_of(rec("DL1AAA", "2010", band="20m"), rec("DL1AAA", "2020", band="15m"))
+        plain = _jumps("", [], True, lc.repeat_stations(log_of(rec("W1AAA", "2010"))), False, False, None)
+        for absent in ("sec-contest", "sec-overview", "sec-hunters", "sec-space", "sec-highlights", "sec-signals"):     # no park, no repeats, no comparison yet
+            self.assertNotIn(absent, plain)
+        self.assertIn("📡 Who heard you", plain)
+        full = _jumps("CWT", [{"program": "POTA"}], False, lc.repeat_stations(log), True, True, {"overall": {"stronger_db": -4.6}})
+        order = ["sec-contest", "sec-overview", "sec-hunters", "sec-highlights", "sec-heard", "sec-share", "sec-reach", "sec-space", "sec-signals", "sec-reference"]
+        self.assertEqual([full.index(f'href="#{a}"') for a in order], sorted(full.index(f'href="#{a}"') for a in order))
+        self.assertIn("📊 Your session", full)                                                # no CW: the session, not who heard you
+        self.assertIn("⛰️ Summit", _jumps("", [{"program": "SOTA"}], True, lc.repeat_stations(log), False, False, None))
 
 
 class TheShareCardMap(unittest.TestCase):

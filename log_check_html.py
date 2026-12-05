@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 import log_foundations as lf
-from log_check import BALANCE_MIN, CONTINENT_NAMES, DB_PER_S, DX_FIRST, DX_MILES, DXCC_ENTITIES, CQ_ZONES, HABIT_SHARE, HIGH_DB, NEAR_REGIONS, SPLIT_KM, bands_top_down, place_title, pota_notes
+from log_check import BALANCE_MIN, CONTINENT_NAMES, DB_PER_S, DX_FIRST, DX_MILES, DXCC_ENTITIES, CQ_ZONES, HABIT_SHARE, HIGH_DB, NEAR_REGIONS, SPLIT_KM, bands_top_down, place_title, pota_brief
 
 BLUE, TEAL, AMBER = "#5B8CFF", "#19B5AE", "#F0A020"
 
@@ -14,10 +14,27 @@ CSS = """<style>
 .lc{--b:#5B8CFF;--t:#19B5AE;--a:#F0A020;--g:#2FBF8A;--w:#F26B2A;--lane:rgba(128,128,128,.14);--line:rgba(128,128,128,.30);--soft:rgba(128,128,128,.07);line-height:1.45}
 .lc *{box-sizing:border-box}
 .lc .muted{opacity:.68}
-.lc-tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:4px 0 14px}
-.lc-tile{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:var(--soft)}
-.lc-tile .n{font-size:32px;font-weight:750;letter-spacing:-.02em;line-height:1.05}.lc-tile .n small{font-size:14px;font-weight:600;opacity:.65;margin-left:4px}
-.lc-tile .l{font-weight:600;margin-top:2px}.lc-tile .s{font-size:12.5px;opacity:.68;margin-top:2px}
+.lc-sum{background:var(--soft);border:1px solid var(--line);border-left:4px solid var(--t);border-radius:12px;padding:14px 18px 12px;margin:4px 0 8px}
+.lc-sum .top{display:flex;justify-content:space-between;align-items:baseline;gap:4px 14px;flex-wrap:wrap}
+.lc-sum h3{margin:0;font-size:22px;line-height:1.25}.lc-sum .sub{font-size:13px;opacity:.68;margin:2px 0 14px}
+.lc-sum .tag{display:inline-block;font-size:13px;font-weight:700;padding:2px 10px;border-radius:999px;background:rgba(25,181,174,.16);color:var(--t);margin-right:8px;vertical-align:4px;white-space:nowrap}
+.lc-sum .bands .dv-chip b{font-weight:800;opacity:.8;margin-left:5px}
+.lc-sum .row{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:12px 24px;align-items:baseline}
+.lc-sum .t .n{font-size:28px;font-weight:750;letter-spacing:-.02em;line-height:1.05;color:var(--c)}.lc-sum .t:first-child .n{font-size:38px}
+.lc-sum .t .n small{font-size:14px;font-weight:600;opacity:.75;margin-left:3px}
+.lc-sum .t .l{font-size:12.5px;opacity:.62;margin-top:3px}
+.lc-sum .t:nth-child(1){--c:var(--b)}.lc-sum .t:nth-child(2){--c:var(--a)}.lc-sum .t:nth-child(3){--c:var(--t)}.lc-sum .t:nth-child(4){--c:var(--g)}
+.lc-sum .t.good{--c:var(--g)}.lc-sum .t.good .l{color:var(--g);opacity:1}
+.lc-sum .bar{position:relative;height:4px;border-radius:2px;background:var(--line);margin-top:9px}
+.lc-sum .bar i{position:absolute;top:-3px;width:10px;height:10px;border-radius:50%;background:var(--c);transform:translateX(-50%)}
+.lc-sum .ends{display:flex;justify-content:space-between;font-size:11px;opacity:.55;margin-top:3px}
+.lc-sum .bands{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:14px;padding-top:11px;border-top:1px solid var(--line);font-size:12.5px}
+.lc-sum .bands b,.lc-sum .far b{font-weight:600;opacity:.62;margin-right:5px}
+.lc-sum .far{display:flex;flex-wrap:wrap;gap:4px 28px;margin-top:8px;font-size:13.5px}
+.lc-jump{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
+.lc-jump a{font-size:13.5px;padding:5px 12px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:inherit;white-space:nowrap}
+.lc-jump a:hover{border-color:rgb(32,178,170)}
+.lc-brief{margin:10px 0 0 !important;padding:0 !important;list-style:none}.lc-brief li{margin:5px 0 !important;padding:0 !important;font-size:14px}
 .lc-card{border:1px solid var(--line);border-radius:16px;padding:16px 18px;margin:12px 0;background:var(--soft)}
 .lc-card h4{margin:0 0 2px;font-size:17px}.lc-card .sub{font-size:13px;opacity:.68;margin:0 0 10px}
 .lc-legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:12.5px;opacity:.78;margin:0 0 10px}
@@ -169,20 +186,14 @@ CSS = """<style>
 .dv-lt{display:inline-block;width:16px;height:16px;position:relative;vertical-align:middle;margin-right:7px}
 .dv-lt::before{content:"\\25b3";position:absolute;left:-1px;top:-4px;font-size:20px;line-height:24px;font-weight:700;color:#fff;text-shadow:0 0 2px #000,0 0 3px #000}
 .lc-sec{margin:30px 0 6px;padding-top:14px;border-top:1px solid var(--line)}.lc-sec h3{margin:0;font-size:23px;line-height:1.25}.lc-sec p{margin:3px 0 0;font-size:14px;opacity:.7}
-.lc-glance{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:0 0 14px}
-.lc-glance a{display:block;border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:var(--soft);text-decoration:none;color:inherit}
-.lc-glance a:hover{border-color:rgb(32,178,170)}.lc-glance .k{display:block;font-size:11px;font-weight:700;letter-spacing:.08em;opacity:.65;text-transform:uppercase}
-.lc-glance b{display:block;margin-top:4px;font-size:14px;line-height:1.35;font-weight:600}.lc-glance .go{display:block;margin-top:6px;font-size:12px;opacity:.6}
-.lc-hero{border:1px solid var(--line);border-left:6px solid rgb(32,178,170);border-radius:14px;padding:16px 20px;margin:0 0 12px}
-.lc-hero .k{font-size:11px;font-weight:700;letter-spacing:.08em;opacity:.65}.lc-hero h3{margin:2px 0 6px;font-size:24px;line-height:1.2}
-.lc-hero p{margin:0;font-size:15px}.lc-hero p.s{margin-top:6px;font-weight:600}
+
 .lc-reg .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:rgb(32,178,170);margin-right:6px}.lc-reg .no{opacity:.35}
 .lc-two{display:grid;grid-template-columns:minmax(280px,1.05fr) 1fr;gap:20px;align-items:start}
 .lc-facts{display:grid;gap:10px}.lc-fact{border:1px solid var(--line);border-radius:12px;padding:10px 13px}
 .lc-fact .h{font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;opacity:.65}.lc-fact .b{font-size:14.5px;margin-top:2px}
 .lc-fact.warn{border-color:var(--w)}.lc-fact.warn .h{color:var(--w);opacity:1}
 @media (max-width:820px){.lc-rh{display:none}.lc-rr{grid-template-columns:1fr 1fr}.lc-rr .rn{grid-column:1/-1}.lc-rr [data-l]:before{content:attr(data-l) ": ";opacity:.6}
-.lc-tiles{grid-template-columns:repeat(2,1fr)}.lc-two{grid-template-columns:1fr}
+.lc-sum .row{grid-template-columns:repeat(2,minmax(0,1fr))}.lc-two{grid-template-columns:1fr}
 .lc-bh{display:none}.lc-brow{grid-template-columns:48px 1fr;grid-template-areas:"n c" "n s";gap:6px 12px}
 .lc-bname{grid-area:n}.lc-cont{grid-area:c}.lc-sk{display:none}.lc-str{grid-area:s}}
 </style>"""
@@ -192,54 +203,7 @@ def pct(x):
     return f"{x * 100:.0f}%"
 
 
-def _tile(number, color, label, small, unit="", title=""):
-    return (f'<div class="lc-tile"' + (f' title="{escape(title)}"' if title else "") + f'><div class="n" style="color:var({color})">{number}{f"<small>{unit}</small>" if unit else ""}</div>'
-            f'<div class="l">{label}</div><div class="s">{small}</div></div>')
-
-
-RATE_NOTE = ("Contacts divided by the time between them, counting only gaps of 30 minutes or less, so a break is not counted as slow operating. "
-             "It is an estimate: a log does not say when you were actually on the air.")
-
-
-def tiles_html(s, repeats):
-    """Four tiles: contacts, the estimated active rate, the bands worked, and the stations that came back on another band. For a POTA log the contacts tile
-    also says how many dupes POTA's rules leave out of its number ("no dupes" when there are none, so it is clear the check was made)."""
-    where = f"{s['stations']} stations"
-    if s["states"]:
-        where += f" · {s['states']} states or provinces"
-    if s.get("pota"):
-        dupes = int(s.get("dupes", 0))
-        where += f" · {dupes} dupe{'s' if dupes != 1 else ''} not counted" if dupes else " · no dupes"
-    bands = s["bands"]
-    span = bands[0] if len(bands) == 1 else f"{bands[0]} down to {bands[-1]}"
-    return ('<div class="lc"><div class="lc-tiles">'
-            + _tile(s["contacts"], "--b", "contacts", escape(where))
-            + _tile("–" if np.isnan(s["per_hour"]) else f"{s['per_hour']:.0f}", "--t", "estimated active rate",
-                    f"busiest hour {s['best_hour']}, from {s['best_hour_start']:%H:%M}Z" + (" · pauses > 30 min not counted" if s["on_air_hours"] else ""),
-                    "" if np.isnan(s["per_hour"]) else "/ hour", RATE_NOTE)
-            + _tile(len(bands), "--a", "bands worked", escape(span))
-            + _tile(repeats, "--g", "came back on another band", "worked on 2+ bands")
-            + '</div></div>')
-
-
 ENTITY_ROWS = 12      # the countries shown at first; the rest are under a 'Show more' box
-
-
-def worked_tiles_html(w):
-    """A second row of tiles: DXCC entities, continents, US states and CQ zones, each against the whole it is part of."""
-    n = w["n_entities"]
-    away = int((w["ents"]["cont"] != w["home"]).sum())
-    tiles = [_tile(n, "--b", "DXCC entities worked", f"{away} outside {escape(CONTINENT_NAMES.get(w['home'], 'your continent'))}" if away else "all on your continent",
-                   f"of {DXCC_ENTITIES}", "")]
-    seen = len(w["continents"])
-    tiles.append(_tile(seen, "--t", "continents", "all six: WAC" if seen == 6 else "missing " + escape(", ".join(w["missing_continents"])), "of 6"))
-    if w["has_us"]:
-        miss = w["missing_states"]
-        tiles.append(_tile(len(w["states"]), "--a", "US states", ("all 50: WAS" if not miss else f"missing {', '.join(miss)}" if len(miss) <= 6 else f"{len(miss)} to go")
-                           + (f" · {len(w['provinces'])} Canadian provinces" if w["has_ca"] else ""), "of 50"))
-    if w["cq"] is not None:
-        tiles.append(_tile(len(w["cq"]), "--g", "CQ zones", f"{w['itu']} ITU zones" if w["itu"] is not None else "", f"of {CQ_ZONES}"))
-    return '<div class="lc" style="margin-top:12px"><div class="lc-tiles">' + "".join(tiles) + "</div></div>"
 
 
 def _ent_rows(w, bands, first, rows):
@@ -931,44 +895,51 @@ def section_heading_html(ident, title, note=""):
     return f'<div class="lc"><div class="lc-sec" id="{escape(ident)}"><h3>{escape(title)}</h3>' + (f"<p>{escape(note)}</p>" if note else "") + "</div></div>"
 
 
-def glance_html(items, foot=""):
-    """A row of short findings, each a link to the part of the page it comes from. `items` are (label, sentence, anchor) and a sentence may be empty
-    (that finding is left out). Empty when there are none."""
-    cards = "".join(f'<a href="#{escape(anchor)}"><span class="k">{escape(label)}</span><b>{escape(text)}</b><span class="go">Jump there ↓</span></a>'
-                    for label, text, anchor in items if text)
-    return f'<div class="lc"><div class="lc-glance">{cards}</div>{foot}</div>' if cards else ""
-
-
-def pota_banner_html(card):
-    """The headline of the park or summit card, large: the best day of the log against every activation listed, and where you stand among its
-    activators. Empty when no day of the log has a rank."""
-    from log_check import pota_headline
-    h = pota_headline(card)
-    if h is None:
-        return ""
-    label = f"{card.get('program', 'POTA')} {card.get('noun', 'park').upper()} "
-    return ('<div class="lc"><div class="lc-hero" id="sec-park"><div class="k">' + escape(label + card["ref"]) + f'</div><h3>{escape(h["title"])}</h3><p>{escape(h["line"])}</p>'
-            + (f'<p class="s">{escape(h["standing"])}</p>' if h["standing"] else "") + "</div></div>")
-
-
 def pota_html(card, rankings=True):
-    """How a park or summit compares: a few counts, one line for each activation in the log and for everything under your callsign, and two short
-    tables: the top activators and the biggest activations. SOTA lists QSOs only, so its tables have no mode columns. With `rankings` False the two tables are
-    left out: the Log page folds them, with the facts about the place, under 'Park details and rankings' (pota_rankings_html)."""
-    noun, program = card.get("noun", "park"), card.get("program", "POTA")
-    tiles = ('<div class="lc-tiles">' + _tile(f"{card['n_acts']:,}", "--b", f"activations at this {noun}", f"listed by {program}")
-             + _tile(f"{card['n_activators']:,}", "--t", "activators", "different stations")
-             + _tile(f"{card['yours_listed']:,}", "--a", "your activations here", f"listed under {escape(card['me'])}") + "</div>")
-    says = ("<ul class=\"lc-says\">" + "".join(f"<li><b>{escape(a)}</b> {escape(b)}</li>" for a, b in pota_notes(card)) + "</ul>") if card["rows"] else ""
+    """How a park or summit compares, beside its map: the ranks of each activation in the log in short lines (the best day's rank and your place among the
+    activators are in the summary at the top of the page), and two short tables: the top activators and the biggest activations. SOTA lists QSOs only, so its
+    tables have no mode columns. With `rankings` False the two tables are left out: the Log page folds them, with the facts about the place, under
+    'Park details and rankings' (pota_rankings_html)."""
+    program = card.get("program", "POTA")
+    lines = pota_brief(card)
     total = card.get("sota_total")
     if program == "SOTA" and total:
-        place = f"{'joint ' if total['shared'] else ''}{int(total['position']):,}" if str(total["position"]).isdigit() else escape(str(total["position"]))
-        says += (f'<p class="sub" style="margin-top:8px"><b>Your SOTA activator total: {total["total"]:,} points</b> ({total["points"]:,} summit points and '
-                 f'{total["bonus"]:,} bonus) from {total["summits"]:,} summit{"s" if total["summits"] != 1 else ""}; {place} of {total["of"]:,} activators on SOTA\'s '
-                 f'Roll of Honour, {escape(total["as_of"])}. It counts the logs uploaded to SOTA, so an activation not yet uploaded is not in it.</p>')
-    return (f'<div class="lc"><div class="lc-card"><h4>How this {noun} compares: ' + escape(place_title(card["ref"], card["park"], card.get("program") == "SOTA")) + "</h4>"
-            f'<p class="sub">From {program}\'s list (may lag uploads)</p>' + tiles + says
-            + (_pota_tables(card) if rankings else "") + '</div></div>')
+        place = f"{'joint ' if total['shared'] else ''}#{int(total['position']):,}" if str(total["position"]).isdigit() else str(total["position"])
+        lines.append(f"SOTA total: {total['total']:,} pts ({total['points']:,} + {total['bonus']:,} bonus) · {total['summits']:,} summit{'s' if total['summits'] != 1 else ''}"
+                     f" · {place} / {total['of']:,} on the Roll of Honour, {total['as_of']} (uploaded logs only)")
+    says = '<ul class="lc-brief">' + "".join(f"<li>{escape(t)}</li>" for t in lines) + "</ul>" if lines else ""
+    return ('<div class="lc"><div class="lc-card"><h4>' + escape(place_title(card["ref"], card["park"], program == "SOTA")) + "</h4>"
+            f'<p class="sub">{program}\'s list · may lag uploads</p>' + says + (_pota_tables(card) if rankings else "") + '</div></div>')
+
+
+RANK_BAR_MIN = 3        # a rank among this many or fewer has no bar: 1st of 2 says it all
+
+
+def summary_card_html(title, sub, tiles, bands=(), far=(), tag=""):
+    """The card at the top of the Log page: what the session was (the activity as a tag, a title and one line under it), its few numbers, the bands as chips
+    with their contacts, and one line of facts (the farthest contacts, the stations on 2+ bands).
+    `tiles` are dicts: n (the number, as text), of (the whole it is out of, or none), label, and optionally rank=(r, n) for a bar showing where r falls
+    among n (the most on the right) and good=True for a green number. The numbers take the card's colours in turn, the first the biggest. `bands` are
+    (band, colour, contacts); `far` are (label, text), as ("Farthest QSO", "HA8DD · 5,937 mi"); `tag` is the activity, as "🏞️ POTA"."""
+    cells = []
+    for t in tiles:
+        of = f"<small>/ {escape(str(t['of']))}</small>" if t.get("of") else ""
+        bar = ""
+        if t.get("rank") and t["rank"][1] > RANK_BAR_MIN:
+            r, n = t["rank"]
+            bar = f'<div class="bar"><i style="left:{100 * (n - r) / (n - 1):.0f}%"></i></div><div class="ends"><span>fewer</span><span>most</span></div>'
+        cells.append(f'<div class="t{" good" if t.get("good") else ""}"><div class="n">{escape(str(t["n"]))}{of}</div><div class="l">{escape(t["label"])}</div>{bar}</div>')
+    chips = ('<div class="bands"><b>Bands</b>' + "".join(band_chip(b, c).replace("</span>", f"<b>{int(n)}</b></span>") for b, c, n in bands) + "</div>") if bands else ""
+    farthest = ('<div class="far">' + "".join(f"<span><b>{escape(k)}</b>{escape(v)}</span>" for k, v in far) + "</div>") if far else ""
+    badge = f'<span class="tag">{escape(tag)}</span>' if tag else ""
+    return (f'<div class="lc"><div class="lc-sum"><div class="top"><h3>{badge}{escape(title)}</h3></div>' + (f'<div class="sub">{escape(sub)}</div>' if sub else "")
+            + f'<div class="row" style="--cols:{max(len(cells), 1)}">' + "".join(cells) + "</div>" + chips + farthest + "</div></div>")
+
+
+def jump_html(items):
+    """One row of buttons under the summary, each a link to a part of the page: `items` are (label, anchor)."""
+    links = "".join(f'<a href="#{escape(anchor)}">{escape(label)}</a>' for label, anchor in items)
+    return f'<div class="lc"><nav class="lc-jump">{links}</nav></div>' if links else ""
 
 
 def _pota_tables(card):

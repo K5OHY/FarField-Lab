@@ -211,8 +211,8 @@ def _p2p_block(col, log, ref, program, own, noun):
 
 
 def _pota_cards(log, call):
-    """One card for each park (POTA) or summit (SOTA) the log was made from (at most four): a headline across the top, then a map and what is known
-    about the place on the left and how the activations compare on the right. A note instead when the program cannot be reached. Returns the
+    """One card for each park (POTA) or summit (SOTA) the log was made from (at most four): a map and what is known about the place on the left and
+    how the activations compare on the right (the best day's rank and your place among the activators are in the summary at the top of the page). A note instead when the program cannot be reached. Returns the
     comparisons that were made."""
     cards = []
     jobs = [("POTA", r) for r in lc.pota_refs(log)] + [("SOTA", r) for r in lc.sota_refs(log)]
@@ -231,9 +231,6 @@ def _pota_cards(log, call):
             ids = tuple(int(u) for u in acts.loc[acts["call"].map(lc._who) == card["me"], "user_id"]) if "user_id" in acts else ()
             card["sota_total"] = _sota_total(card["me"], ids)
         cards.append(card)
-        banner = lh.pota_banner_html(card)
-        if banner:
-            st.html(lh.CSS + banner)
         if park and park.get("latitude") is not None and park.get("longitude") is not None:
             left, right = st.columns([2, 3])
             title = lc.place_title(ref, park, program == "SOTA")
@@ -358,7 +355,8 @@ def _rbn_spots(raw_key, call, days):
         return saved["spots"], saved["missing"], [], saved["live"]
     frames, missing, failed, live = [], [], [], []
     today = f"{live_rbn.today():%Y%m%d}"
-    with st.status(f"Reading the Reverse Beacon Network files for {call}…", expanded=True) as status:
+    hold = st.empty()           # the box goes once the spots are read; one that could not read them stays, to say so
+    with hold.status(f"Reading the Reverse Beacon Network files for {call}…", expanded=True) as status:
         for i, day in enumerate(days):
             st.write(f"Day {i + 1} of {len(days)}: {day[:4]}-{day[4:6]}-{day[6:]}"
                      + (" (from the live feed, as RBN's file for today is made after the day ends)" if day == today else " (the first time a day can take a minute)"))
@@ -383,6 +381,8 @@ def _rbn_spots(raw_key, call, days):
         unread = len(missing) + len(failed)
         status.update(label="RBN spots read" if unread < len(days) else "RBN has no file for this log yet" if not failed else "RBN's files could not be read just now",
                       state="complete" if unread < len(days) else "error", expanded=False)
+    if unread < len(days):
+        hold.empty()
     spots = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame({"spotter": [], "band": [], "snr": [], "time": pd.to_datetime([])})
     if not failed:
         st.session_state["log_spots"] = {"key": (raw_key, call), "spots": spots, "missing": missing, "live": live, "at": time.time()}
@@ -451,7 +451,8 @@ def _run(log, spots, locs, home, power, label, radius_km=lf.DEFAULT_RADIUS_KM, w
     cw = log[log["mode"] == "CW"]
     start, end = cw["time"].min() - pd.Timedelta(minutes=lc.LOOKBACK_MIN), cw["time"].max() + pd.Timedelta(minutes=lc.WINDOW_PAD_MIN)
     days = _finished_days(sorted({f"{d:%Y%m%d}" for d in pd.date_range(start.floor("D"), end.floor("D"))}))     # today's skimmers listening are in RBN's file after the day ends
-    with st.status("Comparing your log with RBN and WSPR…", expanded=True) as status:
+    hold = st.empty()           # the box goes when the comparison is done; one that could not finish stays, to say why
+    with hold.status("Comparing your log with RBN and WSPR…", expanded=True) as status:
         try:
             if days:
                 st.write("Finding the skimmers that were on the band (this reads the day's RBN file; the first time can take a minute)…")
@@ -468,6 +469,7 @@ def _run(log, spots, locs, home, power, label, radius_km=lf.DEFAULT_RADIUS_KM, w
                      "reload the page in a few minutes to try again.")
             return None
         status.update(label="Done", state="complete", expanded=False)
+    hold.empty()
     return result
 
 
@@ -482,7 +484,8 @@ def _conditions(log, home, power, label, digest, radius_km=lf.DEFAULT_RADIUS_KM,
     if saved is not None:
         st.session_state["log_conditions"] = {"key": key, "grid": saved}
         return saved
-    with st.status(f"Looking at how open each band was near {label}…", expanded=True) as status:
+    hold = st.empty()           # the box goes when the grid is made; one that could not make it stays, to say why
+    with hold.status(f"Looking at how open each band was near {label}…", expanded=True) as status:
         try:
             st.write(f"Fetching the WSPR stations within {lf.radius_text(radius_km)} of you for the hours of the activation…")
             grid = lc.conditions_grid(log, wspr_for or (lambda a, b: load_nearby(home[0], home[1], radius_km, a, b)), home, power, radius_km=radius_km)
@@ -491,6 +494,7 @@ def _conditions(log, home, power, label, digest, radius_km=lf.DEFAULT_RADIUS_KM,
             st.error(str(exc))
             return None
         status.update(label="Band conditions worked out", state="complete", expanded=False)
+    hold.empty()
     st.session_state["log_conditions"] = {"key": key, "grid": grid}
     return grid
 
@@ -919,23 +923,6 @@ def _maps_section(log, result, spots, locs, home, label, who, tiles, units, dige
 RUN_COLOUR, SP_COLOUR, SKIM_COLOUR = "#1f77b4", "#ff7f0e", "#2ca02c"
 
 
-def _contest_tiles(log, heard, found):
-    """The Session overview of a contest log, as a row of tiles: QSOs and the run share, the best 10 minutes and the rate calling vs hunting, the
-    skimmers that heard you calling CQ (once the RBN spots are read: `heard`) and your place in your class (once the 3830 link is pasted: `found`,
-    what _contest_compare returns)."""
-    s = kc.run_summary(log)
-    tiles = [lh._tile(f"{len(log):,}", "--b", "QSOs", f"{s['share']:.0%} run" if s else "no run/S&P marks in the log")]
-    if s:
-        rate = (f"calling ~{s['calling']:.0f} · hunting ~{s['hunting']:.0f} / 10 min" if s["calling"] is not None and s["hunting"] is not None else "")
-        tiles.append(lh._tile(s["best"], "--t", "best 10 min", rate))
-    if heard is not None:
-        tiles.append(lh._tile(lreach.reporter_count(heard), "--a", "RBN skimmers", "heard you calling CQ"))
-    standing = (found or {}).get("standing")
-    tiles.append(lh._tile(f"#{standing['rank']}", "--g", "place in class", _html_escape(standing["class"]) + " · 3830 claimed", f" of {standing['entries']}")
-                 if standing else lh._tile("–", "--g", "place in class", "paste the 3830 link ↑"))
-    return '<div class="lc"><div class="lc-tiles">' + "".join(tiles) + "</div></div>"
-
-
 def _contest_chart(log, heard):
     """QSOs per 5 minutes, run (calling CQ) and S&P (hunting) stacked, and the skimmers that heard you around each bar on its own scale on the right."""
     import altair as alt
@@ -1276,29 +1263,104 @@ def _looked_up(places):
     return {str(c): (float(r["lat"]), float(r["lon"])) for c, r in d.iterrows()}
 
 
-def _glance(park_cards, rep, spots, skimmers, home, headline, result):
-    """The row of short findings under the tiles, each a link to its section, from what is known so far: who worked you on more than one band,
-    who RBN heard you, the openings and the comparison with RBN. A finding that cannot be made yet or at all is left out."""
-    items = []                  # the park or summit card follows this row at once, so it is not repeated here
-    if len(rep):
-        items.append(("Followed you across bands", lh.followers_short(rep), "sec-hunters"))
-    if spots is not None and len(spots):
-        sk = lo.skimmer_table(spots, skimmers, home)
-        bands = lc.bands_top_down(spots)
-        text = f"{lreach.reporter_count(spots)} skimmers on {len(bands)} band{'s' if len(bands) != 1 else ''}."
+def _date_span(a, b):
+    """The days a log covers: "11 May 2024", "12–13 Nov 2026", "30 Nov – 2 Dec 2026"."""
+    if a.date() == b.date():
+        return f"{a:%d %b %Y}"
+    if (a.year, a.month) == (b.year, b.month):
+        return f"{a:%d}–{b:%d %b %Y}"
+    return f"{a:%d %b} – {b:%d %b %Y}" if a.year == b.year else f"{a:%d %b %Y} – {b:%d %b %Y}"
+
+
+def _power_text(power):
+    """The power for the summary: "100 W", or "75–5 W"-style when it changed during the log."""
+    if isinstance(power, lf.PowerPlan):
+        watts = [w for _, w in power.steps]
+        return f"{max(watts):g}–{min(watts):g} W" if max(watts) != min(watts) else f"{watts[0]:g} W"
+    return f"{float(power):g} W"
+
+
+def _summary_card(log, summary, worked, rep, call, place, power, park_cards=(), contest="", standing=None, rbn="wait", skimmers=None, home=None, places=None):
+    """The card at the top of the page, each number said once: what the session was (the park, summit or contest, else your call), its few numbers, the bands
+    and the farthest contacts. `rbn` is None for a log with no CW, "wait" until the spots are read, "none" when RBN has none of its days, else the
+    spots that belong to the log; `standing` is what _contest_compare returns; `places` are the contacts placed as on the maps, for the farthest. The rest of
+    what was worked is in the reference lists."""
+    units = st.session_state.get("units_in", "mi")
+    per_unit = KM_PER_MILE if units == "mi" else 1.0
+    first, last = summary["first"], summary["last"]
+    card = park_cards[0] if park_cards else None
+    if card:
+        sota = card.get("program") == "SOTA"
+        title = lc.place_title(card["ref"], card["park"], sota).replace(" ", " · ", 1)
+        if len(park_cards) > 1:
+            title += f" + {len(park_cards) - 1} more"
+        programs = [p for p in ("POTA", "SOTA") if any(c.get("program", "POTA") == p for c in park_cards)]
+        tag = " + ".join(("⛰️ " if p == "SOTA" else "🏞️ ") + p for p in programs)
+    elif contest:
+        title, tag = call, f"🏁 {contest} · {sc.contest_start(log)}"
+    else:
+        title, tag = call, ""
+    k = len(hl.stretches(log))
+    sub = ([_date_span(first, last), f"{first:%H:%M}–{last:%H:%M} UTC"] + ([f"{k} stretches"] if k > 1 else []) + ([call] if title != call else [])
+           + ([place.split(" (where")[0]] if place and not card else []) + [_power_text(power)])
+    run = kc.run_summary(log) if contest else None
+    rate = "" if pd.isna(summary["per_hour"]) else f" · {summary['per_hour']:.0f}/h"
+    tiles = [{"n": f"{summary['contacts']:,}", "label": "QSOs" + rate + (f" · {run['share']:.0%} run" if run else "")}]
+    if card:
+        best = lc.pota_best(card)
+        if best is not None:
+            r, n = best["ranks"]["total"]
+            tiles.append({"n": lc._ordinal(r), "label": f"of {n:,} activations here · by QSOs" + (f" · {best['date']:%d %b}" if len(card["rows"]) > 1 else ""), "rank": (r, n)})
+        s = card.get("standing")
+        if s and "qsos" in s:
+            r, m, _ = s["qsos"]
+            tiles.append({"n": lc._ordinal(r), "label": f"of {m:,} activators · by total QSOs", "good": r == 1 and m > 1})
+    elif contest:
+        if run:
+            tiles.append({"n": run["best"], "label": "QSOs in best 10 min"})
+        place_in = (standing or {}).get("standing")
+        if place_in:
+            tiles.append({"n": lc._ordinal(int(place_in["rank"])), "label": f"of {place_in['entries']} in {place_in['class']} · 3830", "good": place_in["rank"] == 1})
+    else:
+        if worked["has_us"]:
+            tiles.append({"n": len(worked["states"]), "of": 50, "label": "US states"})
+        if worked["n_entities"] > 1 or not worked["has_us"]:
+            tiles.append({"n": worked["n_entities"], "label": "DXCC"})
+    if rbn is not None:
+        tiles.append({"n": "…" if isinstance(rbn, str) and rbn == "wait" else "–" if isinstance(rbn, str) else lreach.reporter_count(rbn), "label": "RBN skimmers"})
+    colours = _lane_colours()
+    per_band = summary.get("band_n") or log["band"].value_counts().to_dict()        # without the dupes, as the QSOs
+    bands = [(b, colours.get(b, "#888888"), int(per_band.get(b, 0))) for b in summary["bands"]]
+    far = [("On 2+ bands", f"{len(rep)} station{'s' if len(rep) != 1 else ''}")] if len(rep) else []
+    best = hl.farthest_by_band(places) if places is not None else None
+    if best is not None and len(best):
+        f = best.loc[best["km"].astype(float).idxmax()]
+        far.append(("Farthest QSO", f"{f['call']} · {'~' if f['approx'] else ''}{f['km'] / per_unit:,.0f} {units}"))
+    if isinstance(rbn, pd.DataFrame) and len(rbn):
+        sk = lo.skimmer_table(rbn, skimmers, home)
         if len(sk):
-            far, units = sk.loc[sk["km"].idxmax()], st.session_state.get("units_in", "mi")
-            text += f" Farthest: {far['who']}, {far['km'] / (1.609344 if units == 'mi' else 1):,.0f} {units}."
-        items.append(("RBN spotted you", text, "sec-session"))
-    if headline:
-        items.append(("Band openings", headline, "sec-openings"))
-    if result is not None and pd.notna(result["overall"]["stronger_db"]):
-        o = result["overall"]
-        n = o.get("match_rx", o["matches"])
-        items.append(("Signal vs nearby WSPR", f"About {o['stronger_db']:+.0f} dB, from {n} skimmer{'s' if n != 1 else ''} (experimental).", "sec-signal"))
-    if items:                   # and the share section, just under the park card, so it is not missed
-        items.append(("Share this session", "🎬 Make a video or a picture of this session to post.", "sec-share"))
-    return lh.glance_html(items)
+            f = sk.loc[sk["km"].idxmax()]
+            far.append(("Farthest skimmer", f"{f['who']} · {f['km'] / per_unit:,.0f} {units}"))
+    return lh.summary_card_html(title, " · ".join(sub), tiles, bands, far, tag)
+
+
+def _jumps(contest, park_cards, cw_on, rep, highlights, space, result):
+    """The row of buttons under the summary card, in the order of the page: only to the parts this log has. No numbers here: the signal comparison says
+    its own, with what it rests on."""
+    items = [("🏁 Contest", "sec-contest")] if contest else []
+    if park_cards:
+        items.append(("⛰️ Summit" if {c.get("program") for c in park_cards} == {"SOTA"} else "🏞️ Park", "sec-overview"))
+    if len(rep):
+        items.append(("🔁 2+ bands", "sec-hunters"))
+    if highlights:
+        items.append(("⭐ Highlights", "sec-highlights"))
+    items += [("📡 Who heard you" if cw_on else "📊 Your session", "sec-heard"), ("🎬 Video / picture", "sec-share"), ("🌍 Openings", "sec-reach")]
+    if space:
+        items.append(("☀️ Space weather", "sec-space"))
+    if result is not None:
+        items.append(("📶 Signal comparison", "sec-signals"))
+    items.append(("📋 Worked lists", "sec-reference"))
+    return lh.jump_html(items)
 
 
 def _clear_log():
@@ -1447,7 +1509,7 @@ def log_page():
     read_slot = st.container()
     cw = log[log["mode"] == "CW"]
     counted = lc.counted(log)              # the contacts that count by POTA's rules (dupes left out); every contact for SOTA and any other log
-    summary, rep = _kept(digest, "summary", lambda: dict(lc.summary(counted), dupes=counted.attrs["dupes"], pota=bool(lc.pota_refs(log)))), \
+    summary, rep = _kept(digest, "summary", lambda: dict(lc.summary(counted), dupes=counted.attrs["dupes"], pota=bool(lc.pota_refs(log)), band_n=counted["band"].value_counts().to_dict())), \
         _kept(digest, "repeats", lambda: lc.repeat_stations(log))
     call0, grid0 = lc.log_origin(log)
 
@@ -1485,15 +1547,19 @@ def log_page():
     if contest:                               # a contest log seldom has the state (the CWT exchange is a member number): no states tile, list or count
         worked = dict(worked, states=[], provinces=[], has_us=False, has_ca=False)
     summary = dict(summary, states=len(worked["states"]) + len(worked["provinces"]))      # US states and Canadian provinces only, not a foreign station's region codes
-    tiles_slot.html(lh.CSS + lh.tiles_html(summary, len(rep)) + lh.worked_tiles_html(worked))
+    park_cards, standing, rbn_now, sum_places, hl_shown, space_shown = [], None, None if cw.empty else "wait", None, False, False
+
+    def draw_summary():
+        tiles_slot.html(lh.CSS + _summary_card(log, summary, worked, rep, call, label, power, park_cards, contest, standing, rbn_now, skimmers, home, sum_places))
+    draw_summary()
     # The page is laid out in this order whatever order the work finishes in: who followed you, the session chart, the maps, the band
     # conditions, the progress of the RBN download, and last the comparison with RBN and the band conditions page. The log alone is drawn
     # first; the RBN spots are added to the chart, and the maps appear, when the spots have been read.
     glance_slot = st.empty()
     # The order of the page: what happened (the park, who worked you on more than one band, the highlights and the rate), who heard you (the session chart, the two
-    # maps and, under them, the numbers by band), the openings and the space weather, the signals, and last the reference lists. Each group opens with a heading. The share section stays under the park card,
-    # open, with its own heading and a link from the findings row: a video, or a picture and a text to post, near the top, not a scroll to the bottom.
-    (contest_slot, overview_head, pota_slot, share_slot, followers_slot, highlights_slot, heard_head, chart_slot, maps_slot, reach_slot, open_head, conditions_slot, space_slot,
+    # maps and, under them, the numbers by band), the share section (video, picture and text to post), the openings and the space weather, the signals, and last the
+    # reference lists. Each group opens with a heading. The analysis comes first; a button under the summary card goes to the share section, one click away.
+    (contest_slot, overview_head, pota_slot, followers_slot, highlights_slot, heard_head, chart_slot, maps_slot, reach_slot, share_slot, open_head, conditions_slot, space_slot,
      signal_head, reports_slot, work, compare_slot, ref_slot) = (st.container() for _ in range(18))
     if contest:
         with contest_slot:
@@ -1502,12 +1568,14 @@ def log_page():
             contest_chart.caption("The run chart appears once the RBN spots have been read.")
             contest_compare = st.container()
             contest_history = st.container()
-    has_overview = bool(contest) or bool(lc.pota_refs(counted)) or bool(lc.sota_refs(counted))
-    for slot, ident, title in ((overview_head, "sec-overview", "Session overview"),
+    refs_p, refs_s = lc.pota_refs(counted), lc.sota_refs(counted)
+    has_overview = bool(refs_p) or bool(refs_s)
+    place_head = ("Parks and summits" if refs_p and refs_s else ("Summits" if len(refs_s) > 1 else "Summit") if refs_s else "Parks" if len(refs_p) > 1 else "Park")
+    for slot, ident, title in ((overview_head, "sec-overview", place_head),
                                (heard_head, "sec-heard", "Who heard you" if not cw.empty else "Your session and who you worked"),
                                (open_head, "sec-reach", "Openings and reach"),
                                (signal_head, "sec-signals", "Signal comparison")):
-        if ident == "sec-overview" and not has_overview:        # nothing under it (not a POTA, SOTA or contest log): no empty heading
+        if ident == "sec-overview" and not has_overview:        # nothing under it (not a POTA or SOTA log): no empty heading
             continue
         with slot:
             st.html(lh.CSS + lh.section_heading_html(ident, title))
@@ -1537,9 +1605,11 @@ def log_page():
             dated = log["time"].dt.date.nunique() > 1                 # a log over more than one UTC day: a time of day comes twice, so it carries its date
             return lh.highlights_html(hl_first, hl_far, hl.highlight_lines(hl_first, hl_far, hl.repeat_contacts(log), dated), dated)
         hl_hold = st.empty()           # redrawn at the end with the places the contact maps looked up
-        hl_html = _kept(digest, ("highlights", tuple(home), home_cont), lambda: highlights(_kept(digest, ("places", tuple(home)), lambda: lc.contact_places(log, home))))
+        sum_places = _kept(digest, ("places", tuple(home)), lambda: lc.contact_places(log, home))
+        hl_html = _kept(digest, ("highlights", tuple(home), home_cont), lambda: highlights(sum_places))
         if hl_html:
             hl_hold.html(lh.CSS + hl_html)
+            hl_shown = True
         rate = _kept(digest, "rate_charts", lambda: hl.rate_charts(counted, BAND_COLORS))       # without dupes, as the tiles count
         if rate is not None:
             st.markdown("#### How fast the contacts came in")
@@ -1562,9 +1632,6 @@ def log_page():
     chart.html(_session_chart(digest, log, early))
     speed_hold = chart_slot.empty()        # one line on how fast you sent, under the session chart, once the RBN spots have been read
     with pota_slot:         # a POTA log opens with how its park compares; the card is laid out above the rest and filled once the session chart is drawn
-        overview_hold = st.empty()
-        if contest:
-            overview_hold.html(lh.CSS + _contest_tiles(log, None, None))
         park_cards = _pota_cards(counted, call)
     with share_slot:
         st.html(lh.CSS + lh.section_heading_html("sec-share", "Share this session", "Video for YouTube Shorts / Instagram Reels · picture + summary to post"))
@@ -1575,7 +1642,7 @@ def log_page():
         with picture_tab:
             picture_hold = st.empty()        # filled at the end, once the stations are placed as on the contact maps
             picture_hold.caption("The picture appears here once your contacts are placed on the map.")
-    glance_slot.html(lh.CSS + _glance(park_cards, rep, None, skimmers, home, "", None))
+    draw_summary()
     mode, zone = lc.condition_mode(log), _visitor_timezone()
     nearby = _nearby(digest, home, radius_km)          # the WSPR near you, fetched once for the session and shared by the band conditions and the comparison
     openings_note = None
@@ -1596,7 +1663,9 @@ def log_page():
             found = _donki_events(str(story_from), str(story_to)) if asked else None
             weather_html = lsh.space_html(lsp.facts(log, weather, home), BAND_COLORS, lstory.build(log, weather, found, asked))
             if weather_html:
-                st.html(lh.CSS + weather_html)
+                st.html(lh.CSS + lh.with_id(weather_html, "sec-space"))
+                space_shown = True
+    glance_slot.html(lh.CSS + _jumps(contest, park_cards, not cw.empty, rep, hl_shown, space_shown, None))
     with work:
         if len(days) > MAX_DAYS and not cw.empty:
             st.warning(f"This log spans {len(days)} days. Each day is a large file to read, so only logs of up to {MAX_DAYS} days are compared. "
@@ -1622,6 +1691,8 @@ def log_page():
                        + lc.rbn_ready_message([d for d, _ in live], _visitor_timezone(), "Load this log again then for those counts."))
     unread = missing + [d for d, _ in failed]         # the days with no RBN spots to compare, for whatever reason
     heard = lreach.session_spots(log, spots)          # the day's spots that belong to this log (not another outing that day): for the tile and the speed
+    if not cw.empty:
+        rbn_now = heard if len(unread) < len(days) else "none"
     if len(spots) and spots is not early:
         chart.html(_session_chart(digest, log, spots))
         speed = lh.speed_line(log, heard)
@@ -1632,19 +1703,16 @@ def log_page():
             _contest_chart(log, heard if len(spots) else None)
         with contest_compare:
             standing = _contest_compare(log, call, heard if len(spots) else None, [d for d in days if d not in unread], digest)
-        overview_hold.html(lh.CSS + _contest_tiles(log, heard if len(spots) else None, standing))
         with contest_history:
             _contest_history(log, call, contest)
     reach_hold = reach_slot.empty()            # "Where RBN heard you": drawn once the skimmers that were listening have been counted
     if not cw.empty and len(unread) < len(days):
         reach_hold.caption("Counting the skimmers that were reporting while you were on each band…")
-    headline = ""
     if openings_note is not None:   # the openings, with the skimmers that spotted you now the spots have been read (or are known to be missing)
         openings_note.empty()
         with conditions_slot:
             _openings_section(grid_of_conditions, log, home, power, mode, zone, radius_km, skimmers, digest, home_cont, spots, not cw.empty and len(unread) < len(days))
-        headline = st.session_state.get("log_openings_headline", "")
-    glance_slot.html(lh.CSS + _glance(park_cards, rep, heard, skimmers, home, headline, None))
+    draw_summary()
     result = None
     with work:
         if not cw.empty:
@@ -1689,7 +1757,9 @@ def log_page():
                          "standing": (standing or {}).get("standing"), "signal": (standing or {}).get("signal")}
     with picture_hold.container():
         _picture_section(log, summary, worked, call, park_cards, rep, best_places, home, digest, contest_facts)
-    glance_slot.html(lh.CSS + _glance(park_cards, rep, heard, skimmers, home, headline, result))
+    sum_places = best_places
+    draw_summary()
+    glance_slot.html(lh.CSS + _jumps(contest, park_cards, not cw.empty, rep, hl_shown, space_shown, result))
     if result is None:
         return
     with compare_slot:

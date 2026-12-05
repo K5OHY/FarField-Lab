@@ -130,11 +130,11 @@ class TheSignalCardIsLabelled(unittest.TestCase):
         with open(view.__file__, encoding="utf-8") as f:
             return f.read()
 
-    def test_the_card_near_the_top_says_it_is_experimental_and_counts_skimmers(self):
-        src = self.source()
-        self.assertIn("(experimental).", src)
-        self.assertIn("skimmer{'s' if n != 1 else ''}", src)
-        self.assertNotIn("receiving stations.\", \"sec-signal\"", src)
+    def test_the_link_near_the_top_gives_no_signal_number(self):
+        from views.log_view import _jumps                     # the number is said in its own section, with what it rests on and that it is experimental
+        html = _jumps("", [], True, [], False, False, {"overall": {"stronger_db": -4.6}})
+        self.assertIn(">📶 Signal comparison</a>", html)
+        self.assertNotIn("dB", html)
 
     def test_the_page_has_its_own_title_like_the_other_analysis_pages(self):
         src = self.source()

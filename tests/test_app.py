@@ -582,7 +582,7 @@ class LiveToday(unittest.TestCase):
         state = {} if state is None else state
         with mock.patch.object(log_view.st, "session_state", state), mock.patch.object(log_view.live_rbn, "today", return_value=date(2026, 12, 3)), \
                 mock.patch.object(log_view.live_rbn, "available", return_value=available), mock.patch.object(log_view.live_rbn, "fetch", fetch), \
-                mock.patch.object(log_view, "download_rbn_day", return_value=yesterday) as download,                 mock.patch.object(log_view.st, "status", return_value=mock.MagicMock()):              # the progress box, which needs a running page
+                mock.patch.object(log_view, "download_rbn_day", return_value=yesterday) as download,                 mock.patch.object(log_view.st, "empty", return_value=mock.MagicMock()):               # the place of the progress box, which needs a running page
             return log_view._rbn_spots("log", "K5OHY", days), fetch, download
 
     def test_a_log_of_today_reads_todays_spots_from_the_collector_and_earlier_days_from_rbns_file(self):

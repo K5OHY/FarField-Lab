@@ -40,11 +40,11 @@ class OneDefinitionOfASkimmer(unittest.TestCase):
         self.assertEqual(int(table.loc["All bands", "Total"]), 3)
         self.assertEqual(int(sr.country_table(spots)["Receivers"].sum()), 3)
 
-    def test_the_findings_card_says_the_same_number_as_the_card_under_the_maps(self):
+    def test_the_summary_card_says_the_same_number_as_the_card_under_the_maps(self):
         import inspect
         from views import log_view
-        source = inspect.getsource(log_view._glance)
-        self.assertIn("lreach.reporter_count(spots)", source)
+        source = inspect.getsource(log_view._summary_card)
+        self.assertIn("lreach.reporter_count(rbn)", source)
         self.assertNotIn("spots['spotter'].nunique()", source)
 
 
@@ -259,7 +259,7 @@ class ASummitWithNoNameIsCalledByItsReference(unittest.TestCase):
 
     def test_its_height_is_not_used_as_a_name(self):
         self.assertEqual(lc.place_name(self.SUMMIT, sota=True), "")
-        self.assertEqual(lc.place_title("W5T/GU-018", self.SUMMIT, sota=True), "W5T/GU-018 (no name, 7,916 ft)")
+        self.assertEqual(lc.place_title("W5T/GU-018", self.SUMMIT, sota=True), "W5T/GU-018 7,916 ft")
         self.assertEqual(lc.place_title("W5T/GU-001", {"name": "Guadalupe Peak", "altFt": 8751}, sota=True), "W5T/GU-001 Guadalupe Peak")
         self.assertEqual(lc.place_title("US-10272", {"name": "Bush Family Home"}), "US-10272 Bush Family Home")
 
@@ -270,7 +270,7 @@ class ASummitWithNoNameIsCalledByItsReference(unittest.TestCase):
         card = lc.pota_compare(log, "W5T/GU-018", self.SUMMIT, acts, "K5OHY", None, "SOTA")
         self.assertNotIn("7916", lc.pota_headline(card)["title"])
         self.assertIn("W5T/GU-018", lc.pota_headline(card)["title"])
-        self.assertIn("W5T/GU-018 (no name, 7,916 ft)", lh.pota_html(card))
+        self.assertIn("W5T/GU-018 7,916 ft", lh.pota_html(card))
 
 
 class TheParkRankingsAreFolded(unittest.TestCase):
@@ -284,7 +284,7 @@ class TheParkRankingsAreFolded(unittest.TestCase):
             self.assertIn(table, full)
             self.assertNotIn(table, short)
             self.assertIn(table, folded)
-        self.assertIn("How this park compares", short)
+        self.assertIn("<h4>US-10272 Bush Family Home</h4>", short)
 
 
 class SpaceWeatherOnAQuietDay(unittest.TestCase):
