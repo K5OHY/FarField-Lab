@@ -1015,7 +1015,7 @@ class ComparePage(unittest.TestCase):
         reading = " ".join(m.value for m in at.main.markdown)
         for phrase in ("How to read this.", "Lower settings", "Higher settings", "The setting to trust"):
             self.assertIn(phrase, reading)  # why the numbers change, and what raising the slider gains and costs
-        self.assertIn("On all 131 receivers that heard both it is", card)
+        self.assertIn("On all 131 receivers that heard both in the same pair it is", card)
         self.assertIn("Signal advantage, all receivers", card)
         self.assertIn("2.7 dB", card)  # the summary: the receivers the slider keeps
         self.assertIn("2.1 dB", card)  # all receivers
