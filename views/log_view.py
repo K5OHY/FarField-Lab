@@ -1433,6 +1433,83 @@ def _example_banner(name):
                    + "Upload your own log to replace it, or clear it to start over.")
 
 
+class _LoadPanel:
+    """The panel at the top of the results while the page works: the steps the page really runs, in the order it runs them, each ticked when its work is done
+    with a short fact, and gone when the page is done. A step that could not finish turns red with why, and then the panel stays (the next redraw tries again).
+    It is shown only while a log is worked out for the first time (`show`): a redraw after a click reads what was kept and needs no panel. Steps are
+    (key, label, what the line says while it runs); a key the log has no step for is ignored, so the page can tick a step without asking whether it is there."""
+
+    def __init__(self, slot, header, steps, show=True):
+        self.slot, self.header, self.show, self.t0 = slot, header, show, time.monotonic()
+        self.steps = {key: [label, "wait", "", doing] for key, label, doing in steps}
+        self._next()
+
+    def _next(self):
+        if not any(s[1] == "run" for s in self.steps.values()):
+            waiting = next((s for s in self.steps.values() if s[1] == "wait"), None)
+            if waiting is not None:
+                waiting[1] = "run"
+        self._draw()
+
+    def _set(self, key, state, note):
+        if key in self.steps:
+            self.steps[key][1:3] = [state, note]
+            self._next()
+
+    def done(self, key, note=""):
+        self._set(key, "done", note)
+
+    def skip(self, key, note=""):
+        self._set(key, "skip", note)
+
+    def fail(self, key, note=""):
+        self._set(key, "fail", note)
+
+    @property
+    def failed(self):
+        return any(s[1] == "fail" for s in self.steps.values())
+
+    def _draw(self):
+        if self.show:
+            t = int(time.monotonic() - self.t0)
+            self.slot.html(lh.CSS + lh.load_panel_html(self.header, [tuple(s) for s in self.steps.values()], f"{t // 60}:{t % 60:02d}"))
+
+    def finish(self):
+        """The page is done: the panel goes, unless a step could not finish, when it stays to say so. Returns True when it went."""
+        if self.failed:
+            return False
+        if self.show:
+            self.slot.empty()
+        return True
+
+
+def _load_steps(refs_p, refs_s, contest, cw_on, wspr_on):
+    """The steps of the loading panel this log goes through, in the order the page runs them."""
+    steps = [("log", "Log read", "Reading your log"), ("places", "Contacts placed", "Placing your contacts on the map")]
+    if refs_p or refs_s:
+        what = "Parks and summits" if refs_p and refs_s else "Summit on SOTA" if refs_s else "Park on POTA"
+        steps.append(("park", what, f"Looking up the {'summit on SOTA' if refs_s and not refs_p else 'park on POTA' if refs_p and not refs_s else 'parks and summits'}"))
+    if wspr_on:
+        steps += [("wspr", "Band conditions · nearby WSPR", "Fetching the WSPR stations near you"), ("space", "Space weather", "Reading the space weather")]
+    if cw_on:
+        steps.append(("rbn", "RBN skimmer files", "Reading the RBN skimmer files"))
+    if contest:
+        steps.append(("contest", "Your class on 3830", "Looking up your class on 3830"))
+    if wspr_on:
+        steps.append(("openings", "Openings", "Matching your contacts to the openings"))
+    if cw_on:
+        steps.append(("compare", "Signal vs WSPR", "Comparing your signal with the WSPR stations"))
+    steps.append(("maps", "Maps, video and picture", "Drawing the maps, the video and the picture"))
+    return steps
+
+
+def _load_header(log, call, n):
+    """The panel's header, in capitals but for QSOs: LOG ANALYSIS · call · the log's day (or days) · its QSOs."""
+    first, last = log["time"].min(), log["time"].max()
+    when = f"{first:%d %b %Y}" if first.date() == last.date() else f"{first:%d %b}–{last:%d %b %Y}"
+    return f"LOG ANALYSIS · {call} · {when.upper()} · {n:,} QSO{'s' if n != 1 else ''}"
+
+
 def log_page():
     """The page."""
     brand_strip()
@@ -1549,6 +1626,7 @@ def log_page():
     units, tiles = st.session_state.get("units_in", "mi"), "Street"
     _prefetch_places(log, skimmers, digest)
 
+    progress_slot = st.empty()         # the loading panel: above the summary card while the page works, gone when it is done
     tiles_slot = st.empty()
     worked = _kept(digest, "worked", lambda: lc.worked_summary(log))
     contest = kc.contest_name(log)            # a contest log (N1MM writes CONTEST_ID) opens with its own section: run vs S&P, and your class on 3830
@@ -1556,6 +1634,13 @@ def log_page():
         worked = dict(worked, states=[], provinces=[], has_us=False, has_ca=False)
     summary = dict(summary, states=len(worked["states"]) + len(worked["provinces"]))      # US states and Canadian provinces only, not a foreign station's region codes
     park_cards, standing, rbn_now, sum_places, hl_shown, space_shown = [], None, None if cw.empty else "wait", None, False, False
+    refs_p, refs_s = lc.pota_refs(counted), lc.sota_refs(counted)
+    days = sorted({f"{d:%Y%m%d}" for d in log["time"].dt.date})
+    load_key = (digest, call, grid, _power_key(power), float(radius_km))
+    loading = _LoadPanel(progress_slot, _load_header(log, call, len(counted)), _load_steps(refs_p, refs_s, contest, not cw.empty, len(days) <= MAX_DAYS),
+                         show=st.session_state.get("log_loaded") != load_key)
+    bands_used = lc.bands_top_down(log)
+    loading.done("log", f"{' '.join(bands_used) if len(bands_used) <= 3 else f'{len(bands_used)} bands'} · {len(days)} day{'s' if len(days) != 1 else ''}")
 
     def draw_summary():
         tiles_slot.html(lh.CSS + _summary_card(log, summary, worked, rep, call, label, power, park_cards, contest, standing, rbn_now, skimmers, home, sum_places))
@@ -1576,7 +1661,6 @@ def log_page():
             contest_chart.caption("The run chart appears once the RBN spots have been read.")
             contest_compare = st.container()
             contest_history = st.container()
-    refs_p, refs_s = lc.pota_refs(counted), lc.sota_refs(counted)
     has_overview = bool(refs_p) or bool(refs_s)
     place_head = ("Parks and summits" if refs_p and refs_s else ("Summits" if len(refs_s) > 1 else "Summit") if refs_s else "Parks" if len(refs_p) > 1 else "Park")
     for slot, ident, title in ((overview_head, "sec-overview", place_head),
@@ -1632,7 +1716,8 @@ def log_page():
                 st.caption(line)
             if _kept(digest, "stretches", lambda: len(hl.stretches(log))) > 1:
                 st.caption("The log has long pauses, so each stretch of activity has its own chart and its own date, as on the session chart; the pauses are not drawn.")
-    days = sorted({f"{d:%Y%m%d}" for d in log["time"].dt.date})
+    placed_n = int((sum_places["c_source"] != "").sum()) if "c_source" in sum_places else 0
+    loading.done("places", f"{placed_n:,} / {len(sum_places):,}")
     no_spots = pd.DataFrame({"spotter": [], "band": [], "snr": [], "time": pd.to_datetime([])})
     chart = chart_slot.empty()
     held_spots = st.session_state.get("log_spots")             # the spots read on an earlier click: the chart is drawn with them at once, and only once
@@ -1641,6 +1726,10 @@ def log_page():
     speed_hold = chart_slot.empty()        # one line on how fast you sent, under the session chart, once the RBN spots have been read
     with pota_slot:         # a POTA log opens with how its park compares; the card is laid out above the rest and filled once the session chart is drawn
         park_cards = _pota_cards(counted, call)
+    if park_cards:
+        loading.done("park", " ".join((refs_p + refs_s)[:4]))
+    else:
+        loading.skip("park", "no comparison")
     with share_slot:
         st.html(lh.CSS + lh.section_heading_html("sec-share", "Share this session", "Video for YouTube Shorts / Instagram Reels · picture + summary to post"))
         video_tab, picture_tab = st.tabs(["🎬 Video", "🖼️ Picture and summary"])
@@ -1659,6 +1748,11 @@ def log_page():
         if grid_of_conditions is not None and len(grid_of_conditions) > 0:
             openings_note = st.empty()
             openings_note.caption("How you used the openings is drawn once the RBN spots have been read (the first time a day can take a minute).")
+    if grid_of_conditions is None:
+        loading.fail("wspr", "WSPR did not answer")
+    else:
+        ev = grid_of_conditions.attrs.get("evidence") or {}
+        loading.done("wspr", f"{int(ev.get('transmitters', 0)):,} stations · {int(ev.get('reports', 0)):,} reports" if ev else "")
     with reports_slot:      # who hears whom comes from the log alone, so it is drawn at once; not for a contest, where every report is 599
         balance = None if contest else _kept(digest, "balance", lambda: lh.balance_html(lc.reports_balance(log)))
         if balance:
@@ -1673,6 +1767,9 @@ def log_page():
             if weather_html:
                 st.html(lh.CSS + lh.with_id(weather_html, "sec-space"))
                 space_shown = True
+                loading.done("space", "storm" if asked else "no storm")
+            else:
+                loading.skip("space", "no data")
     glance_slot.html(lh.CSS + _jumps(contest, park_cards, not cw.empty, rep, hl_shown, space_shown, None))
     with work:
         if len(days) > MAX_DAYS and not cw.empty:
@@ -1699,6 +1796,14 @@ def log_page():
                        + lc.rbn_ready_message([d for d, _ in live], _visitor_timezone(), "Load this log again then for those counts."))
     unread = missing + [d for d, _ in failed]         # the days with no RBN spots to compare, for whatever reason
     heard = lreach.session_spots(log, spots)          # the day's spots that belong to this log (not another outing that day): for the tile and the speed
+    if cw.empty:                                      # more days than are read: the RBN parts are left out
+        loading.skip("rbn", f"> {MAX_DAYS} days")
+        loading.skip("compare", f"> {MAX_DAYS} days")
+    elif len(unread) >= len(days):
+        loading.fail("rbn", "RBN did not answer") if failed else loading.skip("rbn", "no RBN file yet")
+    else:
+        read_n = len(days) - len(unread)
+        loading.done("rbn", f"{read_n} day{'s' if read_n != 1 else ''} · {lreach.reporter_count(heard):,} skimmers · {len(heard):,} reports")
     if not cw.empty:
         rbn_now = heard if len(unread) < len(days) else "none"
     if len(spots) and spots is not early:
@@ -1713,6 +1818,11 @@ def log_page():
             standing = _contest_compare(log, call, heard if len(spots) else None, [d for d in days if d not in unread], digest)
         with contest_history:
             _contest_history(log, call, contest)
+        mine = (standing or {}).get("standing")
+        if mine:
+            loading.done("contest", f"{lc._ordinal(mine['rank'])} / {mine['entries']:,} · {mine['class']}")
+        else:
+            loading.skip("contest", "not found")
     reach_hold = reach_slot.empty()            # "Where RBN heard you": drawn once the skimmers that were listening have been counted
     if not cw.empty and len(unread) < len(days):
         reach_hold.caption("Counting the skimmers that were reporting while you were on each band…")
@@ -1720,6 +1830,9 @@ def log_page():
         openings_note.empty()
         with conditions_slot:
             _openings_section(grid_of_conditions, log, home, power, mode, zone, radius_km, skimmers, digest, home_cont, spots, not cw.empty and len(unread) < len(days))
+        loading.done("openings")
+    elif grid_of_conditions is not None:
+        loading.skip("openings", "no WSPR")
     draw_summary()
     result = None
     with work:
@@ -1745,6 +1858,13 @@ def log_page():
                     result = _run(loaded, spots, skimmers, home, power, label, radius_km, nearby)
                     if result is not None:
                         st.session_state["log_result"] = {"signature": signature, "result": result}
+    if result is not None:
+        o = result["overall"]
+        loading.done("compare", f"{int(o.get('match_rx', 0)):,} skimmers · {int(o.get('matches', 0)):,} matches")
+    elif not cw.empty and len(spots) and len(unread) < len(days):
+        loading.fail("compare", "could not finish")
+    else:
+        loading.skip("compare", "no RBN spots")
     if not cw.empty:
         with reach_hold.container():
             _reach_card(cw, log, spots, skimmers, home, days, unread, [d for d, _ in live])
@@ -1768,6 +1888,9 @@ def log_page():
     sum_places = best_places
     draw_summary()
     glance_slot.html(lh.CSS + _jumps(contest, park_cards, not cw.empty, rep, hl_shown, space_shown, result))
+    loading.done("maps")
+    if loading.finish():                      # the page is done: next time it is drawn (a click) there is no panel
+        st.session_state["log_loaded"] = load_key
     if result is None:
         return
     with compare_slot:

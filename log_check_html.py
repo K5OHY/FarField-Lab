@@ -31,6 +31,19 @@ CSS = """<style>
 .lc-sum .bands{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:14px;padding-top:11px;border-top:1px solid var(--line);font-size:12.5px}
 .lc-sum .bands b,.lc-sum .far b{font-weight:600;opacity:.62;margin-right:5px}
 .lc-sum .far{display:flex;flex-wrap:wrap;gap:4px 28px;margin-top:8px;font-size:13.5px}
+.lc-load{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--soft);border:1px solid var(--line);border-left:4px solid var(--t);border-radius:12px;padding:12px 16px 12px;margin:4px 0 10px;font-size:13px}
+.lc-load .hd{display:flex;justify-content:space-between;gap:4px 14px;flex-wrap:wrap;font-size:11.5px;letter-spacing:.14em;opacity:.7}
+.lc-load .now{margin:9px 0 9px;font-size:14px;color:var(--t)}.lc-load .now.end{color:inherit;opacity:.8}
+.lc-load .now:not(.end)::after{content:"▌";margin-left:3px;animation:lc-blink 1s steps(1) infinite}
+.lc-load .seg{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:4px;margin:0 0 11px}
+.lc-load .seg i{height:6px;border-radius:2px;background:var(--line)}.lc-load .seg i.done{background:var(--t)}.lc-load .seg i.skip{opacity:.45}
+.lc-load .seg i.run{background:var(--t);animation:lc-pulse 1.1s ease-in-out infinite}.lc-load .seg i.fail{background:#E5484D}
+.lc-load ul{list-style:none;margin:0 !important;padding:0 !important}
+.lc-load li{display:flex;align-items:baseline;gap:8px;margin:1px 0 !important;padding:0 !important;font-size:12.5px}
+.lc-load li b{width:1em;flex:none;color:var(--t)}.lc-load li .fill{flex:1;min-width:12px;border-bottom:1px dotted var(--line)}
+.lc-load li .note{opacity:.62;text-align:right}.lc-load li.wait,.lc-load li.skip{opacity:.5}.lc-load li.run{color:var(--t)}
+.lc-load li.fail,.lc-load li.fail b{color:#E5484D}.lc-load li.fail .note{opacity:1}
+@keyframes lc-pulse{0%,100%{opacity:.3}50%{opacity:1}}@keyframes lc-blink{50%{opacity:0}}
 .lc-jump{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
 .lc-jump a{font-size:13.5px;padding:5px 12px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:inherit;white-space:nowrap}
 .lc-jump a:hover{border-color:rgb(32,178,170)}
@@ -934,6 +947,29 @@ def summary_card_html(title, sub, tiles, bands=(), far=(), tag=""):
     badge = f'<span class="tag">{escape(tag)}</span>' if tag else ""
     return (f'<div class="lc"><div class="lc-sum"><div class="top"><h3>{badge}{escape(title)}</h3></div>' + (f'<div class="sub">{escape(sub)}</div>' if sub else "")
             + f'<div class="row" style="--cols:{max(len(cells), 1)}">' + "".join(cells) + "</div>" + chips + farthest + "</div></div>")
+
+
+LOAD_MARKS = {"done": "✓", "run": "›", "wait": "·", "skip": "–", "fail": "✕"}       # ✓ › · – ✕
+
+
+def load_panel_html(header, steps, elapsed=""):
+    """The panel at the top of the Log page while it works: a header line (the log, with the time so far on the right), what the page is doing now, a bar of one
+    segment per step, and the steps as a list. `steps` are (label, state, note, doing): state is wait, run, done, skip or fail; note is a short fact once the step is
+    over (as "1 day · 46 skimmers"), or why it failed; doing is the line shown while it runs. With nothing running, the line says the page is done."""
+    if not steps:
+        return ""
+    run = next((s for s in steps if s[1] == "run"), None)
+    fails = sum(1 for s in steps if s[1] == "fail")
+    if run is not None:
+        now = f'<div class="now">{escape(run[3] or run[0])}…</div>'
+    else:
+        problem = f" · {fails} step{'s' if fails != 1 else ''} could not finish" if fails else ""
+        now = f'<div class="now end">Done{problem}</div>'
+    seg = f'<div class="seg" style="--n:{len(steps)}">' + "".join(f'<i class="{escape(state)}"></i>' for _, state, _, _ in steps) + "</div>"
+    rows = "".join(f'<li class="{escape(state)}"><b>{LOAD_MARKS.get(state, "")}</b><span>{escape(label)}</span><span class="fill"></span>'
+                   f'<span class="note">{escape(note or "")}</span></li>' for label, state, note, _ in steps)
+    clock = f"<span>{escape(elapsed)}</span>" if elapsed else ""
+    return f'<div class="lc"><div class="lc-load"><div class="hd"><span>{escape(header)}</span>{clock}</div>{now}{seg}<ul>{rows}</ul></div></div>'
 
 
 def jump_html(items):

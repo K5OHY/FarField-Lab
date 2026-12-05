@@ -142,5 +142,63 @@ class TheSignalCardIsLabelled(unittest.TestCase):
         self.assertIn("brand_strip()", src)
 
 
+
+class TheLoadingPanel(unittest.TestCase):
+    """The panel at the top of the Log page while it works: the real steps, ticked as each finishes, and gone when the page is done."""
+
+    def test_the_running_step_says_what_the_page_is_doing_and_each_step_has_its_mark(self):
+        html = lh.load_panel_html("Log analysis · K5OHY · 12 Aug 2026 · 108 QSOs",
+                                  [("Log read", "done", "20m · 1 day", "Reading your log"), ("RBN skimmer files", "run", "", "Reading the RBN skimmer files"),
+                                   ("Maps", "wait", "", "Drawing the maps")], "0:07")
+        self.assertIn("Reading the RBN skimmer files…", html)
+        self.assertIn("0:07", html)
+        self.assertIn("20m · 1 day", html)
+        self.assertEqual(html.count("<i class="), 3)                  # one bar segment per step
+        for mark in ("✓", "›", "·"):
+            self.assertIn(f"<b>{mark}</b>", html)
+        self.assertNotIn("<script", html)                            # st.html strips scripts: the motion is CSS only
+        self.assertIn("@keyframes lc-pulse", lh.CSS)
+
+    def test_a_step_that_could_not_finish_is_red_with_why_and_the_line_says_so(self):
+        html = lh.load_panel_html("h", [("Log read", "done", "", ""), ("Band conditions", "fail", "WSPR did not answer", "")])
+        self.assertIn('class="fail"', html)
+        self.assertIn("WSPR did not answer", html)
+        self.assertIn("Done · 1 step could not finish", html)
+        self.assertEqual(lh.load_panel_html("h", []), "")
+
+    def test_the_tracker_moves_on_as_steps_finish_and_the_panel_goes_at_the_end(self):
+        from unittest.mock import MagicMock
+        from views.log_view import _LoadPanel
+        slot = MagicMock()
+        panel = _LoadPanel(slot, "h", [("log", "Log read", "Reading"), ("rbn", "RBN", "Reading RBN"), ("maps", "Maps", "Drawing")])
+        self.assertIn("Reading…", slot.html.call_args[0][0])         # the first step runs at once
+        panel.done("log", "1 day")
+        panel.skip("park")                                          # a step this log does not have: nothing happens
+        self.assertIn("Reading RBN…", slot.html.call_args[0][0])
+        panel.done("rbn", "46 skimmers")
+        panel.done("maps")
+        self.assertTrue(panel.finish())
+        slot.empty.assert_called_once()
+
+    def test_a_failed_step_keeps_the_panel_and_a_redraw_after_a_click_shows_none(self):
+        from unittest.mock import MagicMock
+        from views.log_view import _LoadPanel
+        slot = MagicMock()
+        panel = _LoadPanel(slot, "h", [("wspr", "WSPR", "Fetching"), ("maps", "Maps", "Drawing")])
+        panel.fail("wspr", "WSPR did not answer")
+        panel.done("maps")
+        self.assertFalse(panel.finish())
+        slot.empty.assert_not_called()
+        quiet = MagicMock()
+        _LoadPanel(quiet, "h", [("log", "Log read", "Reading")], show=False).done("log")
+        quiet.html.assert_not_called()
+
+    def test_the_steps_follow_the_log_and_the_order_the_page_runs_them(self):
+        from views.log_view import _load_steps
+        keys = [k for k, _, _ in _load_steps(["US-2989"], [], "", False, True)]
+        self.assertEqual(keys, ["log", "places", "park", "wspr", "space", "openings", "maps"])        # no CW: no RBN and no signal comparison
+        keys = [k for k, _, _ in _load_steps([], [], "CWT", True, True)]
+        self.assertEqual(keys, ["log", "places", "wspr", "space", "rbn", "contest", "openings", "compare", "maps"])
+
 if __name__ == "__main__":
     unittest.main()
