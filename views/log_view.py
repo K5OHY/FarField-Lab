@@ -924,19 +924,21 @@ RUN_COLOUR, SP_COLOUR, SKIM_COLOUR = "#1f77b4", "#ff7f0e", "#2ca02c"
 
 
 def _contest_chart(log, heard):
-    """QSOs per 5 minutes, run (calling CQ) and S&P (hunting) stacked, and the skimmers that heard you around each bar on its own scale on the right."""
+    """QSOs per 5 minutes, run (calling CQ) and S&P (hunting) stacked, and the skimmers that heard you around each bar on its own scale on the right.
+    A log without run marks (a QRZ or LoTW export: only N1MM-style loggers write them) gets one colour of bars, not every contact called S&P."""
     import altair as alt
     table = kc.run_table(log, heard)
     if table.empty:
         return
+    marked = kc.has_run_marks(log)
     table["end"] = table["slot"] + pd.Timedelta(minutes=kc.BIN_MIN - 0.6)
     table["label"] = table["slot"].dt.strftime("%H:%M") + " UTC"
     bars = table.melt(id_vars=["slot", "end", "label", "skimmers"], value_vars=["run", "sp"], var_name="kind", value_name="qsos")
-    bars["kind"] = bars["kind"].map({"run": "run", "sp": "S&P"})
+    bars["kind"] = bars["kind"].map({"run": "run", "sp": "S&P"} if marked else {"run": "QSOs", "sp": "QSOs"})
     x = alt.X("slot:T", axis=alt.Axis(format="%H:%M", title=None))
     stack = alt.Chart(bars).mark_bar(strokeWidth=0).encode(
         x=x, x2="end:T", y=alt.Y("sum(qsos):Q", title="QSOs / 5 min", stack="zero"),
-        color=alt.Color("kind:N", scale=alt.Scale(domain=["run", "S&P"], range=[RUN_COLOUR, SP_COLOUR]), legend=None),
+        color=alt.Color("kind:N", scale=alt.Scale(domain=["run", "S&P", "QSOs"], range=[RUN_COLOUR, SP_COLOUR, RUN_COLOUR]), legend=None),
         order=alt.Order("kind:N", sort="descending"),
         tooltip=[alt.Tooltip("label:N", title="From"), alt.Tooltip("kind:N", title=""), alt.Tooltip("qsos:Q", title="QSOs")])
     line = alt.Chart(table.assign(mid=table["slot"] + pd.Timedelta(minutes=kc.BIN_MIN / 2))).mark_line(
@@ -944,8 +946,9 @@ def _contest_chart(log, heard):
         x=alt.X("mid:T"), y=alt.Y("skimmers:Q", title="skimmers (±5 min)", axis=alt.Axis(titleColor=SKIM_COLOUR, labelColor=SKIM_COLOUR, orient="right")),
         tooltip=[alt.Tooltip("label:N", title="Around"), alt.Tooltip("skimmers:Q", title="Skimmers hearing your CQ")])
     chart = alt.layer(stack, line).resolve_scale(y="independent").properties(height=230)
-    st.html(f'<div style="font-size:.85rem;opacity:.85"><span style="color:{RUN_COLOUR}">■</span> run &nbsp; <span style="color:{SP_COLOUR}">■</span> S&amp;P &nbsp; '
-            f'<span style="color:{SKIM_COLOUR}">━</span> skimmers hearing your CQ (±5 min)</div>')
+    key = (f'<span style="color:{RUN_COLOUR}">■</span> run &nbsp; <span style="color:{SP_COLOUR}">■</span> S&amp;P' if marked
+           else f'<span style="color:{RUN_COLOUR}">■</span> QSOs · no run / S&amp;P marks in this log (N1MM writes them)')
+    st.html(f'<div style="font-size:.85rem;opacity:.85">{key} &nbsp; <span style="color:{SKIM_COLOUR}">━</span> skimmers hearing your CQ (±5 min)</div>')
     st.altair_chart(chart, width="stretch")
     freqs = kc.run_frequencies(log)
     if freqs:
@@ -1029,6 +1032,11 @@ def _history_places(rows):
                        **{"class": [(found.get(i) or {}).get("class") for i in rows.index]})
 
 
+def _place_text(row):
+    """A place in class as the history caption gives it: "#11 of 189 = top 6%"."""
+    return f"#{int(row['rank'])} of {int(row['entries'])} = top {row['rank'] / row['entries'] * 100:.0f}%"
+
+
 def _contest_history(log, call, contest):
     """Your claimed scores on 3830 for this contest over time (one line for each session hour), with the session of this log marked, a line on
     the best, the last 12 months against the 12 before and where this one stands; and every contest you posted, in a box."""
@@ -1098,8 +1106,9 @@ def _contest_history(log, call, contest):
                     players.append(alt.Chart(ranked[ranked["this"]]).mark_point(size=260, shape="circle", filled=False, strokeWidth=2.5, color="#ffffff").encode(
                         x="date:T", y="top:Q", tooltip=ptip))
                 st.altair_chart(alt.layer(*players).properties(height=170), width="stretch")
-            st.caption("Claimed scores and places as posted on 3830 · place = top % of your class (#11 of 173 = top 6%)"
-                       + (" · ○ = this log" if d["this"].any() else ""))
+            here = placed.loc[s["this"]["index"]] if s["this"] else None
+            example = (f" ({_place_text(here)})" if here is not None and pd.notna(here["rank"]) else "")
+            st.caption(f"Claimed scores and places as posted on 3830 · place = top % of your class{example}" + (" · ○ = this log" if d["this"].any() else ""))
     with st.expander(f"All your 3830 scores · {len(hist)} in {hist['contest'].nunique()} contests"):
         st.html(_history_table_html(hist))
         st.caption(f"[3830 search for {station} ↗](https://www.3830scores.com/) · the site's Search box · scores as claimed, before any log checking")
@@ -1316,8 +1325,7 @@ def _summary_card(log, summary, worked, rep, call, place, power, park_cards=(), 
             r, m, _ = s["qsos"]
             tiles.append({"n": lc._ordinal(r), "label": f"of {m:,} activators · by total QSOs", "good": r == 1 and m > 1})
     elif contest:
-        if run:
-            tiles.append({"n": run["best"], "label": "QSOs in best 10 min"})
+        tiles.append({"n": run["best"] if run else kc.best_slot(log), "label": "QSOs in best 10 min"})        # a log without run marks still has its best 10 minutes
         place_in = (standing or {}).get("standing")
         if place_in:
             tiles.append({"n": lc._ordinal(int(place_in["rank"])), "label": f"of {place_in['entries']} in {place_in['class']} · 3830", "good": place_in["rank"] == 1})

@@ -69,6 +69,11 @@ def run_table(log, spots=None, bin_min=BIN_MIN, half_min=SKIMMER_HALF_MIN):
     return out
 
 
+def best_slot(log, bin_min=10):
+    """The most contacts in any `bin_min` minutes (clock-aligned, as the run summary counts them). It needs no run marks."""
+    return int(log["time"].dt.floor(f"{bin_min}min").value_counts().max()) if len(log) else 0
+
+
 def run_summary(log, bin_min=10):
     """{"run": contacts made calling CQ, "share": their share of the log, "calling": typical contacts per 10 minutes in the 10 minutes you were
     mostly calling, "hunting": the same when mostly hunting, "best": the most contacts in any 10 minutes}. The typical rate is the middle of the
@@ -79,7 +84,7 @@ def run_summary(log, bin_min=10):
     g = log.assign(slot=slot).groupby("slot").agg(n=("call", "size"), run=("run", lambda r: int((r == True).sum())))   # noqa: E712
     calling, hunting = g[g["run"] * 2 > g["n"]], g[g["run"] * 2 <= g["n"]]
     n_run = int((log["run"] == True).sum())                                                                            # noqa: E712
-    return {"run": n_run, "share": n_run / len(log), "best": int(g["n"].max()),
+    return {"run": n_run, "share": n_run / len(log), "best": best_slot(log, bin_min),
             "calling": float(calling["n"].median()) if len(calling) else None, "hunting": float(hunting["n"].median()) if len(hunting) else None}
 
 

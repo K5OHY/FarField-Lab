@@ -57,6 +57,20 @@ class TheLog(unittest.TestCase):
         self.assertEqual(list(t["skimmers"]), [1, 2, 1, 1])
         self.assertEqual(list(kc.run_table(self.log())["skimmers"]), [0, 0, 0, 0])
 
+    def test_a_log_without_run_marks_keeps_its_best_10_minutes_and_calls_nothing_sp(self):
+        log = log_of(rec("W1AAA", "190010"), rec("W2AAA", "190130"), rec("W3AAA", "190400"), rec("W4AAA", "191200"))     # a QRZ or LoTW export: no run marks
+        self.assertFalse(kc.has_run_marks(log))
+        self.assertIsNone(kc.run_summary(log))
+        self.assertEqual(kc.best_slot(log), 3)                                # 19:00–19:10 has three
+        self.assertEqual(kc.best_slot(self.log()), kc.run_summary(self.log())["best"])
+        from views.log_view import _summary_card
+        card = _summary_card(log, lc.summary(log), lc.worked_summary(log), lc.repeat_stations(log), "K5OHY", "", 100, contest="CWT", rbn=None)
+        self.assertIn('>3</div><div class="l">QSOs in best 10 min', card)
+        self.assertNotIn("run", card.split("QSOs in best")[0].split("QSOs")[-1])      # no run share without the marks
+        import inspect
+        from views import log_view
+        self.assertIn("no run / S&amp;P marks in this log", inspect.getsource(log_view._contest_chart))
+
     def test_the_summary_and_where_you_called(self):
         s = kc.run_summary(self.log())
         self.assertEqual((s["run"], s["best"]), (5, 4))
