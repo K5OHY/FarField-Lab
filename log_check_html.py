@@ -34,6 +34,8 @@ CSS = """<style>
 .lc-load{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--soft);border:1px solid var(--line);border-left:4px solid var(--t);border-radius:12px;padding:12px 16px 12px;margin:4px 0 10px;font-size:13px}
 .lc-load .hd{display:flex;justify-content:space-between;gap:4px 14px;flex-wrap:wrap;font-size:11.5px;letter-spacing:.14em;opacity:.7}
 .lc-load .now{margin:9px 0 9px;font-size:14px;color:var(--t)}.lc-load .now.end{color:inherit;opacity:.8}
+.lc-load .clk{font-variant-numeric:tabular-nums;white-space:nowrap}.lc-load .clk .dg{display:inline-block;height:1.25em;line-height:1.25em;overflow:hidden;vertical-align:top}.lc-load .clk .dg>span{display:block;animation:lc-roll var(--p) steps(var(--k),end) infinite}
+@keyframes lc-roll{to{transform:translateY(-100%)}}
 .lc-load .now:not(.end)::after{content:"▌";margin-left:3px;animation:lc-blink 1s steps(1) infinite}
 .lc-load .seg{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:4px;margin:0 0 11px}
 .lc-load .seg i{height:6px;border-radius:2px;background:var(--line)}.lc-load .seg i.done{background:var(--t)}.lc-load .seg i.skip{opacity:.45}
@@ -952,23 +954,37 @@ def summary_card_html(title, sub, tiles, bands=(), far=(), tag=""):
 LOAD_MARKS = {"done": "✓", "run": "›", "wait": "·", "skip": "–", "fail": "✕"}       # ✓ › · – ✕
 
 
-def load_panel_html(header, steps, elapsed=""):
+def _rolling_clock(t):
+    """mm:ss that keeps counting on its own from `t` seconds: each digit is a strip of digits rolled by CSS, a step at a time (st.html runs no script, and a
+    style with a "<" in it is thrown away whole, so the clock cannot use @property)."""
+    def digit(n, period):
+        strip = "<br>".join(str(i) for i in range(n))
+        return f'<span class="dg"><span style="--p:{period}s;--k:{n};animation-delay:-{t}s">{strip}</span></span>'
+    return f'<span class="clk">{digit(6, 3600)}{digit(10, 600)}:{digit(6, 60)}{digit(10, 10)}</span>'
+
+
+def load_panel_html(header, steps, elapsed=None):
     """The panel at the top of the Log page while it works: a header line (the log, with the time so far on the right), what the page is doing now, a bar of one
     segment per step, and the steps as a list. `steps` are (label, state, note, doing): state is wait, run, done, skip or fail; note is a short fact once the step is
-    over (as "1 day · 46 skimmers"), or why it failed; doing is the line shown while it runs. With nothing running, the line says the page is done."""
+    over (as "1 day · 46 skimmers"), or why it failed, or how far it has got while it runs; doing is the line shown while it runs. With nothing running, the
+    line says the page is done. `elapsed` is the seconds so far: while a step runs the clock keeps counting on its own (CSS only, started that many seconds in,
+    as st.html runs no script), so it does not jump from one step to the next; once nothing runs it stops."""
     if not steps:
         return ""
     run = next((s for s in steps if s[1] == "run"), None)
     fails = sum(1 for s in steps if s[1] == "fail")
     if run is not None:
-        now = f'<div class="now">{escape(run[3] or run[0])}…</div>'
+        now = f'<div class="now">{escape(run[3] or run[0])}{escape(" · " + run[2]) if run[2] else ""}…</div>'
     else:
         problem = f" · {fails} step{'s' if fails != 1 else ''} could not finish" if fails else ""
         now = f'<div class="now end">Done{problem}</div>'
     seg = f'<div class="seg" style="--n:{len(steps)}">' + "".join(f'<i class="{escape(state)}"></i>' for _, state, _, _ in steps) + "</div>"
     rows = "".join(f'<li class="{escape(state)}"><b>{LOAD_MARKS.get(state, "")}</b><span>{escape(label)}</span><span class="fill"></span>'
                    f'<span class="note">{escape(note or "")}</span></li>' for label, state, note, _ in steps)
-    clock = f"<span>{escape(elapsed)}</span>" if elapsed else ""
+    clock = ""
+    if elapsed is not None:
+        t = max(0, int(elapsed))
+        clock = _rolling_clock(t) if run is not None else f"<span>{t // 60:02d}:{t % 60:02d}</span>"
     return f'<div class="lc"><div class="lc-load"><div class="hd"><span>{escape(header)}</span>{clock}</div>{now}{seg}<ul>{rows}</ul></div></div>'
 
 

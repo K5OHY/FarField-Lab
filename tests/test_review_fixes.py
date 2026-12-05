@@ -149,9 +149,12 @@ class TheLoadingPanel(unittest.TestCase):
     def test_the_running_step_says_what_the_page_is_doing_and_each_step_has_its_mark(self):
         html = lh.load_panel_html("Log analysis · K5OHY · 12 Aug 2026 · 108 QSOs",
                                   [("Log read", "done", "20m · 1 day", "Reading your log"), ("RBN skimmer files", "run", "", "Reading the RBN skimmer files"),
-                                   ("Maps", "wait", "", "Drawing the maps")], "0:07")
+                                   ("Maps", "wait", "", "Drawing the maps")], 67)
         self.assertIn("Reading the RBN skimmer files…", html)
-        self.assertIn("0:07", html)
+        self.assertIn('class="clk"', html)                          # the clock keeps counting on its own from 01:07 while a step runs
+        self.assertEqual(html.count("animation-delay:-67s"), 4)     # four rolling digits, all started 67 s in
+        body = lh.CSS[len("<style>"):-len("</style>")]
+        self.assertNotIn("<", body)                                 # a "<" in a style makes st.html throw the whole style away
         self.assertIn("20m · 1 day", html)
         self.assertEqual(html.count("<i class="), 3)                  # one bar segment per step
         for mark in ("✓", "›", "·"):
@@ -160,10 +163,12 @@ class TheLoadingPanel(unittest.TestCase):
         self.assertIn("@keyframes lc-pulse", lh.CSS)
 
     def test_a_step_that_could_not_finish_is_red_with_why_and_the_line_says_so(self):
-        html = lh.load_panel_html("h", [("Log read", "done", "", ""), ("Band conditions", "fail", "WSPR did not answer", "")])
+        html = lh.load_panel_html("h", [("Log read", "done", "", ""), ("Band conditions", "fail", "WSPR did not answer", "")], 75)
         self.assertIn('class="fail"', html)
         self.assertIn("WSPR did not answer", html)
         self.assertIn("Done · 1 step could not finish", html)
+        self.assertIn("<span>01:15</span>", html)                    # nothing runs: the clock stops
+        self.assertNotIn('class="clk"', html)
         self.assertEqual(lh.load_panel_html("h", []), "")
 
     def test_the_tracker_moves_on_as_steps_finish_and_the_panel_goes_at_the_end(self):
@@ -176,6 +181,12 @@ class TheLoadingPanel(unittest.TestCase):
         panel.skip("park")                                          # a step this log does not have: nothing happens
         self.assertIn("Reading RBN…", slot.html.call_args[0][0])
         panel.done("rbn", "46 skimmers")
+        panel._ticked = 0.0                                         # a second has passed since the last drawing
+        panel.tick("312 / 730 looked up")                           # how far the running step has got, in its line
+        self.assertIn("Drawing · 312 / 730 looked up…", slot.html.call_args[0][0])
+        drawn = slot.html.call_count
+        panel.tick("313 / 730 looked up")                           # at most once a second
+        self.assertEqual(slot.html.call_count, drawn)
         panel.done("maps")
         self.assertTrue(panel.finish())
         slot.empty.assert_called_once()

@@ -802,7 +802,13 @@ def _places_for(rows, digest, skimmers, grids=None, dx_places=None, ref_grids=No
     todo = [r for r in rows if r[0] not in saved["tried"]]
     if todo:
         bar = st.progress(0.0, text="Looking up where your contacts were…")
-        found = load_contact_places(todo, skimmers, progress=lambda done, total: bar.progress(done / total, text=f"Looked up {done} of {total}…"), grids=grids, dx_places=dx_places, ref_grids=ref_grids)
+        tick = st.session_state.get("log_load_tick")         # the loading panel at the top, while the page is first worked out
+
+        def progress(done, total):
+            bar.progress(done / total, text=f"Looked up {done} of {total}…")
+            if tick:
+                tick(f"{done:,} / {total:,} looked up")
+        found = load_contact_places(todo, skimmers, progress=progress, grids=grids, dx_places=dx_places, ref_grids=ref_grids)
         bar.empty()
         if len(found):
             saved["places"] = pd.concat([saved["places"], found]) if len(saved["places"]) else found
@@ -1440,7 +1446,7 @@ class _LoadPanel:
     (key, label, what the line says while it runs); a key the log has no step for is ignored, so the page can tick a step without asking whether it is there."""
 
     def __init__(self, slot, header, steps, show=True):
-        self.slot, self.header, self.show, self.t0 = slot, header, show, time.monotonic()
+        self.slot, self.header, self.show, self.t0, self._ticked = slot, header, show, time.monotonic(), 0.0
         self.steps = {key: [label, "wait", "", doing] for key, label, doing in steps}
         self._next()
 
@@ -1465,14 +1471,23 @@ class _LoadPanel:
     def fail(self, key, note=""):
         self._set(key, "fail", note)
 
+    def tick(self, note):
+        """A fact about the running step while it works (as "312 / 730 looked up"), drawn at most once a second: a lookup reports every station."""
+        run = next((s for s in self.steps.values() if s[1] == "run"), None)
+        if run is None or not self.show:
+            return
+        run[2] = note
+        if time.monotonic() - self._ticked >= 1:
+            self._draw()
+
     @property
     def failed(self):
         return any(s[1] == "fail" for s in self.steps.values())
 
     def _draw(self):
         if self.show:
-            t = int(time.monotonic() - self.t0)
-            self.slot.html(lh.CSS + lh.load_panel_html(self.header, [tuple(s) for s in self.steps.values()], f"{t // 60}:{t % 60:02d}"))
+            self._ticked = time.monotonic()
+            self.slot.html(lh.CSS + lh.load_panel_html(self.header, [tuple(s) for s in self.steps.values()], int(self._ticked - self.t0)))
 
     def finish(self):
         """The page is done: the panel goes, unless a step could not finish, when it stays to say so. Returns True when it went."""
@@ -1639,6 +1654,7 @@ def log_page():
     load_key = (digest, call, grid, _power_key(power), float(radius_km))
     loading = _LoadPanel(progress_slot, _load_header(log, call, len(counted)), _load_steps(refs_p, refs_s, contest, not cw.empty, len(days) <= MAX_DAYS),
                          show=st.session_state.get("log_loaded") != load_key)
+    st.session_state["log_load_tick"] = loading.tick if loading.show else None
     bands_used = lc.bands_top_down(log)
     loading.done("log", f"{' '.join(bands_used) if len(bands_used) <= 3 else f'{len(bands_used)} bands'} · {len(days)} day{'s' if len(days) != 1 else ''}")
 
@@ -1889,6 +1905,7 @@ def log_page():
     draw_summary()
     glance_slot.html(lh.CSS + _jumps(contest, park_cards, not cw.empty, rep, hl_shown, space_shown, result))
     loading.done("maps")
+    st.session_state.pop("log_load_tick", None)          # a map redrawn later by a click has no panel to report to
     if loading.finish():                      # the page is done: next time it is drawn (a click) there is no panel
         st.session_state["log_loaded"] = load_key
     if result is None:
