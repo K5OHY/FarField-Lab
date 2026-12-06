@@ -307,7 +307,7 @@ let MOMENT = 4.2; const SLOW = 0.15, GAP = 5;  // a DX moment: how long, how slo
 let chosen = new Set();
 function timing(len) {
   const firstDx = new Set(EV.map(e => e.call).filter(c => dist[c] >= DX_KM));
-  INTRO = Math.min(2.8, 1.2 + len * 0.04); OUTRO = Math.min(5, 2 + len * 0.07); MOMENT = Math.min(4.2, 1.8 + len * 0.055);
+  INTRO = Math.min(2.8, 1.2 + len * 0.04); OUTRO = Math.min(9, 2 + len * 0.11);        // the closing card: 3.7 s in a 15 s video, 8.6 s in a minute MOMENT = Math.min(4.2, 1.8 + len * 0.055);
   DX_GROW = Math.min(1.6, MOMENT * 0.4); GROW = len < 30 ? 0.45 : 0.6;
   const k = Math.max(1, Math.round(0.3 * len / (MOMENT * 0.7)));
   // farthest first, skipping one that comes too soon after another already picked (the video would have no time between them)
@@ -394,7 +394,7 @@ const miles = k => Math.round(KM ? k : k * 0.621371).toLocaleString("en-US");   
 const countryOf = c => NICE[D.countries[c]] || D.countries[c] || "";
 const arc = c => isDx(c) ? gc[c].filter((_, i) => i % 8 === 0 || i === 64) : [gc[c][64]];      // a DX path's whole arc; a nearby one's end
 function setMode(mode) {
-  MODE = mode; EV = ALL[mode]; LAST = EV[EV.length - 1].m + 1;
+  MODE = mode; EV = ALL[mode]; LAST = Math.floor(EV.reduce((a, e) => Math.max(a, e.m, e.end), 0)) + 1;     // to the last spot, so every count is whole at the end
   BANDS = D.bands.filter(b => EV.some(e => e.band === b));
   const calls = [...new Set(EV.map(e => e.call))];
   near = calls.filter(c => !isDx(c)).map(c => gc[c][64]);                   // where most of the day happens: framed all through
@@ -403,13 +403,13 @@ function setMode(mode) {
 }
 
 // ---- the map: Web Mercator, a camera with a fractional zoom, and the dark tiles ----
-function world(lat, lng, z) {
-  const s = 256 * 2 ** z, la = Math.max(-85, Math.min(85, lat)) * rad;
+function world(lat, lng, z, lim = 85) {
+  const s = 256 * 2 ** z, la = Math.max(-lim, Math.min(lim, lat)) * rad;
   return [(lng + 180) / 360 * s, (1 - Math.log(Math.tan(la) + 1 / Math.cos(la)) / Math.PI) / 2 * s];
 }
 let W, H, U, box, cam = null;
-function scr(lat, lng) {
-  const p = world(lat, lng, cam.z), c = world(cam.lat, cam.lng, cam.z);
+function scr(lat, lng, lim) {
+  const p = world(lat, lng, cam.z, lim), c = world(cam.lat, cam.lng, cam.z);
   return [p[0] - c[0] + box.cx, p[1] - c[1] + box.cy];
 }
 function fit(pts) {                                   // the camera that shows these places inside the safe box
@@ -678,10 +678,17 @@ const dayAt = m => new Date(realMs(m)).toLocaleDateString("en-GB", { day: "numer
 const DAY = D.dates || dayAt(0);
 const ease = x => 1 - (1 - x) ** 3;
 
+// A path over the pole (Pennsylvania to Japan) runs on past the top of the map, where the map's tiles end at 85°, instead of being squashed
+// flat along it; mapClip cuts it off at the map's edge, so it leaves the map at the top and comes back further on.
+const POLE_LIM = 89.5, TILE_LIM = 85.0511;
 function pathLine(p, g) {
-  const q = gc[p.call], k = Math.max(1, Math.floor(ease(g) * 64)), s0 = scr(...q[0]);
+  const q = gc[p.call], k = Math.max(1, Math.floor(ease(g) * 64)), s0 = scr(q[0][0], q[0][1], POLE_LIM);
   ctx.beginPath(); ctx.moveTo(...s0);
-  for (let j = 1; j <= k; j++) ctx.lineTo(...scr(...q[j]));
+  for (let j = 1; j <= k; j++) ctx.lineTo(...scr(q[j][0], q[j][1], POLE_LIM));
+}
+function mapClip() {
+  const top = scr(TILE_LIM, cam.lng)[1], bottom = scr(-TILE_LIM, cam.lng)[1];
+  ctx.beginPath(); ctx.rect(-W, top, 3 * W, bottom - top); ctx.clip();
 }
 const PARK = "#3fe07a";
 function parkMark(x, y, r, a) {      // a contact with another park: a green ring and a little green tree
@@ -733,6 +740,7 @@ function drawSpots() {
   for (const c of heard.keys()) { const [x, y] = scr(...gc[c][64]); ctx.beginPath(); ctx.arc(x, y, 3.2 * U, 0, 7); ctx.fill(); }
   for (const [c, band] of worked) { const [x, y] = scr(...gc[c][64]); ctx.fillStyle = D.colors[band]; ctx.beginPath(); ctx.arc(x, y, 5 * U, 0, 7); ctx.fill(); }
   ctx.globalAlpha = 1;
+  ctx.save(); mapClip();
   if (ending) drawDayMap(clock - phaseT);
   const list = [...paths.values()].sort((a, b) => a.last - b.last);
   ctx.lineCap = "round"; ctx.lineJoin = "round";
@@ -773,7 +781,7 @@ function drawSpots() {
       ctx.strokeStyle = D.colors[p.band]; ctx.lineWidth = (p.dx ? 4 : 2) * U; ctx.globalAlpha = (1 - rt) * (p.dx ? 0.9 : 0.55) * fadeOut; ctx.stroke();
     }
   }
-  ctx.globalAlpha = 1;
+  ctx.restore(); ctx.globalAlpha = 1;
   // your station
   const [hx, hy] = scr(HLAT, HLNG);
   ctx.beginPath(); ctx.arc(hx, hy, 17 * U, 0, 7); ctx.fillStyle = "#d63e2a"; ctx.shadowColor = "rgba(0,0,0,.7)"; ctx.shadowBlur = 10 * U; ctx.fill(); ctx.shadowBlur = 0;
@@ -857,7 +865,7 @@ function drawTitles() {
     if (ppSeen.size) { text(`${ppSeen.size} park to park`, cx, yy, 22, PARK, 700, "right", fade); yy += 30 * U; }
     if (HAS_RBN) text(`${upTo(SKIM_FIRST, minute)} RBN skimmers heard me`, cx, yy, 22, "#b8c4e4", 700, "right", fade);
   } else {
-    text(`${new Set([...heard.keys()].map(base)).size} ${NOUN}`, cx, by + 46 * U, 38, "#ffffff", 800, "right", fade);
+    text(`${upTo(SKIM_FIRST, minute)} ${NOUN}`, cx, by + 46 * U, 38, "#ffffff", 800, "right", fade);       // counted as they first hear you, as the spots are
     text(`${qCount.toLocaleString("en-US")} spots`, cx, by + 82 * U, 22, "#b8c4e4", 700, "right", fade);
     if (!ONLY) text(`${upTo(QSO_MIN, minute)} QSOs in my log`, cx, by + 112 * U, 22, "#ffffff", 700, "right", fade);
   }
@@ -929,7 +937,8 @@ function drawCards() {
     text(placeLine() || D.grid, W / 2, y + 72 * U, 46, "#ffd23c", 700, "center", a);
     text(DAY, W / 2, y + 126 * U, 34, "#dbe4ff", 600, "center", a);
     if (ant) text(ant, W / 2, y + 176 * U, 34, "#ffffff", 600, "center", a);
-    text(MODE === "qso" ? "Who I worked, from my log" : WSPR ? "Who heard my WSPR" : `Who heard my ${ONLY ? MODES : "CW"}, on the Reverse Beacon Network`,
+    text(MODE === "qso" ? "Who I worked, from my log" : ONLY ? `Where ${D.call} was heard${WSPR ? " on WSPR" : ", on the Reverse Beacon Network"}`
+         : WSPR ? "Who heard my WSPR" : "Who heard my CW, on the Reverse Beacon Network",
          W / 2, y + 236 * U, 26, "#b8c4e4", 500, "center", a);
   }
   if ((phase === "outro" || phase === "done") && clock - phaseT > 1.0) {          // the closing card, once the day's map has drawn

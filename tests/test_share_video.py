@@ -150,6 +150,28 @@ class SpotsVideoData(unittest.TestCase):
         self.assertEqual(json.loads(page[start:page.index(";</script>", start)])["hits"], {"20m": [0]})
         self.assertIn('id="where"', page)                    # the park or place line, typed in, for a video with no log
 
+    def test_the_day_plays_to_its_last_spot_so_the_counts_are_whole_at_the_end(self):
+        # a skimmer still hearing you at the end adds spots after the last new path starts: the video must play to them (K3LR, 29 Nov: 51 spots were missing)
+        sp = spots_of(("W1SKM", "20m", 10, "14:00", "CW"), ("DL1SKM", "40m", 12, "14:10", "CW"), ("W1SKM", "20m", 11, "14:30", "CW"), ("W1SKM", "20m", 9, "14:50", "CW"))
+        d = sv.spots_video_data(sp, SKIMMERS, HOME, "K3LR")
+        last_hit = max(m for ms in d["hits"].values() for m in ms)
+        self.assertEqual(last_hit, 50)
+        self.assertEqual(max(max(r[0], r[4]) for r in d["spots"]), last_hit)       # the rows' last minute reaches the last spot
+        self.assertEqual(max(r[0] for r in d["spots"]), 10)                         # where the old end (the last new path) stopped
+        page = sv.video_page(d)
+        self.assertIn("EV.reduce((a, e) => Math.max(a, e.m, e.end), 0)", page)      # the video's last minute takes the rows' ends
+
+    def test_skimmers_are_counted_as_they_hear_you_and_the_title_says_whose_spots(self):
+        page = sv.video_page(sv.spots_video_data(spots_of(("W1SKM", "20m", 10, "14:00", "CW")), SKIMMERS, HOME, "K3LR"))
+        self.assertIn("${upTo(SKIM_FIRST, minute)} ${NOUN}", page)                  # not when the path finishes drawing: no "0 skimmers · 514 spots"
+        self.assertIn("Where ${D.call} was heard", page)                            # My spots can be anyone's call: no "Who heard my CW"
+        self.assertIn("OUTRO = Math.min(9, 2 + len * 0.11)", page)                  # a longer closing card in a longer video
+
+    def test_a_path_over_the_pole_runs_off_the_top_of_the_map_instead_of_along_it(self):
+        page = sv.video_page(sv.spots_video_data(spots_of(("JA1SKM", "20m", 10, "14:00", "CW")), SKIMMERS, (40.3, -80.0), "K3LR"))
+        self.assertIn("scr(q[j][0], q[j][1], POLE_LIM)", page)
+        self.assertIn("ctx.save(); mapClip();", page)
+
 
 if __name__ == "__main__":
     unittest.main()
