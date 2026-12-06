@@ -20,7 +20,7 @@ import log_check as lc
 from compare_stats import locate as skimmer_location
 from conditions import latlon_to_maidenhead
 from log_highlights import stretches
-from rbn_data import country_location
+from rbn_data import country_continent, country_location
 from maps import distance_km
 from replay import glow_colour
 from ui_common import BAND_COLORS, RBN_SNR_SCALE, WSPR_SNR_SCALE, snr_color, snr_radius
@@ -46,6 +46,15 @@ def busiest_stretch(log):
 def _country(call):
     info = country_location(call)
     return info[2] if info else ""
+
+
+def _with_continents(d, call):
+    """The video's data with the continent of each country in it (`conts`) and of your own station (`homeCont`): a label goes to the first
+    station heard (or worked) on a continent other than your own."""
+    names = set(d["countries"].values()) | {q[6] for q in d["qsos"]}
+    d["conts"] = {n: c for n in sorted(names) if n and (c := country_continent(n))}
+    d["homeCont"] = country_continent(_country(call)) or ""
+    return d
 
 
 def _naive(times):
@@ -162,26 +171,30 @@ def video_data(log, spots, places, skimmers, home, call, units="mi", grid="", an
     order = list(BAND_COLORS)
     bands = sorted({r[2] for r in rows} | {q[2] for q in qsos}, key=lambda b: order.index(b) if b in order else 99)
     lo, hi = (min(r[3] for r in rows), max(r[3] for r in rows)) if rows else (0, 0)
-    return {"call": call, "file": call.replace("/", "-") or "log", "ref": _where_from(log), "grid": grid or latlon_to_maidenhead(*home), "segs": segs, "dates": _span_text({t.date() for t in part["time"]}),
+    return _with_continents({"call": call, "file": call.replace("/", "-") or "log", "ref": _where_from(log), "grid": grid or latlon_to_maidenhead(*home), "segs": segs, "dates": _span_text({t.date() for t in part["time"]}),
             "home": [round(float(home[0]), 4), round(float(home[1]), 4)], "start": start.strftime("%Y-%m-%dT%H:%M:00Z"), "modes": modes, "units": units,
             "antenna": antenna, "bands": bands, "colors": {b: glow_colour(BAND_COLORS.get(b, "#3388ff")) for b in bands},
             "places": skim, "countries": {c: _country(c.split("-")[0]) for c in skim}, "snrLow": lo,
             "dots": [[snr_color(s, RBN_SNR_SCALE), round(snr_radius(s, RBN_SNR_SCALE), 1)] for s in range(lo, hi + 1)], "spots": rows, "qsos": qsos,
-            "km": {c: d for c, d in far.items() if c in skim or c.startswith("Q:")}}
+            "km": {c: d for c, d in far.items() if c in skim or c.startswith("Q:")}}, call)
+
+
+SPOTS_VIDEO_DAYS = 2      # My spots plays up to two days whole: a contest weekend (CQ WW is 48 hours)
 
 
 def busiest_spots(times):
-    """The stretch of spots the My spots video plays: the busiest stretch (a pause of some hours starts a new one), and of a stretch longer
-    than a day its busiest UTC day. (first, last) or None."""
+    """The stretch of spots the My spots video plays: the busiest stretch (a pause of some hours starts a new one), whole up to two days (a
+    contest weekend); of a longer one, its busiest two UTC days in a row. (first, last) or None."""
     t = _naive(pd.Series(times)).dropna().sort_values().reset_index(drop=True)
     if t.empty:
         return None
     parts = stretches(pd.DataFrame({"time": t}))
     a, b = max(parts, key=lambda ab: int(((t >= ab[0]) & (t <= ab[1])).sum()))
-    if b - a > pd.Timedelta(hours=24):
+    if b - a > pd.Timedelta(days=SPOTS_VIDEO_DAYS):
         part = t[(t >= a) & (t <= b)]
-        day = part.dt.floor("D").value_counts().idxmax()
-        part = part[part.dt.floor("D") == day]
+        per_day = part.dt.floor("D").value_counts()
+        first = max(per_day.index, key=lambda d: sum(per_day.get(d + pd.Timedelta(days=k), 0) for k in range(SPOTS_VIDEO_DAYS)))
+        part = part[(part >= first) & (part < first + pd.Timedelta(days=SPOTS_VIDEO_DAYS))]
         a, b = part.min(), part.max()
     return a, b
 
@@ -230,12 +243,13 @@ def spots_video_data(spots, locs, home, call, kind="RBN", units="mi", grid="", a
     bands = sorted({r[2] for r in rows}, key=lambda b: order.index(b) if b in order else 99)
     lo, hi = min(r[3] for r in rows), max(r[3] for r in rows)
     scale = WSPR_SNR_SCALE if wspr else RBN_SNR_SCALE
-    return {"call": call, "file": call.replace("/", "-") or "spots", "ref": "", "grid": grid or latlon_to_maidenhead(*home),
+    return _with_continents({"call": call, "file": call.replace("/", "-") or "spots", "ref": "", "grid": grid or latlon_to_maidenhead(*home),
+            "dates": _span_text({t.date() for t in when}),
             "home": [round(float(home[0]), 4), round(float(home[1]), 4)], "start": start.strftime("%Y-%m-%dT%H:%M:00Z"), "modes": modes, "units": units,
             "antenna": antenna, "bands": bands, "colors": {b: glow_colour(BAND_COLORS.get(b, "#3388ff")) for b in bands},
             "places": skim, "countries": {c: _country(c.split("-")[0]) for c in skim}, "snrLow": lo,
             "dots": [[snr_color(s, scale), round(snr_radius(s, scale), 1)] for s in range(lo, hi + 1)], "spots": rows, "qsos": [],
-            "hits": hits, "km": {c: far[c] for c in skim}, "kind": "WSPR" if wspr else "RBN", "first": span[0].strftime("%H:%M"), "last": span[1].strftime("%H:%M")}
+            "hits": hits, "km": {c: far[c] for c in skim}, "kind": "WSPR" if wspr else "RBN", "first": span[0].strftime("%H:%M"), "last": span[1].strftime("%H:%M")}, call)
 
 
 def video_page(data):
@@ -284,6 +298,7 @@ _PAGE = r"""<!DOCTYPE html>
   <label>Antenna <input id="ant" value="" size="16" placeholder="optional, e.g. EFHW at 30 ft"></label>
   <label id="whereL">Park / place <input id="where" value="" size="16" placeholder="optional, e.g. POTA US-2989"></label>
   <label class="chk"><input type="checkbox" id="slow" checked> Slow down for DX</label>
+  <label class="chk"><input type="checkbox" id="labels" checked> Station labels</label>
   <label class="chk" title="Only on this screen: it is never in the saved video or picture"><input type="checkbox" id="guideOn"> Show where YouTube and Instagram put their buttons</label>
   <button id="save">Save video</button>
   <button id="picQ">Save QSO map picture</button>
@@ -314,8 +329,8 @@ function timing(len) {
   const rate = LAST / Math.max(4, len * 0.6), spacing = 1.2 * rate, firstAt = {};
   for (const { m, call } of EV) if (!(call in firstAt)) firstAt[call] = m;
   const pick = [];
-  // your farthest DX contact always gets a stop; then the farthest of everything else
-  const byFar = [...firstDx].sort((a, b) => dist[b] - dist[a]), q = byFar.find(isQ);
+  // only stations that set a record (see record()) get a stop: your farthest DX contact always, then the farthest of the others
+  const recs = recordsOf(EV), byFar = [...firstDx].filter(c => recs.has(c)).sort((a, b) => dist[b] - dist[a]), q = byFar.find(isQ);
   for (const c of q ? [q, ...byFar.filter(c => c !== q)] : byFar) {
     if (pick.length >= k) break;
     if (pick.every(o => Math.abs(firstAt[o] - firstAt[c]) >= spacing)) pick.push(c);
@@ -335,6 +350,8 @@ const realMs = m => { const k = segAt(m); return START + (m - SEGS[k][0] + SEGS[
 const NICE = { "Fed. Rep. of Germany": "Germany" };
 // Each station you worked is a place of its own ("Q:" + call), beside the skimmers, so the paths, distances and the camera cover both.
 const isQ = c => c.startsWith("Q:"), name = c => isQ(c) ? c.slice(2) : c;
+const CONT_NAMES = { NA: "North America", SA: "South America", EU: "Europe", AF: "Africa", AS: "Asia", OC: "Oceania", AN: "Antarctica" };
+const CONTS = D.conts || {}, HOME_CONT = D.homeCont || "";
 const QINFO = {};
 for (const [m, call, band, lat, lon, p2p, country, source, state] of D.qsos) {
   D.places["Q:" + call] = [lat, lon]; D.countries["Q:" + call] = country;
@@ -483,11 +500,30 @@ function night() {
 const out = document.getElementById("out"), ctx = out.getContext("2d");
 let len = 20, playing = false, recorder = null, phase = "idle", phaseT = 0, minute = 0, speed = 1, clock = 0, lastT = null;
 let queued = [], next, paths, heard, worked, ppSeen, bandCount, qCount, lastSeen, moment, lastMomentAt, callouts, seg = 0, jumpAt = null;
+let contSeen, farBest, waiting;           // the records so far: the continents heard (or worked) on, the farthest; a record's label waiting its turn
 function reset() {
   seg = 0; jumpAt = null;
   next = 0; paths = new Map(); heard = new Map(); worked = new Map(); ppSeen = new Set(); qCount = 0;
   bandCount = Object.fromEntries(BANDS.map(b => [b, 0])); lastSeen = {};
   moment = null; queued = []; lastMomentAt = -99; callouts = []; minute = 0; speed = 1;
+  contSeen = new Set(); farBest = 0; waiting = [];
+}
+// A station gets a label only when it sets a record: the first on a continent other than your own, or (DX only) farther than every station
+// before it. Labelled with why ("Japan \u00b7 first in Asia"), so the labels tell the day's story instead of naming whoever came next.
+function record(c) {
+  const ct = CONTS[D.countries[c]] || "", d = dist[c] || 0;
+  const why = ct && ct !== HOME_CONT && !contSeen.has(ct) ? `first in ${CONT_NAMES[ct] || ct}` : isDx(c) && d > farBest ? "farthest so far" : "";
+  if (ct) contSeen.add(ct);
+  farBest = Math.max(farBest, d);
+  return why;
+}
+const labelsOn = () => document.getElementById("labels").checked;
+function recordsOf(events) {             // the stations of a whole play that set a record, worked out before it plays (for the slow-downs)
+  const was = [contSeen, farBest], out = new Set(), seen = new Set();
+  contSeen = new Set(); farBest = 0;
+  for (const e of events) if (!seen.has(e.call)) { seen.add(e.call); if (record(e.call)) out.add(e.call); }
+  [contSeen, farBest] = was;
+  return out;
 }
 // A tall video is posted as a YouTube Short or an Instagram Reel, where the app lays its buttons down the right side, the channel name,
 // caption and music along the bottom and a bar across the top. SAFE is the part they leave clear (rough figures: neither app publishes
@@ -563,7 +599,7 @@ function tick(dt) {
     const now = segAt(minute);
     if (now > seg) {              // the next stretch (the next day): the last one's paths go, and a card says the new date and time
       for (const p of paths.values()) { p.last = -1e9; p.until = -1e9; }
-      callouts = []; moment = null; queued = [];          // and its labels: the card has the middle of the map to itself
+      callouts = []; moment = null; queued = []; waiting = [];          // and its labels: the card has the middle of the map to itself
       seg = now; jumpAt = clock;
     }
   }
@@ -575,13 +611,13 @@ function tick(dt) {
     lastSeen[band] = Math.max(lastSeen[band] === undefined ? -1e9 : lastSeen[band], end); if (p2p) ppSeen.add(key);
     let p = paths.get(key);
     if (p && m - Math.max(p.last, p.until) <= fade(p)) { p.last = m; p.until = Math.max(p.until, end); p.snr = Math.max(p.snr, snr); p.p2p = p.p2p || p2p; continue; }
-    const isNew = !(q ? worked : heard).has(call);
-    p = { call, band, dx, snr, q, p2p, first: m, last: m, until: end, progress: 0, landed: null };
+    const isNew = !(q ? worked : heard).has(call), why = isNew ? record(call) : "";       // record() names a station once, whichever band comes first
+    p = { call, band, dx, snr, q, p2p, first: m, last: m, until: end, progress: 0, landed: null, why };
     paths.set(key, p);
     if (dx && isNew && chosen.has(call) && document.getElementById("slow").checked) {
       if (!moment) { moment = { at: clock, path: p }; lastMomentAt = clock; } else queued.push(p);      // one at a time: the next waits its turn
     }
-    else if (dx && isNew && !moment && !callouts.length) callouts.push({ path: p, at: null, life: 2.4, big: false });
+    else if (why && labelsOn()) waiting.push(p);                                // shown when nothing else is, in turn
   }
   for (const [key, p] of paths) {
     if (p.landed === null) {
@@ -598,6 +634,12 @@ function tick(dt) {
   if (moment && clock - moment.at > MOMENT) moment = null;
   while (!moment && queued.length) { const p = queued.shift(); if (p.landed === null || clock - p.landed < 0.6) { moment = { at: clock, path: p }; lastMomentAt = clock; } }
   callouts = callouts.filter(c => c.at === null || clock - c.at < c.life);
+  while (!moment && !callouts.length && waiting.length) {           // a record's label, once the map has room for it (not if its day has moved on far)
+    const p = waiting.shift(), late = minute - p.first, first = p.why.startsWith("first");
+    // a station's continent first is the day's story, so it waits longer; with more waiting, each is shown for less time (its time is on it)
+    if (late < (first ? Math.max(30, LAST / 8) : Math.max(20, LAST / 40)))
+      callouts.push({ path: p, at: p.landed === null ? null : clock, life: waiting.length ? 1.7 : 2.4, big: false });
+  }
 }
 
 // ---- the camera: planned for the whole day before it plays, so it moves slowly and smoothly and never misses DX ----
@@ -676,6 +718,8 @@ function text(str, x, y, size, color, weight = 600, align = "left", alpha = 1) {
 function hhmm(m) { return new Date(realMs(m)).toISOString().slice(11, 16); }
 const dayAt = m => new Date(realMs(m)).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 const DAY = D.dates || dayAt(0);
+const dayShort = m => new Date(realMs(m)).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const manyDays = () => dayAt(EV[0].m) !== dayAt(LAST - 1);          // the clock passes midnight: the header and the ending say the day
 const ease = x => 1 - (1 - x) ** 3;
 
 // A path over the pole (Pennsylvania to Japan) runs on past the top of the map, where the map's tiles end at 85°, instead of being squashed
@@ -799,12 +843,13 @@ function drawCallout(c) {
   const sc = c.big ? 1 : 0.75, col = D.colors[p.band];
   // a contact says QSO and has no signal number (the logged report is not reliable); an RBN spot says who heard you and how strong
   const about = p.q && /^center of/.test(QINFO[p.call].source) ? "about " : "";
-  const lines = [[name(p.call), 40 * sc, "#ffffff", 800], [countryOf(p.call), 28 * sc, "#ffd23c", 700],
+  const lines = [[name(p.call), 40 * sc, "#ffffff", 800], [[countryOf(p.call), p.why].filter(Boolean).join(" \u00b7 "), 28 * sc, "#ffd23c", 700],
                  [p.q ? `${about}${miles(dist[p.call])} ${UNIT} · ${p.band} · ${hhmm(p.first)} UTC` : `${miles(dist[p.call])} ${UNIT} · ${p.band} · ${p.snr} dB · ${hhmm(p.first)} UTC`,
                   22 * sc, "#dbe4ff", 500]];
   const pp = p.q && QINFO[p.call].p2p;
   ctx.font = `800 ${40 * sc * U}px ${FONT}`; let bw = ctx.measureText(name(p.call)).width + (pp ? 190 * sc * U : 0);     // room for "park to park"
-  ctx.font = `500 ${22 * sc * U}px ${FONT}`; bw = Math.max(bw, ctx.measureText(lines[2][0]).width) + 44 * sc * U;
+  ctx.font = `500 ${22 * sc * U}px ${FONT}`; bw = Math.max(bw, ctx.measureText(lines[2][0]).width);
+  ctx.font = `700 ${28 * sc * U}px ${FONT}`; bw = Math.max(bw, ctx.measureText(lines[1][0]).width) + 44 * sc * U;
   const xl = SAFE ? SAFE.l : 30 * U, xr = SAFE ? SAFE.r : W - 30 * U, yb = SAFE ? box.cy + box.h / 2 : H - 220 * U;
   const bh = 166 * sc * U, left = sx + 50 * U + bw > xr;
   let bx = left ? sx - 50 * U - bw : sx + 50 * U, by = sy - 60 * U - bh;
@@ -837,7 +882,7 @@ function drawTitles() {
   text(ref ? `${ref} · ${D.grid}` : D.grid, m, T + m + 112 * U, 32, "#ffd23c", 700, "left", titleA);
   let y = T + m + 152 * U;
   if (ant) { text(ant, m, y, 28, "#ffffff", 600, "left", titleA); y += 38 * U; }
-  text([SEGS.length > 1 ? dayAt(minute) : DAY, MODES, MODE === "qso" ? "contacts from my log" : WSPR ? "" : "Reverse Beacon Network"].filter(Boolean).join(" · "), m, y, 24, "#b8c4e4", 500, "left", titleA);
+  text([SEGS.length > 1 || manyDays() ? dayAt(minute) : DAY, MODES, MODE === "qso" ? "contacts from my log" : WSPR ? "" : "Reverse Beacon Network"].filter(Boolean).join(" · "), m, y, 24, "#b8c4e4", 500, "left", titleA);
   if (tall) {                       // the name and the map credit, where the apps' caption cannot cover them
     text("FarField Lab", m, y + 36 * U, 22, "#ffffff", 700, "left", 0.8 * titleA);
     ctx.font = `700 ${22 * U}px ${FONT}`;
@@ -920,7 +965,7 @@ function drawTitles() {
     text("park to park", kx + 50 * U, keyY, 22, "#dbe4ff", 700, "left", kA);
   }
   const bigOn = callouts.some(c => c.big && c.at !== null);
-  callouts.filter(c => c.big || !bigOn).forEach(drawCallout);        // a big label hides any small one, so they never overlap; drawn over the bands
+  if (labelsOn()) callouts.filter(c => c.big || !bigOn).forEach(drawCallout);        // a big label hides any small one, so they never overlap; drawn over the bands
   if (!tall) {
     text("FarField Lab", m, H - 16 * U, 22, "#ffffff", 700, "left", 0.8);
     text("Map tiles © Esri", W - m, H - 16 * U, 16, "#9aa4bf", 500, "right", 0.8);
@@ -966,7 +1011,7 @@ function drawCards() {
       line(`${miles(far[1])} ${UNIT_LONG}`, 168, 30, "#ffd23c", 700);
     }
     const other = MODE === "qso" ? (HAS_RBN ? ` · heard by ${ENDING.skimmers} RBN skimmers` : "") : ONLY ? "" : ` · ${ENDING.qsos} QSOs in my log`;
-    line(`${hhmm(EV[0].m)}–${hhmm(LAST - 1)} UTC${other}`, MODE === "qso" ? 232 : 212, 24, "#b8c4e4", 600);
+    line(manyDays() ? `${dayShort(EV[0].m)} ${hhmm(EV[0].m)} – ${dayShort(LAST - 1)} ${hhmm(LAST - 1)} UTC${other}` : `${hhmm(EV[0].m)}–${hhmm(LAST - 1)} UTC${other}`, MODE === "qso" ? 232 : 212, 24, "#b8c4e4", 600);
   }
 }
 // The ending card's numbers. States and provinces only for contacts in the US and Canada (the log's state field holds other
@@ -1005,7 +1050,7 @@ function playFor(total) {
   for (let i = 0; i < 8; i++) { const got = dryRun(play); if (Math.abs(total - got) < err) { err = Math.abs(total - got); best = play; } if (err < 0.1) break; play = Math.max(4, play + (total - got) * (i < 4 ? 1 : 0.5)); }
   return best;
 }
-function lock(on) { for (const id of ["save", "shape", "len", "show", "picQ", "picR"]) if ($(id)) $(id).disabled = on; $("play").textContent = on ? "Restart" : "Play"; }
+function lock(on) { for (const id of ["save", "shape", "len", "show", "picQ", "picR", "slow", "labels"]) if ($(id)) $(id).disabled = on; $("play").textContent = on ? "Restart" : "Play"; }
 const fileName = ext => `${D.file}-${D.start.slice(0, 10)}-${MODE === "qso" ? "contacts" : KIND}-replay-${$("shape").value}.${ext}`;
 function hand(blob, name) {                 // the finished file, to the visitor's downloads
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();

@@ -131,7 +131,9 @@ class SpotsVideoData(unittest.TestCase):
         days = pd.Series(pd.to_datetime(["2026-12-02 23:00", "2026-12-03 01:00", "2026-12-03 02:00", "2026-12-03 03:00"]))
         self.assertEqual(sv.busiest_spots(days), (pd.Timestamp("2026-12-02 23:00"), pd.Timestamp("2026-12-03 03:00")))
         week = pd.Series(pd.date_range("2026-12-01", "2026-12-04", freq="2h").append(pd.date_range("2026-12-02 12:00", periods=5, freq="10min")))
-        self.assertEqual(sv.busiest_spots(week), (pd.Timestamp("2026-12-02 00:00"), pd.Timestamp("2026-12-02 22:00")))  # more than a day: its busiest day
+        self.assertEqual(sv.busiest_spots(week), (pd.Timestamp("2026-12-02 00:00"), pd.Timestamp("2026-12-03 22:00")))  # more than two days: its busiest two in a row
+        weekend = pd.Series(pd.date_range("2026-11-28 00:00", "2026-11-29 23:59", freq="1min"))           # CQ WW CW: 48 hours, no pause
+        self.assertEqual(sv.busiest_spots(weekend), (pd.Timestamp("2026-11-28 00:00"), pd.Timestamp("2026-11-29 23:59")))   # played whole, both days
 
     def test_wspr(self):
         sp = spots_of(("K1RX", "30m", -21, "10:00", None), ("K1RX", "30m", -15, "10:30", None))
@@ -171,6 +173,23 @@ class SpotsVideoData(unittest.TestCase):
         page = sv.video_page(sv.spots_video_data(spots_of(("JA1SKM", "20m", 10, "14:00", "CW")), SKIMMERS, (40.3, -80.0), "K3LR"))
         self.assertIn("scr(q[j][0], q[j][1], POLE_LIM)", page)
         self.assertIn("ctx.save(); mapClip();", page)
+
+    def test_labels_go_to_records_and_can_be_switched_off(self):
+        d = sv.spots_video_data(spots_of(("W1SKM", "20m", 10, "14:00", "CW"), ("JA1SKM", "20m", 9, "14:10", "CW")), SKIMMERS, (40.3, -80.0), "K3LR")
+        self.assertEqual((d["conts"].get("Japan"), d["homeCont"]), ("AS", "NA"))      # first in Asia, from a station in North America
+        page = sv.video_page(d)
+        self.assertIn('id="labels" checked', page)                                   # Station labels, on unless unticked
+        self.assertIn("if (labelsOn()) callouts", page)
+        self.assertIn("`first in ${CONT_NAMES[ct] || ct}`", page)
+        self.assertIn('"farthest so far"', page)
+        self.assertNotIn("else if (dx && isNew && !moment && !callouts.length)", page)  # no label for whichever DX station came next
+
+    def test_two_days_say_their_dates_and_the_ending_says_both_days(self):
+        times = pd.date_range("2026-12-03 14:00", "2026-12-04 02:00", freq="30min")                       # heard steadily across midnight
+        sp = pd.DataFrame({"spotter": "W1SKM", "band": "20m", "snr": 10, "time": times, "tx_mode": "CW"})
+        d = sv.spots_video_data(sp, SKIMMERS, HOME, "K3LR")
+        self.assertEqual((d["dates"], d["first"], d["last"]), ("3–4 Dec 2026", "14:00", "02:00"))
+        self.assertIn("manyDays() ? `${dayShort(EV[0].m)}", sv.video_page(d))
 
 
 if __name__ == "__main__":
