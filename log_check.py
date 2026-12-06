@@ -624,7 +624,8 @@ def pota_best(card):
 
 def pota_headline(card):
     """The one thing to say about a park or summit first: the log's best day there against every activation listed, and where you stand among the
-    activators. Returns {'title', 'line', 'standing'} (standing may be empty), or None when no day of the log has a rank."""
+    activators. Returns {'title', 'line', 'short', 'standing'} (standing may be empty; short is the line cut down for a picture), or None when no
+    day of the log has a rank."""
     noun, program = card.get("noun", "park"), card.get("program", "POTA")
     best = pota_best(card)
     if best is None:
@@ -647,8 +648,10 @@ def pota_headline(card):
         title, line = f"Your activation at {name}", f"{when}: {total:,} QSOs, the {_ordinal(rank)} most of the {n:,} activations {program} lists for this {noun}."
     else:
         title, line = f"Your activation at {name}", f"{when}: {total:,} QSOs, the only activation {program} lists for this {noun}."
+    short = f"{total:,} QSOs · " + (f"{_ordinal(rank)} of {n:,} activations here" if n > 1 else "the only activation here")
     if not best["listed"]:
         line += f" It is not on {program} yet, so this uses the QSOs in your log."
+        short += f" · not on {program} yet"
     standing, s = "", card.get("standing")
     if s and "qsos" in s:
         r, m, q = s["qsos"]
@@ -656,7 +659,7 @@ def pota_headline(card):
         cw = s["cw"][2] if "cw" in s else 0
         body = f"{acts:,} activation{'s' if acts != 1 else ''} and {q:,} QSOs" + (f", {cw:,} of them CW" if cw else "") + "."
         standing = (f"You are its top activator of {m}: {body}" if r == 1 and m > 1 else f"You are its {_ordinal(r)} activator of {m} by QSOs: {body}")
-    return {"title": title, "line": line, "standing": standing}
+    return {"title": title, "line": line, "short": short, "standing": standing}
 
 
 def _rule_note(r, program):

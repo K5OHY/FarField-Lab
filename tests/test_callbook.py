@@ -269,6 +269,28 @@ class TheShareCardMap(unittest.TestCase):
         self.assertEqual(sorted(sizes)[:3], [32.0, 32.0, 32.0], sizes)                                    # three diamonds of one contact each (the star and its glow are larger)
 
 
+    def test_the_picture_uses_the_videos_band_colours_and_round_dots(self):
+        from matplotlib.colors import to_hex
+        from matplotlib.figure import Figure
+        from replay import glow_colour
+        from ui_common import BAND_COLORS
+        m = self.facts()
+        ax = sc._draw_world(Figure(figsize=sc.SIZE), m)
+        bands = {b for p in m["points"] for b in p["bands"]}
+        want = {glow_colour(BAND_COLORS[b]) for b in bands}
+        lines = {to_hex(l.get_color()) for l in ax.lines if l.get_alpha() and l.get_alpha() > 0.9}          # the paths themselves, not their glow
+        self.assertEqual(lines, want)
+        dots = [c for c in ax.collections if len(c.get_sizes()) and c.get_sizes()[0] < 100]
+        self.assertTrue(dots and all(to_hex(c.get_edgecolor()[0]) == "#ffffff" for c in dots))           # each dot has a white rim, as in the video
+        self.assertEqual(sc._col("15m"), glow_colour(BAND_COLORS["15m"]))
+        self.assertNotEqual(sc._col("15m"), BAND_COLORS["15m"])                                            # 15m's dark grey is lightened so it shows
+
+    def test_the_picture_shows_the_short_line_and_the_text_the_whole_line(self):
+        facts = {"subtitle": "30 Nov 2026: 157 QSOs, the 6th most of the 471 activations POTA lists for this park.", "short": "157 QSOs · 6th of 471 activations here"}
+        self.assertEqual(sc._sub(facts), "157 QSOs · 6th of 471 activations here")
+        self.assertEqual(sc._sub({"subtitle": "12 contacts", "short": ""}), "12 contacts")
+
+
 if __name__ == "__main__":
     unittest.main()
 

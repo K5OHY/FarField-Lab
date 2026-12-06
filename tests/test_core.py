@@ -2229,6 +2229,7 @@ class LogCheckReportsAndPlaces(unittest.TestCase):
         self.assertEqual(head["title"], "The biggest activation listed at San Angelo")
         self.assertIn("13 Nov 2026: 50 QSOs, the most of any of the 5 activations POTA lists for this park.", head["line"])
         self.assertTrue(head["standing"].startswith("You are its top activator of 3: 2 activations and 100 QSOs"))
+        self.assertEqual(head["short"], "50 QSOs · 1st of 5 activations here")                       # the picture's line: short, so it is never cut off
         many = pd.concat([acts] + [acts.iloc[[2]].assign(call=f"W{i}ZZ", total=6 + i) for i in range(40)], ignore_index=True)
         mid = lc.pota_headline(lc.pota_compare(self.pota_log(), "US-3053", park, many, "K5OHY"))
         self.assertEqual(mid["title"], "Your biggest activation at San Angelo")                      # not a record, but more than your other listed day
@@ -2237,6 +2238,7 @@ class LogCheckReportsAndPlaces(unittest.TestCase):
         self.assertIn("only activation POTA lists", solo["line"])
         self.assertIn("not on POTA yet", solo["line"])                                               # the log's own count, said so
         self.assertEqual(solo["standing"], "")
+        self.assertEqual(solo["short"], "2 QSOs · the only activation here · not on POTA yet")
         nothing = dict(lc.pota_compare(self.pota_log(), "US-3053", park, acts, "K5OHY"), rows=[])      # no day of the log has a rank
         self.assertIsNone(lc.pota_headline(nothing))
         self.assertIsNone(lc.pota_best(nothing))

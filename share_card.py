@@ -2,8 +2,9 @@
 reads the network, and nothing is saved: the picture and the text are built on the page for the person who uploaded the log to post as they like.
 They state only what the log and POTA's list say, in plain words.
 
-With the places of the contacts the picture is a map: your station, a path to each place a contact was and a diamond there, all in the colour of the
-band (a place worked on several bands has a diamond for each), and, beside the map, how many contacts there were on each band. Each place is the centre of
+With the places of the contacts the picture is a map, drawn like the end of the video: your station, a glowing path to each place a contact was and
+a dot there, all in the band's colour as the video draws it (a place worked on several bands has a dot for each), and, beside the map, a chip for
+each band with its contacts. Each place is the centre of
 the contact's own grid square when the log gives one, else of its state, else of its country."""
 import io
 import math
@@ -13,12 +14,13 @@ from functools import lru_cache
 import numpy as np
 from matplotlib import patheffects
 from matplotlib.figure import Figure
-from matplotlib.patches import Rectangle
+from matplotlib.patches import FancyBboxPatch, Rectangle
 
 import log_check as lc
 import maps as mp
 import world_map as wm
 from rbn_data import country_location
+from replay import glow_colour
 from ui_common import BAND_COLORS
 
 SITE = "farfieldlab.streamlit.app"
@@ -198,7 +200,8 @@ def share_facts(log, summary, worked, call, cards=None, rep=None, places=None, h
     if rep is not None and len(rep):                                  # the top hunter is the station worked on the most bands (ties: the most contacts)
         top = rep.iloc[0]
         hunters = {"n": int(len(rep)), "top": str(rep.index[0]), "k": int(top["k"]), "bands": sorted(top["bands"], key=lc._rank, reverse=True)}
-    return {"call": call or "", "dates": _dates(log), "title": title, "subtitle": subtitle, "numbers": numbers, "lines": lines[:3],
+    short = head["short"] if head and not contest else subtitle                  # the picture's subtitle: the headline line cut down, so it is not cut off
+    return {"call": call or "", "dates": _dates(log), "title": title, "subtitle": subtitle, "short": short, "numbers": numbers, "lines": lines[:3],
             "bands": [(b, int(counts[b])) for b in lc.bands_top_down(log)], "hunters": hunters, "on_air": on_air(summary), "map": map_facts(places, home)}
 
 
@@ -274,10 +277,11 @@ def _draw_world(fig, m, rect=(0, 0, 1, 1), size=SIZE, box=(0.31, 0.97, 0.10, 0.9
         ax.plot([lon, lon], [-400, 400], color="#ffffff", alpha=0.05, linewidth=0.5, zorder=1)
     for lat in range(-300, 301, 30):
         ax.plot([x0 - 720, x1 + 720], [lat, lat], color="#ffffff", alpha=0.05, linewidth=0.5, zorder=1)
-    for band, xs, ys in lines:                                            # a soft glow under each path, then the path itself
-        colour = _lighten(BAND_COLORS.get(band, "#3388ff"))
-        ax.plot(xs, ys, color=colour, linewidth=3.6, alpha=0.10, solid_capstyle="round", zorder=2)
-        ax.plot(xs, ys, color=colour, linewidth=1.1, alpha=0.8, solid_capstyle="round", zorder=3)
+    for band, xs, ys in lines:                                            # a wide soft glow under each path, a narrower one, then the path itself
+        colour = _col(band)
+        ax.plot(xs, ys, color=colour, linewidth=6.5, alpha=0.08, solid_capstyle="round", zorder=2)
+        ax.plot(xs, ys, color=colour, linewidth=2.8, alpha=0.20, solid_capstyle="round", zorder=2)
+        ax.plot(xs, ys, color=colour, linewidth=1.2, alpha=0.95, solid_capstyle="round", zorder=3)
     ring = 0.0045 * (x1 - x0)                                             # several stations or bands at one place: a diamond for each, fanned round the place
     for p in sorted(m["points"] if m else [], key=lambda q: -len(q["bands"])):
         items = _fan(p)
@@ -288,8 +292,9 @@ def _draw_world(fig, m, rect=(0, 0, 1, 1), size=SIZE, box=(0.31, 0.97, 0.10, 0.9
             if k > 1:
                 angle = -math.pi / 2 + 2 * math.pi * i / k
                 ex, ey = ex + radius * math.cos(angle), ey + radius * math.sin(angle)
-            ax.scatter([ex], [ey], marker="D", s=24 + 8 * math.sqrt(n), color=BAND_COLORS.get(band, "#3388ff"),
-                       edgecolors="#ffffff", linewidths=0.7, zorder=6)
+            size = 24 + 8 * math.sqrt(n)
+            ax.scatter([ex], [ey], marker="o", s=size * 4.5, color=_col(band), alpha=0.16, edgecolors="none", zorder=5)     # the dot's glow
+            ax.scatter([ex], [ey], marker="o", s=size, color=_col(band), edgecolors="#ffffff", linewidths=0.9, zorder=6)
     if m:
         hx, hy = m["home"][1], m["home"][0]
         ax.scatter([hx], [hy], marker="o", s=520, color=TEAL, alpha=0.18, zorder=7)
@@ -309,6 +314,31 @@ def _fan(p):
     if 1 < len(each) <= FAN_MAX:
         return each
     return [(band, p["band_n"][band]) for band in p["bands"]]
+
+
+def _col(band):
+    """A band's colour as the video draws it on the dark map (replay.glow_colour), so the picture and the video match and no band fades into the map."""
+    return glow_colour(BAND_COLORS.get(band, "#3388ff"))
+
+
+def _chips(fig, bands, x, top, width, size, chip_h, gap, pt, cols):
+    """A rounded chip for each band, a dot of its colour, the band and its contacts, `cols` to a row from `top` down (figure fractions, the picture
+    `size` inches; `chip_h` and `gap` in inches). Returns the height used, as a fraction of the picture."""
+    W, H = size
+    h, gx, gy = chip_h / H, gap / W, gap / H
+    cw = (width - gx * (cols - 1)) / cols
+    r = chip_h / W                                                        # the chip's height as a fraction of the width, for spacing along the chip
+    for i, (band, n) in enumerate(bands):
+        row, col = divmod(i, cols)
+        cx, cy = x + col * (cw + gx), top - row * (h + gy) - h
+        colour = _col(band)
+        fig.add_artist(FancyBboxPatch((cx, cy), cw, h, boxstyle=f"round,pad=0,rounding_size={r / 2}", mutation_aspect=W / H, transform=fig.transFigure,
+                                      facecolor=PANEL, edgecolor=colour, linewidth=1.1, zorder=21))
+        fig.text(cx + r * 0.5, cy + h / 2, "\u25cf", color=colour, fontsize=pt * 0.9, va="center", ha="center", zorder=22)
+        fig.text(cx + r * 0.9, cy + h / 2, band, color=FG, fontsize=pt, fontweight="bold", va="center", zorder=22)
+        fig.text(cx + cw - r * 0.4, cy + h / 2, f"{n:,}", color=FG, fontsize=pt, va="center", ha="right", zorder=22)
+    rows = math.ceil(len(bands) / cols)
+    return rows * h + (rows - 1) * gy
 
 
 def _lighten(hex_colour, amount=0.45):
@@ -341,6 +371,11 @@ def _fmt_km(km):
     return f"{km:,.0f} km ({km / 1.609344:,.0f} mi)"
 
 
+def _sub(facts):
+    """The subtitle a picture shows: the short form of the headline line when there is one (the text keeps the whole line)."""
+    return facts.get("short") or facts["subtitle"]
+
+
 def _flat_card(fig, facts):
     """The picture when there is no map to draw: the numbers across the middle and the lines under them."""
     title = _wrap(facts["title"], 44, 2)
@@ -348,7 +383,7 @@ def _flat_card(fig, facts):
     who = " · ".join(x for x in (facts["call"], facts["dates"]) if x)
     fig.text(0.96, 0.925, who, color=FG, fontsize=15, fontweight="bold", va="center", ha="right")
     fig.text(0.04, 0.80 if len(title) == 1 else 0.82, chr(10).join(title), color=FG, fontsize=27, fontweight="bold", va="top", linespacing=1.15)
-    sub = _wrap(facts["subtitle"], 100, 2) if facts["subtitle"] else []
+    sub = _wrap(_sub(facts), 100, 2) if _sub(facts) else []
     if sub:
         fig.text(0.04, 0.63 if len(title) == 1 else 0.60, chr(10).join(sub), color=MUTED, fontsize=14, va="top", linespacing=1.3)
     numbers = card_numbers(facts)
@@ -380,7 +415,7 @@ def _map_card(fig, facts, m):
     y = 0.845
     fig.text(0.03, y, chr(10).join(title), color=FG, fontsize=16, fontweight="bold", va="top", linespacing=1.15, **t)
     y -= 0.044 * len(title) + 0.02
-    sub = _wrap(facts["subtitle"], 38, 2 if len(title) == 3 else 3) if facts["subtitle"] else []
+    sub = _wrap(_sub(facts), 38, 2 if len(title) == 3 else 3) if _sub(facts) else []
     if sub:
         fig.text(0.03, y, chr(10).join(sub), color=MUTED, fontsize=9.5, va="top", linespacing=1.3, **t)
         y -= 0.03 * len(sub)
@@ -409,7 +444,7 @@ def _map_card(fig, facts, m):
         chip_w = min(0.027, (0.100 - 0.002 * (len(hun["bands"]) - 1)) / len(hun["bands"]))
         for i, band in enumerate(hun["bands"]):
             x = 0.158 + i * (chip_w + 0.002)
-            fig.add_artist(Rectangle((x, y - 0.090), chip_w, 0.018, transform=fig.transFigure, facecolor=BAND_COLORS.get(band, "#3388ff"), edgecolor="#ffffff", linewidth=0.4, zorder=21))
+            fig.add_artist(Rectangle((x, y - 0.090), chip_w, 0.018, transform=fig.transFigure, facecolor=_col(band), edgecolor="#ffffff", linewidth=0.4, zorder=21))
             if chip_w >= 0.02:
                 fig.text(x + chip_w / 2, y - 0.081, band, color="#ffffff", fontsize=6, fontweight="bold", va="center", ha="center",
                          path_effects=[patheffects.withStroke(linewidth=1.4, foreground="#000000")], **t)
@@ -420,7 +455,12 @@ def _map_card(fig, facts, m):
     far = m["farthest"]
     if far["km"] >= lc.DX_KM or not lines:                              # the farthest contact comes first, so it is the last line to be dropped when there is no room
         lines.insert(0, _farthest_text(far))
-    floor = 0.278                                                       # the band counts start below this; a line that would reach it is left out
+    bands = facts.get("bands") or []
+    cols = 3 if len(bands) > 4 else 2
+    rows = math.ceil(len(bands) / cols)
+    chips_h = (rows * 0.26 + (rows - 1) * 0.05) / SIZE[1] if bands else 0   # the chips' height: 0.26 in a row, 0.05 between, in inches
+    chips_top = 0.085 + chips_h
+    floor = chips_top + 0.04 if bands else 0.09                         # the band chips start below this; a line that would reach it is left out
     for line in lines:
         wrapped = _wrap(line, 40, 2)
         height = 0.03 * len(wrapped)
@@ -428,19 +468,9 @@ def _map_card(fig, facts, m):
             break
         fig.text(0.03, y, chr(10).join(wrapped), color=FG, fontsize=9, va="top", linespacing=1.25, **t)
         y -= height + 0.012
-    bands = facts.get("bands") or []
     if bands:
-        fig.text(0.03, 0.262, "CONTACTS BY BAND", color=MUTED, fontsize=7.5, fontweight="bold", va="center", **t)
-        per_col = max(math.ceil(len(bands) / 2), 5) if len(bands) > 5 else len(bands)
-        peak = max(n for _, n in bands)
-        for i, (band, n) in enumerate(bands):
-            col, row = divmod(i, per_col)
-            x, top = 0.03 + col * 0.125, 0.238 - row * 0.0245
-            fig.add_artist(Rectangle((x, top - 0.012), 0.009, 0.018, transform=fig.transFigure, facecolor=BAND_COLORS.get(band, "#3388ff"), edgecolor="none", zorder=21))
-            fig.text(x + 0.014, top - 0.003, band, color=FG, fontsize=8.5, fontweight="bold", va="center", **t)
-            fig.add_artist(Rectangle((x + 0.054, top - 0.008), 0.044 * n / peak, 0.009, transform=fig.transFigure, facecolor=BAND_COLORS.get(band, "#3388ff"),
-                                     edgecolor="none", alpha=0.9, zorder=21))
-            fig.text(x + 0.119, top - 0.003, f"{n:,}", color=FG, fontsize=8.5, va="center", ha="right", **t)
+        fig.text(0.03, chips_top + 0.02, "CONTACTS BY BAND", color=MUTED, fontsize=7.5, fontweight="bold", va="center", **t)
+        _chips(fig, bands, 0.03, chips_top, 0.232, SIZE, 0.26, 0.05, 8, cols)
     fig.text(0.03, 0.052, SITE, color=TEAL, fontsize=8.5, fontweight="bold", va="center", **t)
 
 
@@ -474,7 +504,7 @@ def _tall_card(fig, facts, m, size, safe_top=0.0, safe_bottom=0.0):
     title = _wrap(facts["title"], 40, 2)
     fig.text(X(pad), Y(y), chr(10).join(title), color=FG, fontsize=24, fontweight="bold", va="top", linespacing=1.15, **t)
     y += 0.40 * len(title) + 0.08
-    sub = _wrap(facts["subtitle"], 92, 2) if facts["subtitle"] else []
+    sub = _wrap(_sub(facts), 92, 2) if _sub(facts) else []
     if sub:
         fig.text(X(pad), Y(y), chr(10).join(sub), color=MUTED, fontsize=12, va="top", linespacing=1.3, **t)
         y += 0.22 * len(sub) + 0.2
@@ -504,7 +534,7 @@ def _tall_card(fig, facts, m, size, safe_top=0.0, safe_bottom=0.0):
         chip = min(0.5, (room - 0.04 * (len(hun["bands"]) - 1)) / len(hun["bands"]))
         for i, band in enumerate(hun["bands"]):
             x = pad + 2.15 + i * (chip + 0.04)
-            fig.add_artist(Rectangle((X(x), Y(y + 0.93)), chip / W, 0.2 / H, transform=fig.transFigure, facecolor=BAND_COLORS.get(band, "#3388ff"),
+            fig.add_artist(Rectangle((X(x), Y(y + 0.93)), chip / W, 0.2 / H, transform=fig.transFigure, facecolor=_col(band),
                                      edgecolor="#ffffff", linewidth=0.4, zorder=21))
             if chip >= 0.34:
                 fig.text(X(x + chip / 2), Y(y + 0.83), band, color="#ffffff", fontsize=7.5, fontweight="bold", va="center", ha="center",
@@ -526,19 +556,7 @@ def _tall_card(fig, facts, m, size, safe_top=0.0, safe_bottom=0.0):
     if bands:
         bx = pad + half + 0.25
         fig.text(X(bx), Y(y + 0.1), "CONTACTS BY BAND", color=MUTED, fontsize=9, fontweight="bold", va="center", **t)
-        per_col = max(math.ceil(len(bands) / 2), 6) if len(bands) > 6 else len(bands)
-        cols = math.ceil(len(bands) / per_col)
-        col_w = half / cols
-        peak = max(n for _, n in bands)
-        for i, (band, n) in enumerate(bands):
-            col, row = divmod(i, per_col)
-            x, top = bx + col * col_w, y + 0.42 + row * 0.27
-            fig.add_artist(Rectangle((X(x), Y(top + 0.17)), 0.17 / W, 0.17 / H, transform=fig.transFigure, facecolor=BAND_COLORS.get(band, "#3388ff"), edgecolor="none", zorder=21))
-            fig.text(X(x + 0.25), Y(top + 0.085), band, color=FG, fontsize=11, fontweight="bold", va="center", **t)
-            bar = (col_w - 1.45) * n / peak
-            fig.add_artist(Rectangle((X(x + 0.95), Y(top + 0.12)), bar / W, 0.08 / H, transform=fig.transFigure, facecolor=BAND_COLORS.get(band, "#3388ff"),
-                                     edgecolor="none", alpha=0.9, zorder=21))
-            fig.text(X(x + col_w - 0.1), Y(top + 0.085), f"{n:,}", color=FG, fontsize=11, va="center", ha="right", **t)
+        _chips(fig, bands, X(bx), Y(y + 0.3), half / W, size, 0.36, 0.1, 11, 3 if len(bands) > 4 else 2)
     fig.text(X(pad), Y(H - safe_bottom - 0.45), SITE, color=TEAL, fontsize=13, fontweight="bold", va="center", **t)
 
 
