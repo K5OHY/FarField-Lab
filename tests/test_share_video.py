@@ -169,6 +169,14 @@ class SpotsVideoData(unittest.TestCase):
         self.assertIn("Where ${D.call} was heard", page)                            # My spots can be anyone's call: no "Who heard my CW"
         self.assertIn("OUTRO = Math.min(9, 2 + len * 0.11)", page)                  # a longer closing card in a longer video
 
+    def test_a_still_video_is_not_drawn_over_and_over(self):
+        page = sv.video_page(sv.spots_video_data(spots_of(("W1SKM", "20m", 10, "14:00", "CW")), SKIMMERS, HOME, "K3LR"))
+        loop = page[page.index("function frame(t)"):page.index("requestAnimationFrame(frame);", page.index("function frame(t)"))]
+        self.assertIn("(was || dirty) && onScreen", loop)                       # only while it plays, after a change, and only on screen
+        self.assertNotIn("ctx.filter", page)                                     # the tiles are brightened once (bake), not the whole map every frame
+        self.assertIn("t.onload = wake", page)                                   # a tile arriving draws the map again
+        self.assertIn("IntersectionObserver", page)
+
     def test_a_path_over_the_pole_runs_off_the_top_of_the_map_instead_of_along_it(self):
         page = sv.video_page(sv.spots_video_data(spots_of(("JA1SKM", "20m", 10, "14:00", "CW")), SKIMMERS, (40.3, -80.0), "K3LR"))
         self.assertIn("scr(q[j][0], q[j][1], POLE_LIM)", page)

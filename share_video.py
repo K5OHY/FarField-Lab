@@ -447,12 +447,22 @@ function clampCam(c) {                                                // and nev
 }
 const tiles = new Map();
 let loading = [];                           // the tiles the last frame wanted that had not arrived yet
+const TILE_LOOK = "brightness(1.18) contrast(1.08)";
+function bake(img) {                        // a tile brightened once, when it arrives, so a frame does not filter the whole map again
+  try {
+    const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+    const g = c.getContext("2d"); g.filter = TILE_LOOK; g.drawImage(img, 0, 0);
+    return c;
+  } catch (e) { return img; }
+}
 function tile(z, x, y) {
   const n = 2 ** z, k = `${z}/${y}/${((x % n) + n) % n}`;
   let t = tiles.get(k);
-  if (!t) { t = new Image(); t.crossOrigin = "anonymous"; t.src = TILE + k; tiles.set(k, t); }
+  if (!t) { t = new Image(); t.crossOrigin = "anonymous"; t.onload = wake; t.src = TILE + k; tiles.set(k, t); }
   if (!t.complete) loading.push(t);
-  return t.complete && t.naturalWidth ? t : null;
+  if (!(t.complete && t.naturalWidth)) return null;
+  if (!t.baked) t.baked = bake(t);
+  return t.baked;
 }
 function drawTiles() {
   loading = [];
@@ -1028,11 +1038,23 @@ const ENDING = (() => {
 })();
 
 let making = false;                         // a video is being made frame by frame: the screen's own clock stands still meanwhile
+// The screen is drawn only when something changed: while it plays, after a click or a change in the controls, when a map tile arrives, or when it
+// comes back into view. A still video costs nothing, and a playing one scrolled out of sight is not drawn (unless it is being recorded), so the
+// page around it stays quick.
+let dirty = true, onScreen = true;
+function wake() { dirty = true; }
 function frame(t) {
   const dt = lastT === null ? 0 : Math.min(0.1, (t - lastT) / 1000); lastT = t;
-  if (!making) { if (playing) tick(dt); drawNow(); }
+  if (!making) {
+    const was = playing;
+    if (playing) tick(dt);
+    if (recorder || ((was || dirty) && onScreen)) { dirty = false; drawNow(); }        // (was: the frame that ends the play is drawn too)
+  }
   requestAnimationFrame(frame);
 }
+for (const type of ["input", "change", "click"]) document.addEventListener(type, wake, true);
+addEventListener("resize", wake);
+try { new IntersectionObserver(es => { onScreen = es[es.length - 1].isIntersecting; if (onScreen) wake(); }).observe(out); } catch (e) {}
 
 // ---- the buttons ----
 const $ = id => document.getElementById(id), status = $("status");
@@ -1186,7 +1208,7 @@ function showWholeDay() {
 }
 function drawNow() {
   camera(); ctx.fillStyle = "#1c1f26"; ctx.fillRect(0, 0, W, H);
-  ctx.filter = "brightness(1.18) contrast(1.08)"; drawTiles(); ctx.filter = "none"; night(); drawSpots(); drawTitles(); drawCards();
+  drawTiles(); night(); drawSpots(); drawTitles(); drawCards();          // (the tiles were brightened once, as they arrived: see bake)
 }
 async function savePicture(mode) {
   lock(true); status.textContent = "Making the picture…";
