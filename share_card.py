@@ -1,5 +1,5 @@
 """A picture and a short text for sharing a Log analysis, made from the log's own numbers and, for a POTA log, how its park compares. Nothing here
-reads the network, and nothing is saved: the picture and the text are built on the page for the person who uploaded the log to post as they like.
+reads the network (but the close-up map's tiles, map_tiles.py: only the area is sent), and nothing is saved: the picture and the text are built on the page for the person who uploaded the log to post as they like.
 They state only what the log and POTA's list say, in plain words.
 
 With the places of the contacts the picture is a map, drawn like the end of the video: your station, a glowing path to each place a contact was and
@@ -17,6 +17,7 @@ from matplotlib.figure import Figure
 from matplotlib.patches import FancyBboxPatch, Rectangle
 
 import log_check as lc
+import map_tiles
 import maps as mp
 import world_map as wm
 from rbn_data import country_location
@@ -36,7 +37,9 @@ FORMATS = {
     "story": {"label": "Story", "where": "Instagram, TikTok, Reels (9:16)", "size": (10.8, 19.2), "safe_top": 2.6, "safe_bottom": 3.3},
 }
 DEFAULT_FORMAT = "landscape"
-MIN_LON_SPAN, MIN_LAT_SPAN = 40.0, 25.0     # the map never zooms in closer than this, so a local session still looks like a map
+MIN_LON_SPAN, MIN_LAT_SPAN = 40.0, 25.0     # the world map never zooms in closer than this, so a regional session still looks like a map
+CLOSE_SPAN = 20.0          # contacts all within this many degrees (east-west measured at their latitude): the close-up map of map_tiles, zoomed to them
+MIN_CLOSE_SPAN = 0.35      # the close-up never shows less than this (degrees of latitude, about 24 miles), so a contact next door is not drawn on top of you
 
 
 def _dates(log):
@@ -246,14 +249,23 @@ def _paths(m):
     return lines, ends, (min(lons), max(lons), min(lats), max(lats))
 
 
-def _extent(bounds, box, size=SIZE):
-    """The map's edges (west, east, south, north) so that the paths and places fill `box` (x0, x1, y0, y1, as fractions of the frame, `size` inches across)
-    at one scale in both directions, whatever the shape of the data, and the rest of the frame is more map."""
+def _is_close(bounds):
+    """Whether the paths and places are near enough together for the close-up map (a 2m activation, a local net, a short-skip session)."""
     w, e, s, n = bounds
-    lon_span, lat_span = max(e - w, MIN_LON_SPAN), max(n - s, MIN_LAT_SPAN)
+    return (e - w) * math.cos(math.radians((s + n) / 2)) < CLOSE_SPAN and n - s < CLOSE_SPAN
+
+
+def _extent(bounds, box, size=SIZE, close=False):
+    """The map's edges (west, east, south, north) so that the paths and places fill `box` (x0, x1, y0, y1, as fractions of the frame, `size` inches across)
+    at one scale in both directions, whatever the shape of the data, and the rest of the frame is more map. The close-up is drawn true to shape
+    (a degree of longitude as wide as it is at that latitude); the world map is in plain degrees, as it always was."""
+    w, e, s, n = bounds
+    k = math.cos(math.radians(max(-80.0, min(80.0, (s + n) / 2)))) if close else 1.0
+    least = (MIN_CLOSE_SPAN, MIN_CLOSE_SPAN) if close else (MIN_LON_SPAN, MIN_LAT_SPAN)
+    lon_span, lat_span = max((e - w) * k, least[0]), max(n - s, least[1])
     fx0, fx1, fy0, fy1 = box
     per_inch = max(lon_span / ((fx1 - fx0) * size[0]), lat_span / ((fy1 - fy0) * size[1]))
-    sx, sy = per_inch * size[0], per_inch * size[1]                       # degrees across the whole frame, each way
+    sx, sy = per_inch * size[0] / k, per_inch * size[1]                   # degrees across the whole frame, each way
     cx, cy = (w + e) / 2, (s + n) / 2
     x0, y0 = cx - (fx0 + fx1) / 2 * sx, cy - (fy0 + fy1) / 2 * sy
     y0 = min(max(y0, -90), 90 - sy)
@@ -265,18 +277,26 @@ def _draw_world(fig, m, rect=(0, 0, 1, 1), size=SIZE, box=(0.31, 0.97, 0.10, 0.9
     its band's colour, a diamond for each station (or for each band, at a crowded place) round its place in the band's colour, and your station. There are no country names: the fanned diamonds show how many stations are at a place, and a name over a crowd of paths is clutter. With no `m` it is the world and
     nothing on it."""
     lines, ends, bounds = _paths(m) if m else ([], {}, (-165.0, 165.0, -55.0, 78.0))
-    x0, x1, y0, y1 = _extent(bounds, box, size)
+    close = bool(m) and _is_close(bounds)
+    x0, x1, y0, y1 = _extent(bounds, box, size, close)
     ax = fig.add_axes(list(rect))
     ax.axis("off")                                                        # (which also hides the axes' own background, so the sea is painted below)
     ax.axhspan(-1000, 1000, facecolor=_hex(wm.OCEAN), edgecolor="none", zorder=-1)       # a wide log makes the frame taller than the world is: the rest is open sea, not an empty strip
-    image = _world_image()
-    for offset in range(-720, 721, 360):
-        if offset + 180 > x0 and offset - 180 < x1:
-            ax.imshow(image, extent=[offset - 180, offset + 180, -90, 90], origin="upper", interpolation="antialiased", aspect="auto", zorder=0)
-    for lon in range(int(math.floor(x0 / 30) * 30), int(x1) + 31, 30):
-        ax.plot([lon, lon], [-400, 400], color="#ffffff", alpha=0.05, linewidth=0.5, zorder=1)
-    for lat in range(-300, 301, 30):
-        ax.plot([x0 - 720, x1 + 720], [lat, lat], color="#ffffff", alpha=0.05, linewidth=0.5, zorder=1)
+    near = map_tiles.close_map(round(x0, 5), round(x1, 5), round(y0, 5), round(y1, 5), int(rect[2] * size[0] * DPI), int(rect[3] * size[1] * DPI)) if close else None
+    if near is not None:                                                  # close in: the land's shape and the town names, as the video shows them
+        ax.imshow(near[0], extent=[x0, x1, y0, y1], origin="upper", interpolation="antialiased", aspect="auto", zorder=0)
+        ax.imshow(near[1], extent=[x0, x1, y0, y1], origin="upper", interpolation="antialiased", aspect="auto", zorder=4)     # town names over the paths, under the dots
+        ax.text(0.99, 0.01, map_tiles.CREDIT, transform=ax.transAxes, ha="right", va="bottom", fontsize=7, color=MUTED, alpha=0.8, zorder=10)
+    else:
+        image = _world_image()
+        for offset in range(-720, 721, 360):
+            if offset + 180 > x0 and offset - 180 < x1:
+                ax.imshow(image, extent=[offset - 180, offset + 180, -90, 90], origin="upper", interpolation="antialiased", aspect="auto", zorder=0)
+        for lon in range(int(math.floor(x0 / 30) * 30), int(x1) + 31, 30):
+            ax.plot([lon, lon], [-400, 400], color="#ffffff", alpha=0.05, linewidth=0.5, zorder=1)
+        for lat in range(-300, 301, 30):
+            ax.plot([x0 - 720, x1 + 720], [lat, lat], color="#ffffff", alpha=0.05, linewidth=0.5, zorder=1)
+    squash = math.cos(math.radians((y0 + y1) / 2)) if close else 1.0       # a ring of dots stays round on the true-to-shape close-up
     for band, xs, ys in lines:                                            # a wide soft glow under each path, a narrower one, then the path itself
         colour = _col(band)
         ax.plot(xs, ys, color=colour, linewidth=6.5, alpha=0.08, solid_capstyle="round", zorder=2)
@@ -291,7 +311,7 @@ def _draw_world(fig, m, rect=(0, 0, 1, 1), size=SIZE, box=(0.31, 0.97, 0.10, 0.9
             ey, ex = ends[(p["lat"], p["lon"], band)]                       # a path's end is (latitude, longitude)
             if k > 1:
                 angle = -math.pi / 2 + 2 * math.pi * i / k
-                ex, ey = ex + radius * math.cos(angle), ey + radius * math.sin(angle)
+                ex, ey = ex + radius * math.cos(angle), ey + radius * squash * math.sin(angle)
             size = 24 + 8 * math.sqrt(n)
             ax.scatter([ex], [ey], marker="o", s=size * 4.5, color=_col(band), alpha=0.16, edgecolors="none", zorder=5)     # the dot's glow
             ax.scatter([ex], [ey], marker="o", s=size, color=_col(band), edgecolors="#ffffff", linewidths=0.9, zorder=6)

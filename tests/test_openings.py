@@ -1,4 +1,6 @@
 """Checks of 'How you used the openings' (log_openings.py and its grid), with made-up data and no network."""
+import math
+import numpy as np
 import os
 import sys
 import unittest
@@ -11,6 +13,22 @@ import log_check as lc  # noqa: E402
 import log_check_html as lh  # noqa: E402
 import log_foundations as lf  # noqa: E402
 import log_openings as lo  # noqa: E402
+
+_OFFLINE = []
+
+
+def setUpModule():                    # no network here: the close-up map's tiles never arrive, so a picture falls back to its world map
+    import map_tiles
+    from unittest import mock
+    _OFFLINE.append(mock.patch.object(map_tiles, "_fetch", return_value=None))
+    _OFFLINE[-1].start()
+    map_tiles.close_map.cache_clear()
+
+
+def tearDownModule():
+    for patch in _OFFLINE:
+        patch.stop()
+
 
 HOME = (31.0, -102.0)
 T = pd.Timestamp
@@ -1244,6 +1262,55 @@ class TheShareCardMap(unittest.TestCase):
         lines, ends, bounds = sc._paths(m)
         x0, x1, y0, y1 = sc._extent(bounds, (0.31, 0.97, 0.10, 0.90))
         self.assertGreaterEqual((x1 - x0) * 0.66, sc.MIN_LON_SPAN - 1e-6)
+
+    def test_a_2m_activation_gets_the_close_up_map_true_to_shape(self):
+        import share_card as sc
+        from unittest import mock
+        from matplotlib.figure import Figure
+        near = sc.map_facts(self.places(rec("W0AAA", "0212", band="2m", mode="FM", gridsquare="DM79mr"), rec("W0BBB", "0213", band="2m", mode="FM", gridsquare="DN70mk")), (39.70208, -105.17917))
+        bounds = sc._paths(near)[2]
+        self.assertTrue(sc._is_close(bounds))
+        x0, x1, y0, y1 = sc._extent(bounds, (0.31, 0.97, 0.10, 0.90), close=True)
+        self.assertLess(y1 - y0, 3)                                                                    # zoomed in to the contacts, not the 25 degrees of the world map
+        k = math.cos(math.radians((y0 + y1) / 2))
+        self.assertAlmostEqual((x1 - x0) * k / (y1 - y0), sc.SIZE[0] / sc.SIZE[1], places=2)        # a mile is as long east-west as north-south
+        self.assertLessEqual(x0, bounds[0])
+        self.assertGreaterEqual(x1, bounds[1])
+        land, names = np.zeros((10, 10, 3), np.uint8), np.zeros((10, 10, 4), np.uint8)
+        with mock.patch.object(sc.map_tiles, "close_map", return_value=(land, names)) as tiles:
+            ax = sc._draw_world(Figure(figsize=sc.SIZE), near)
+        tiles.assert_called_once()
+        self.assertIn(sc.map_tiles.CREDIT, [t.get_text() for t in ax.texts])                          # the tiles are credited
+        self.assertEqual(len(ax.images), 2)                                                            # the land, and the town names over the paths
+        with mock.patch.object(sc.map_tiles, "close_map", return_value=None):                          # offline, or Esri not answering: the world map, as before
+            ax = sc._draw_world(Figure(figsize=sc.SIZE), near)
+        self.assertNotIn(sc.map_tiles.CREDIT, [t.get_text() for t in ax.texts])
+        self.assertGreaterEqual(len(ax.images), 1)
+
+    def test_a_dx_log_keeps_the_world_map_and_asks_for_no_tiles(self):
+        import share_card as sc
+        from unittest import mock
+        from matplotlib.figure import Figure
+        far = sc.map_facts(self.places(rec("DL1AAA", "2010", gridsquare="JN58"), rec("W1AAA", "2012", gridsquare="FN31")), HOME)
+        self.assertFalse(sc._is_close(sc._paths(far)[2]))
+        with mock.patch.object(sc.map_tiles, "close_map") as tiles:
+            sc._draw_world(Figure(figsize=sc.SIZE), far)
+        tiles.assert_not_called()
+
+    def test_the_tile_layer_is_stitched_and_a_missing_tile_falls_back(self):
+        import map_tiles as mt
+        from unittest import mock
+        grey = np.full((256, 256, 4), 0.5)
+        with mock.patch.object(mt, "_fetch", return_value=grey):
+            img, ok = mt.layer(mt.BASE, 9, -105.6, -104.4, 39.3, 40.6, 120, 90)
+        self.assertEqual((img.shape, ok), ((90, 120, 4), 1.0))
+        self.assertAlmostEqual(float(img.mean()), 0.5, places=6)
+        mt.close_map.cache_clear()
+        with mock.patch.object(mt, "_fetch", return_value=None):
+            self.assertIsNone(mt.close_map(-105.6, -104.4, 39.3, 40.6, 120, 90))
+        mt.close_map.cache_clear()
+        self.assertEqual(mt.zoom_for(-105.6, -104.4, 1600), 10)
+        self.assertEqual(mt.zoom_for(-180, 180, 2400), 3)
 
     def test_the_card_counts_the_contacts_on_each_band_highest_band_first(self):
         import share_card as sc
