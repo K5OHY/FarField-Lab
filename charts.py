@@ -8,7 +8,7 @@ from matplotlib.colors import Normalize
 from matplotlib.figure import Figure
 from matplotlib.ticker import FuncFormatter
 
-from compare_stats import BIN_MIN_SHARED, SECTOR_NAMES, locate as skimmer_location, t_crit
+from compare_stats import BIN_MIN_SHARED, SECTOR_NAMES, locate as skimmer_location, t_crit, welch_interval
 from ui_common import KM_PER_MILE, RBN_SNR_SCALE, SNR_CMAP, _bold, esc, signed, snr_color
 
 
@@ -127,8 +127,16 @@ def best_direction(means):
     return f"{SECTOR_NAMES[int(means.idxmax())]} ({means.max():.0f} dB)" if means.notna().any() else "—"
 
 
-def head_to_head_table(shared, units):
-    """Styled table of the skimmers that heard both frequencies, with the stronger side's SNR tinted."""
+RANGE_COL, CLEAR_COL = "95% range (dB)", "Clear?"
+
+
+def _clear_word(clear):
+    return {"B": "B ✓", "A": "A ✓", "": "?"}.get(clear, "few")
+
+
+def head_to_head_table(shared, units, ranges=None):
+    """Styled table of the skimmers that heard both frequencies, with the stronger side's SNR tinted. With `ranges`
+    (compare_stats.receiver_ranges), each receiver's 95% range of B minus A and whether it is clear of zero."""
     k = KM_PER_MILE if units == "mi" else 1
     dist, col_a, col_b, col_d = f"Distance ({units})", "🔵 A SNR (dB)", "🟠 B SNR (dB)", "Gain B−A (dB)"
     view = pd.DataFrame({
@@ -137,7 +145,13 @@ def head_to_head_table(shared, units):
     }).sort_values(dist, ascending=False)
     view["Stronger"] = np.where(shared["gap"].reindex(view.index) > 0, "A",
                                 np.where(shared["gap"].reindex(view.index) < 0, "B", "Tie"))
-    view = view[[dist, col_d, col_a, col_b, "Stronger"]]
+    columns = [dist, col_d, col_a, col_b, "Stronger"]
+    if ranges is not None:
+        r = ranges.reindex(view.index)
+        view[RANGE_COL] = [f"{lo:+.1f} to {hi:+.1f}" if lo == lo else "" for lo, hi in zip(r["lo"], r["hi"])]
+        view[CLEAR_COL] = [_clear_word(c) for c in r["clear"]]
+        columns = [dist, col_d, RANGE_COL, CLEAR_COL, col_a, col_b, "Stronger"]
+    view = view[columns]
     view.index.name = "Skimmer"
 
     def tint(row):
@@ -286,19 +300,41 @@ def _linear_db(snr):
 
 
 def _gain_interval(snr_a, snr_b):
-    """B minus A from the two sets of dB reports at one receiver, with a 95% range (Welch's unequal-variance interval on the
-    two means, as in Dale's article). Returns (difference, low, high); the range is NaN with fewer than 3 reports per side."""
-    a, b = np.asarray(snr_a, dtype=float), np.asarray(snr_b, dtype=float)
-    diff = float(b.mean() - a.mean())
-    if len(a) < 3 or len(b) < 3:
-        return diff, float("nan"), float("nan")
-    va, vb = a.var(ddof=1) / len(a), b.var(ddof=1) / len(b)
-    se = float(np.sqrt(va + vb))
-    if se == 0:
-        return diff, diff, diff
-    df = (va + vb) ** 2 / (va ** 2 / (len(a) - 1) + vb ** 2 / (len(b) - 1))
-    t_value = t_crit(df)
-    return diff, diff - t_value * se, diff + t_value * se
+    """B minus A at one receiver with its 95% range: compare_stats.welch_interval."""
+    return welch_interval(snr_a, snr_b)
+
+
+def receiver_range_chart(shared, ranges, names):
+    """Each receiver at its direction from you, at its B minus A (the mean of the dB reports), with its 95% range as a bar: the shape of the
+    difference between the antennas. A receiver whose whole range is above zero is in B's colour, all below in A's, one whose range crosses
+    zero is grey (no clear difference there), and one with too few reports for a range is a small open circle."""
+    fig = Figure(figsize=(10.8, 3.6))
+    fig.patch.set_alpha(0)
+    ax = fig.add_subplot()
+    _style_axes(ax)
+    r = ranges.join(shared[["bearing_a"]], how="inner").dropna(subset=["mean_gain"])
+    has = r[r["clear"].notna()]
+    for side, colour in (("B", COLOR_B), ("A", COLOR_A), ("", COLOR_TIE)):
+        d = has[has["clear"] == side]
+        if len(d):
+            ax.errorbar(d["bearing_a"], d["mean_gain"], yerr=[d["mean_gain"] - d["lo"], d["hi"] - d["mean_gain"]], fmt="o", color=colour,
+                        ecolor=colour, elinewidth=1.4, capsize=2.5, markersize=5, alpha=0.9 if side else 0.55, zorder=3 if side else 2)
+    few = r[r["clear"].isna()]
+    if len(few):
+        ax.scatter(few["bearing_a"], few["mean_gain"], s=16, facecolors="none", edgecolors=COLOR_TIE, linewidths=0.9, zorder=2)
+    ax.axhline(0, color=COLOR_TIE, linestyle="--", linewidth=1, zorder=1)
+    ax.set_xlim(0, 360)
+    ax.set_xticks(range(0, 361, 45))
+    ax.set_xticklabels(["N", "NE", "E", "SE", "S", "SW", "W", "NW", "N"])
+    ax.set_xlabel("Direction from your station", fontsize=9, color=COLOR_TIE)
+    ax.set_ylabel("B − A (dB), with 95% range", fontsize=9, color=COLOR_TIE)
+    ends = pd.concat([has["lo"], has["hi"], r["mean_gain"]]).abs()
+    span = float(min(max(ends.max() if len(ends) else 2, 2), 40)) * 1.1
+    ax.set_ylim(-span, span)
+    ax.text(0.005, 0.97, f"{names['B']} stronger", transform=ax.transAxes, color=COLOR_B, fontsize=8, va="top")
+    ax.text(0.005, 0.03, f"{names['A']} stronger", transform=ax.transAxes, color=COLOR_A, fontsize=8, va="bottom")
+    fig.tight_layout()
+    return fig
 
 
 def receiver_time_chart(spots_a, spots_b, receiver, names, offset=0.0, linear=True):

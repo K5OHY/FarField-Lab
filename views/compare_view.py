@@ -24,6 +24,7 @@ from charts import (
     paired_scatter,
     reach_bar_html,
     receiver_time_chart,
+    receiver_range_chart,
     relative_gain_chart,
     scoreboard_html,
     sector_means,
@@ -33,6 +34,8 @@ from charts import (
 )
 from compare_stats import (
     BIN_MIN_SHARED,
+    RANGE_MIN_REPORTS,
+    receiver_ranges,
     SETTLED_MIN_RECEIVERS,
     FAR_KM,
     DALE_MIN_SPOTS,
@@ -883,6 +886,28 @@ def _range_text(names, lo, hi):
 
 def _gain_text(v):
     return "-" if pd.isna(v) or abs(v) < 0.05 else f"{'A' if v > 0 else 'B'} +{abs(v):.1f}"
+
+
+_OCTANTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+
+
+def _direction_ranges_note(every, ranges, names, noun):
+    """One line under the 95% range chart: how many receivers show a clear difference each way, and in which directions."""
+    r = ranges.join(every[["bearing_a"]], how="inner")
+    where = lambda d: sorted({_OCTANTS[int(((b + 22.5) % 360) // 45)] for b in d["bearing_a"]}, key=_OCTANTS.index)  # noqa: E731
+    parts = []
+    for side in ("B", "A"):
+        d = r[r["clear"] == side]
+        if len(d):
+            parts.append(f"{names[side]} clearly stronger at {len(d)} ({', '.join(where(d))})")
+    unsure, few = int((r["clear"] == "").sum()), int(r["clear"].isna().sum())
+    if unsure:
+        parts.append(f"can't tell at {unsure}")
+    if few:
+        parts.append(f"too few reports at {few}")
+    head = "; ".join(parts) + "." if parts else ""
+    return (f"{head} Dot = one {noun} at its bearing · bar = 95% range. Colour = whole bar one side of 0 · grey = crosses 0 · "
+            f"open circle = < {RANGE_MIN_REPORTS} reports on an antenna. A beam shows colour in front, grey or the other colour behind.")
 
 
 def _gain_summary_view(summary, first_col, noun, by=None):
@@ -1786,6 +1811,7 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                                           f"of that station's spots"
                                           + (f"; only {noun}s with at least {min_reports} reports on each antenna are included." if min_reports > 1
                                              else "."))
+                    ranges = receiver_ranges(fa, fb, every.index, an["power"]["offset"])     # each receiver's own 95% range (Welch)
                     chart_col, table_col = st.columns([1, 1])
                     _chart(chart_col, paired_scatter, scatter_src, names)
                     if plain:
@@ -1798,9 +1824,11 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                                           f"{len(every) - wins_a - wins_b}. Each SNR is the "
                                           f"{'average power, in dB,' if method_label == 'Linear power' else 'median'} of that "
                                           f"{noun}'s spots. Click a column heading to sort.")
-                    table_col.dataframe(head_to_head_table(every, units), width="stretch",
+                    table_col.dataframe(head_to_head_table(every, units, ranges), width="stretch",
                                         height=min(38 * (len(every) + 1), 420))
-                    table_col.download_button(":material/download: This table (CSV)", head_to_head_table(every, units).data.rename(
+                    table_col.caption(f"95% range = B − A from the dB average (Welch), so it can differ a little from the gain column. "
+                                      f"✓ = whole range one side of 0 · ? = crosses 0 · few = < {RANGE_MIN_REPORTS} reports on an antenna.")
+                    table_col.download_button(":material/download: This table (CSV)", head_to_head_table(every, units, ranges).data.rename(
                                                   columns=lambda c: c.replace("🔵 ", "").replace("🟠 ", "")).to_csv(),
                                               f"FarFieldLab_compare_{callsign}_{file_date}_by_{noun}.csv", "text/csv",
                                               help="Every receiver's average SNR on A and B and the relative gain, as shown.")
@@ -1814,6 +1842,10 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                     gain_dir, gain_dist = st.columns(2)
                     _chart(gain_dir, relative_gain_chart, every, names, units, "direction")
                     _chart(gain_dist, relative_gain_chart, every, names, units, "distance")
+
+                    st.markdown(f"##### Each {noun}'s 95% range, by direction")
+                    _chart(st, receiver_range_chart, every, ranges, names)
+                    st.caption(_direction_ranges_note(every, ranges, names, noun))
 
                     st.markdown("##### Average relative gain by direction and distance")
                     c_groups, c_short, c_medium = st.columns([2, 1, 1])

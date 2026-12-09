@@ -528,6 +528,45 @@ def t_crit(df, level=0.95):
     return _t_crit(round(max(float(df), 1.0), 2), level)
 
 
+RANGE_MIN_REPORTS = 3       # a receiver needs this many reports on each antenna for its own 95% range
+
+
+def welch_interval(snr_a, snr_b, level=0.95):
+    """B minus A from the two sets of dB reports at one receiver, with a 95% range: Welch's unequal-variance interval on the difference of the
+    two means, the calculation of Dale N3HXZ's article and of the online calculators. Returns (difference, low, high); the range is NaN with
+    fewer than RANGE_MIN_REPORTS reports on either side. Reports minutes apart fade together, so the range is, if anything, a little narrow."""
+    a, b = np.asarray(snr_a, dtype=float), np.asarray(snr_b, dtype=float)
+    if not len(a) or not len(b):
+        return math.nan, math.nan, math.nan
+    diff = float(b.mean() - a.mean())
+    if len(a) < RANGE_MIN_REPORTS or len(b) < RANGE_MIN_REPORTS:
+        return diff, math.nan, math.nan
+    va, vb = a.var(ddof=1) / len(a), b.var(ddof=1) / len(b)
+    se = float(np.sqrt(va + vb))
+    if se == 0:
+        return diff, diff, diff
+    df = (va + vb) ** 2 / (va ** 2 / (len(a) - 1) + vb ** 2 / (len(b) - 1))
+    half = t_crit(df, level) * se
+    return diff, diff - half, diff + half
+
+
+def receiver_ranges(spots_a, spots_b, receivers, offset=0.0):
+    """For each receiver in `receivers`: the mean of its dB reports of B (plus `offset`) minus the mean of A's, with Welch's 95% range
+    (welch_interval), the report counts, and `clear`: 'B' when the whole range is above zero, 'A' when it is all below, '' when it
+    crosses zero, and None when there are too few reports for a range. A table indexed by receiver."""
+    a_by, b_by = spots_a.groupby("spotter")["snr"], spots_b.groupby("spotter")["snr"]
+    rows = {}
+    for rx in receivers:
+        a = a_by.get_group(rx).to_numpy(float) if rx in a_by.groups else np.array([])
+        b = b_by.get_group(rx).to_numpy(float) + offset if rx in b_by.groups else np.array([])
+        diff, lo, hi = welch_interval(a, b)
+        clear = None if math.isnan(lo) else ("B" if lo > 0 else "A" if hi < 0 else "")
+        rows[rx] = {"mean_gain": diff, "lo": lo, "hi": hi, "n_a": len(a), "n_b": len(b), "clear": clear}
+    table = pd.DataFrame.from_dict(rows, orient="index", columns=["mean_gain", "lo", "hi", "n_a", "n_b", "clear"])
+    table.index.name = "receiver"
+    return table
+
+
 def mcnemar_exact(n_a, n_b):
     """Two-sided exact p-value for 'are n_a and n_b just a fair coin split of n_a + n_b?'."""
     n = n_a + n_b
