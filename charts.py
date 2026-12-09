@@ -349,6 +349,60 @@ def range_rows(shared, ranges, names, units, locs=None):
     return rows.sort_values(["octant_i", "bearing"]).reset_index(drop=True)
 
 
+_POLAR_RINGS = {"mi": [100, 300, 1000, 3000, 10000], "km": [150, 500, 1500, 5000, 15000]}
+
+
+def receiver_polar_chart(rows, names, units, size=420):
+    """Altair chart of the receivers around you: direction around the circle (N up), distance outward on a log scale, colour = B minus A
+    (A's colour through grey to B's). A receiver whose 95% range crosses zero, or has too few reports, is faint. Click a dot to pick that
+    receiver (the selection is named RANGE_PICK)."""
+    import altair as alt
+    rings = _POLAR_RINGS["mi" if units == "mi" else "km"]
+    inner = rings[0] / 2
+    far = max(float(rows["dist"].max()) if len(rows) else rings[1], rings[1]) * 1.15
+    outer = next((r for r in rings if r >= far), far)
+
+    def radius(d):
+        return math.log10(max(d, inner) / inner) / math.log10(outer / inner)
+
+    data = rows.assign(
+        r=[radius(d) for d in rows["dist"]],
+        sure=[0.95 if v.endswith("clearly stronger") else 0.35 for v in rows["verdict"]])
+    data["x"] = data["r"] * np.sin(np.radians(data["bearing"]))
+    data["y"] = data["r"] * np.cos(np.radians(data["bearing"]))
+    ring_pts = pd.DataFrame([{"ring": d, "i": i, "x": radius(d) * math.sin(math.radians(a)), "y": radius(d) * math.cos(math.radians(a))}
+                             for d in rings if d <= outer for i, a in enumerate(range(0, 361, 5))])
+    ring_lab = pd.DataFrame([{"x": radius(d) * math.sin(math.radians(12)), "y": radius(d) * math.cos(math.radians(12)),
+                              "t": f"{d:,} {units}"} for d in rings if d <= outer])
+    spokes = pd.DataFrame([{"s": k, "x": v * 1.0 * math.sin(math.radians(k * 45)), "y": v * 1.0 * math.cos(math.radians(k * 45))}
+                           for k in range(8) for v in (0, 1)])
+    compass = pd.DataFrame([{"x": 1.1 * math.sin(math.radians(k * 45)), "y": 1.1 * math.cos(math.radians(k * 45)), "t": _OCTANT_NAMES[k]}
+                            for k in range(8)])
+    span = float(np.nanmax(np.abs(data["gain"]))) if len(data) else 1.0
+    span = min(max(math.ceil(span * 0.7), 2), 15)  # full colour from about two thirds of the biggest gain, so most dots read clearly
+    xs = alt.Scale(domain=[-1.2, 1.2], nice=False)
+    ys = alt.Scale(domain=[-1.2, 1.2], nice=False)
+    X = lambda f: alt.X(f, scale=xs, axis=None)  # noqa: E731
+    Y = lambda f: alt.Y(f, scale=ys, axis=None)  # noqa: E731
+    grid = dict(color=COLOR_TIE, opacity=0.35, strokeWidth=0.8)
+    pick = alt.selection_point(name=RANGE_PICK, fields=["receiver"], on="click", clear="dblclick")
+    layers = [
+        alt.Chart(ring_pts).mark_line(**grid).encode(x=X("x:Q"), y=Y("y:Q"), detail="ring:N", order="i:Q"),
+        alt.Chart(spokes).mark_line(**grid).encode(x=X("x:Q"), y=Y("y:Q"), detail="s:N"),
+        alt.Chart(ring_lab).mark_text(color=COLOR_TIE, fontSize=9, align="left", dx=2).encode(x=X("x:Q"), y=Y("y:Q"), text="t:N"),
+        alt.Chart(compass).mark_text(color=COLOR_TIE, fontSize=12, fontWeight="bold").encode(x=X("x:Q"), y=Y("y:Q"), text="t:N"),
+        alt.Chart(pd.DataFrame({"x": [0], "y": [0]})).mark_point(shape="cross", color="white", size=60).encode(x=X("x:Q"), y=Y("y:Q")),
+        alt.Chart(data).mark_circle(size=75, stroke="white", strokeWidth=0.6, cursor="pointer").encode(
+            x=X("x:Q"), y=Y("y:Q"),
+            color=alt.Color("gain:Q", scale=alt.Scale(domain=[-span, 0, span], range=[COLOR_A, COLOR_TIE, COLOR_B], interpolate="rgb",
+                                            clamp=True),
+                            legend=None),  # a legend squeezes the circle out of round: the caption gives the key
+            opacity=alt.Opacity("sure:Q", scale=None),
+            tooltip=[alt.Tooltip("receiver:N", title="Receiver"), alt.Tooltip("text:N", title="B \u2212 A")]).add_params(pick),
+    ]
+    return alt.layer(*layers).properties(width=size, height=size).configure_view(stroke=None)
+
+
 def receiver_rows_chart(rows, names, width=680):
     """Altair chart, one row per receiver grouped by direction: a dot at its B minus A and a bar for its 95% range, coloured by whether
     the range is clear of zero. Click a row to pick that receiver (the selection is named RANGE_PICK)."""

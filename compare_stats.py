@@ -442,6 +442,25 @@ def gain_summary(every, by="octant", edges_km=None, labels=None):
     return pd.DataFrame(rows)
 
 
+def group_verdict(receivers, low, high):
+    """One word for a row of a gain_summary table: 'B better' or 'A better' when its 95% range is all on one side of zero and it has
+    at least BIN_MIN_SHARED receivers, "can't tell" when the range crosses zero, and the count when there are too few to call."""
+    if receivers == 0:
+        return "none"
+    if receivers < BIN_MIN_SHARED or pd.isna(low):
+        return f"too few ({receivers})"
+    return "B better" if low > 0 else "A better" if high < 0 else "can't tell"
+
+
+def best_directions(every, by="octant"):
+    """The direction where B gained most and the one where A gained most, each counted only when the group's whole 95% range is on that
+    side of zero and it has at least BIN_MIN_SHARED receivers. {'B': row or None, 'A': row or None}, each row a gain_summary row."""
+    s = gain_summary(every, by)
+    s = s[(s["receivers"] >= BIN_MIN_SHARED) & s["low"].notna()]
+    b, a = s[s["low"] > 0], s[s["high"] < 0]
+    return {"B": b.loc[b["mean"].idxmax()] if len(b) else None, "A": a.loc[a["mean"].idxmin()] if len(a) else None}
+
+
 def direction_degrees(direction, by="octant"):
     """The compass range a direction covers, such as '225\u00b0\u2013315\u00b0' for W by quadrant or '337.5\u00b0\u201322.5\u00b0' for N by octant. A direction is
     centred on its compass point and is 45 (octant) or 90 (quadrant) degrees wide, as in gain_summary."""

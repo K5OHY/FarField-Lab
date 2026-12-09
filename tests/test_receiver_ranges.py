@@ -157,3 +157,59 @@ class RangeTableChartAndNote(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _every(gains_by_bearing):
+    """A per-receiver table like station_gains gives: gap is A minus B, so B minus A is the gain."""
+    rows = [(f"R{i}", b, -g) for i, (b, g) in enumerate(gains_by_bearing)]
+    return pd.DataFrame({"bearing_a": [r[1] for r in rows], "gap": [r[2] for r in rows], "km_a": 1000.0},
+                        index=[r[0] for r in rows])
+
+
+class DirectionVerdictAndHeadlines(unittest.TestCase):
+    def test_group_verdict(self):
+        self.assertEqual(cs.group_verdict(0, math.nan, math.nan), "none")
+        self.assertEqual(cs.group_verdict(3, 1.0, 5.0), "too few (3)")
+        self.assertEqual(cs.group_verdict(6, 1.0, 5.0), "B better")
+        self.assertEqual(cs.group_verdict(6, -5.0, -1.0), "A better")
+        self.assertEqual(cs.group_verdict(6, -1.0, 2.0), "can't tell")
+
+    def test_best_directions_each_way(self):
+        every = _every([(270, g) for g in (5, 6, 7, 6, 5)] + [(90, g) for g in (-3, -4, -5, -4)] + [(0, g) for g in (9, -9, 8, -8)])
+        best = cs.best_directions(every)
+        self.assertEqual(best["B"]["group"], "W")
+        self.assertEqual(best["A"]["group"], "E")  # N has a big but unclear average, so it is not picked
+
+    def test_headlines_with_no_clear_a_direction(self):
+        from views.compare_view import _direction_headlines
+        every = _every([(270, g) for g in (5, 6, 7, 6, 5)])
+        (lb, vb, nb), (la, va, na) = _direction_headlines(every, NAMES, "receiver")
+        self.assertEqual((lb, vb), ("Vertical best toward", "W +5.8 dB"))
+        self.assertIn("5 receivers", nb)
+        self.assertEqual((la, va), ("Whip best toward", "–"))
+        self.assertIn("A is clearly ahead", na)
+
+    def test_summary_table_has_verdict(self):
+        from views.compare_view import _gain_summary_view
+        every = _every([(270, g) for g in (5, 6, 7, 6, 5)] + [(90, 2)])
+        view = _gain_summary_view(cs.gain_summary(every, "octant"), "Direction", "receiver", "octant").set_index("Direction")
+        self.assertEqual(view.loc["W (247.5°–292.5°)", "Verdict"], "B better")
+        self.assertEqual(view.loc["E (67.5°–112.5°)", "Verdict"], "too few (1)")
+        self.assertEqual(view.loc["N (337.5°–22.5°)", "Verdict"], "none")
+
+
+class PolarChart(unittest.TestCase):
+    def test_polar_chart_places_and_picks(self):
+        a = _spots([("R1", -20), ("R1", -19), ("R1", -21), ("R2", -10), ("R2", -14), ("R2", -12)])
+        b = _spots([("R1", -10), ("R1", -11), ("R1", -9), ("R2", -11), ("R2", -13), ("R2", -12)])
+        shared = pd.DataFrame({"km_a": [800.0, 3000.0], "bearing_a": [90.0, 180.0]}, index=["R1", "R2"])
+        rows = charts.range_rows(shared, cs.receiver_ranges(a, b, ["R1", "R2"]), NAMES, "km")
+        spec = charts.receiver_polar_chart(rows, NAMES, "km").to_dict()
+        self.assertIn(charts.RANGE_PICK, [p["name"] for p in spec["params"]])
+        dots = next(v for v in spec["datasets"].values() if v and "receiver" in v[0])
+        r1, r2 = (next(d for d in dots if d["receiver"] == c) for c in ("R1", "R2"))
+        self.assertAlmostEqual(r1["y"], 0.0, places=6)   # due east: on the x axis, to the right
+        self.assertGreater(r1["x"], 0)
+        self.assertAlmostEqual(r2["x"], 0.0, places=6)   # due south: below the centre, and farther out
+        self.assertLess(r2["y"], -r1["x"])
+        self.assertGreater(r1["sure"], r2["sure"])        # R2's range crosses 0, so it is drawn faint

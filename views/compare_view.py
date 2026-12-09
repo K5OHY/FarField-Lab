@@ -27,6 +27,7 @@ from charts import (
     RANGE_PICK,
     range_rows,
     receiver_map_deck,
+    receiver_polar_chart,
     receiver_rows_chart,
     relative_gain_chart,
     scoreboard_html,
@@ -50,7 +51,9 @@ from compare_stats import (
     station_gains,
     gain_by_window,
     DIRECTION_EDGE_DB,
+    best_directions,
     gain_summary,
+    group_verdict,
     busiest_direction,
     direction_average,
     gain_readout,
@@ -894,6 +897,23 @@ def _gain_text(v):
 _OCTANTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 
 
+def _direction_headlines(every, names, noun):
+    """The two headline boxes of the direction section: where B gained most and where A gained most, as (label, value, note)."""
+    best = best_directions(every, "octant")
+    out = []
+    for side in ("B", "A"):
+        row = best[side]
+        label = f"{names[side]} best toward"
+        if row is None:
+            out.append((label, "\u2013", f"no direction with \u2265 {BIN_MIN_SHARED} {noun}s where {side} is clearly ahead"))
+        else:
+            gain = row["mean"] if side == "B" else -row["mean"]
+            out.append((label, f"{row['group']} +{gain:.1f} dB",
+                        f"{int(row['receivers'])} {noun}s \u00b7 95% range {abs(row['low' if side == 'B' else 'high']):.1f} to "
+                        f"{abs(row['high' if side == 'B' else 'low']):.1f} dB"))
+    return out
+
+
 def _pick_from_click(picked):
     """Send a click on the 95% range chart or map to the "One receiver over time" list. True when there was one: the caller then
     reruns, and the new click count gives both charts new keys, so they start unselected and an old click cannot undo a later pick
@@ -937,9 +957,9 @@ def _gain_summary_view(summary, first_col, noun, by=None):
     return pd.DataFrame({
         first_col: [g if by is None else f"{g} ({direction_degrees(g, by)})" for g in summary["group"]],
         f"{noun.capitalize()}s": summary["receivers"],
-        "Average gain B \u2212 A (dB)": [fmt(v) for v in summary["mean"]],
-        "95% range": [rng(r) for _, r in summary.iterrows()],
-        "Note": ["" if n >= BIN_MIN_SHARED else ("none" if n == 0 else f"only {n}, a hint") for n in summary["receivers"]]})
+        "B \u2212 A (dB)": [fmt(v) for v in summary["mean"]],
+        "Verdict": [group_verdict(r["receivers"], r["low"], r["high"]) for _, r in summary.iterrows()],
+        "95% range": [rng(r) for _, r in summary.iterrows()]})
 
 
 def _card_lead(v):
@@ -1858,17 +1878,29 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                     _chart(gain_dir, relative_gain_chart, every, names, units, "direction")
                     _chart(gain_dist, relative_gain_chart, every, names, units, "distance")
 
-                    st.markdown(f"##### Each {noun}'s 95% range")
-                    st.caption(_direction_ranges_note(every, ranges, names, noun))
                     rows_all = range_rows(every, ranges, names, units)
                     rows_map = range_rows(every, ranges, names, units, locs)
-                    n_click = st.session_state.get("_rx_clicks", 0)  # a new key after each click starts both charts unselected
+                    n_click = st.session_state.get("_rx_clicks", 0)  # a new key after each click starts the charts unselected
+                    st.markdown("##### By direction")
+                    c_polar, c_best = st.columns([3, 2])
+                    with c_polar:
+                        ev_polar = st.altair_chart(receiver_polar_chart(rows_all, names, units), on_select="rerun",
+                                                   key=f"rx_polar_sel_{n_click}", width="content")
+                    for label, value, note in _direction_headlines(every, names, noun):
+                        c_best.metric(label, value)
+                        c_best.caption(note)
+                    c_best.caption(f"Dot = one {noun}: direction around the circle, distance out from the centre (log scale). "
+                                   f"Orange = {names['B']} stronger · blue = {names['A']} stronger · grey ≈ equal · "
+                                   f"faint = its range crosses 0. Click a dot to show it in **One {noun} over time**.")
+
+                    st.markdown(f"##### Each {noun}'s 95% range")
+                    st.caption(_direction_ranges_note(every, ranges, names, noun))
                     ev_rows = st.altair_chart(receiver_rows_chart(rows_all, names), on_select="rerun", key=f"rx_rows_sel_{n_click}",
                                               width="content")
                     ev_map = st.pydeck_chart(receiver_map_deck(rows_map, home, width=900, height=520), on_select="rerun",
                                              selection_mode="single-object", key=f"rx_map_sel_{n_click}", height=520)
-                    if _pick_from_click(ev_rows.selection.get(RANGE_PICK, [])) or _pick_from_click(
-                            ev_map.selection.objects.get(RANGE_PICK, [])):
+                    if (_pick_from_click(ev_polar.selection.get(RANGE_PICK, [])) or _pick_from_click(ev_rows.selection.get(RANGE_PICK, []))
+                            or _pick_from_click(ev_map.selection.objects.get(RANGE_PICK, []))):
                         st.rerun()
 
                     st.markdown("##### Average relative gain by direction and distance")
