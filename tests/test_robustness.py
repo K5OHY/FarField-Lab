@@ -195,7 +195,7 @@ class RbnDayReadOnce(unittest.TestCase):
         self.assertEqual(len(spots), 2)
         self.assertEqual(fetched.call_count, 1)                                           # the file is opened once
         self.assertEqual(second_read.call_count, 0)                                       # the listening came from that same reading
-        self.assertEqual(sorted(zip(listening["band"], listening["b"])), [("20m", "K1AAA"), ("40m", "K2BBB")])   # the -2 is dropped, 23:50 is outside
+        self.assertEqual(sorted(zip(listening["band"], listening["b"])), [("20m", "K1AAA-2"), ("40m", "K2BBB")]) # each receiver as it is called, 23:50 is outside
 
     def test_a_day_file_with_no_band_column_takes_the_band_from_the_frequency(self):
         import io
@@ -208,7 +208,7 @@ class RbnDayReadOnce(unittest.TestCase):
             spots = ds._download_rbn_day("20261118", "N0TEST")
             listening = ds.load_rbn_listening(("20261118",), pd.Timestamp("2026-11-18 20:00"), pd.Timestamp("2026-11-18 21:00"))
         self.assertEqual(list(spots["band"]), ["20m"])
-        self.assertEqual(sorted(zip(listening["band"], listening["b"])), [("20m", "W1AW"), ("40m", "K2BBB")])
+        self.assertEqual(sorted(zip(listening["band"], listening["b"])), [("20m", "W1AW-1"), ("40m", "K2BBB")])
 
     def test_the_listening_table_matches_the_old_reading_away_from_the_ends(self):
         import pandas as pd

@@ -562,6 +562,10 @@ def verdict_card_html(v):
     color = {"A": COLOR_A, "B": COLOR_B}.get(v["winner"], COLOR_TIE)
     points = "".join(f'<li style="margin:7px 0">{icon} {_bold(text)}</li>' for icon, text in v["points"])
     caveats = "".join(f'<div style="margin-top:6px">⚠️ {_bold(c)}</div>' for c in v["caveats"])
+    picked = v.get("selection") or []
+    if picked:      # the counts behind the receivers used: there when wanted, folded so the summary stays short
+        caveats += ('<details style="margin-top:8px"><summary style="cursor:pointer">How receivers were selected</summary>'
+                    + "".join(f'<div style="margin-top:6px">{_bold(c)}</div>' for c in picked) + '</details>')
     return (f'<div style="border-left:6px solid {color};background:{color}1c;border-radius:10px;padding:16px 22px;'
             f'margin:4px 0 16px 0"><div style="font-size:.75rem;letter-spacing:.1em;text-transform:uppercase;opacity:.7;'
             f'margin-bottom:4px">Summary</div><div style="font-size:1.3rem;line-height:1.45">{_bold(v["headline"])}</div>'

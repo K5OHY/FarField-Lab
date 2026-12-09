@@ -14,6 +14,7 @@ It compares the reports from the same receivers while you switch between antenna
   - **WSPR is the recommended test.** Both antennas get the same power and timing, and many receivers hear both.
   - **RBN is a quick check for CW.**
 - **How long:** at least 8 to 12 transmissions (16 to 24 minutes); 16 to 28 is better. Repeat it on another day before you trust the result.
+  - Shorter tests, down to 4 transmissions, can be read but may be too close to call.
 - **Or skip all of this** and click **Open this example** on any card to look at a real test first.
 
 ## Run a WSPR test
@@ -95,24 +96,6 @@ The app asks WSPR or RBN sources for spots of your callsign (or callsigns), and 
 ## Reference: what every part of the page shows
 
 <details>
-<summary><b>Compare two antennas: the first version of this guide, with a worked example</b></summary>
-
-### Compare two antennas
-
-Open **Compare antennas** in the menu. It shows three steps: load your spots, say how you switched, and read the result. What you load on **My spots** is already there, and the other way round. Name your antennas under *Name your antennas* if you like.
-
-**For your first test:** use the same transmitter, band and power. Run at least 8 to 12 transmissions, though 16 to 28 is better, switching between transmissions in A, B, B, A order (each antenna gets the same mix of earlier and later turns, so a steady change in the band cancels out). Note the start time, wait about five minutes after the last transmission, then load the spots. Repeat on another day before you trust the result. Shorter tests can be analysed, down to 4 transmissions, but may be inconclusive. More data narrows the uncertainty, and a long test also shows how changing band conditions affect the result. You can also switch after a set time, for example every 10 to 30 minutes (see *How do I run a long-block test?* below). The page tells you how small a difference your number of transmissions can reliably show.
-
-**Reading a result, for example.** In the real example test (a 40m loop against a 20m dipole, 12 transmissions on 20m), the summary says the dipole was stronger by **4.8 dB** (95% range 3.9 to 5.8 dB) at the 158 receivers compared (189 heard both antennas; the slider kept 160, and 158 of those heard both in the same pair), and it won all 6 rounds. Read it like this:
-
-- **How much:** the number and its range. Here the whole range is above zero, so the dipole really was stronger in this test. A range that crosses zero means too close to call.
-- **How many receivers:** 158 gives the number weight. A handful of receivers can mislead.
-- **How consistent:** the dipole won 6 of 6 rounds. An antenna that wins only some rounds points to changing conditions.
-- **What it covers:** this test and the paths it sampled (here toward N, NE, E and NW). It does not mean the dipole is better in every direction or in every condition. Check the direction tab, and repeat the test on another day.
-
-</details>
-
-<details>
 <summary><b>Recommended WSPR setup, step by step</b></summary>
 
 ### Recommended WSPR setup
@@ -144,7 +127,7 @@ For **After every transmission**, use an even number of transmissions: an odd on
 
 ### With RBN
 
-Call CQ with the first antenna on one frequency, then with the other antenna on a nearby frequency, back to back (a minute or two apart). Under **How to get them**, choose **Download a day** for a finished day (today too when live spots are available) or paste the spots from reversebeacon.net, then click **Load spots**. The two biggest frequency groups become A and B; change them with the dropdowns, then click **This matches what I did: show the result**. Skimmers report slightly different frequencies for the same signal, so spots closer than 0.5 kHz count as one (it looks closer if your two tests are nearer than that). RBN is compared by frequency only, because skimmers report a spot a minute or more after you send, which is too blurry to separate A and B by the clock.
+Call CQ with the first antenna on one frequency, then with the other antenna on a nearby frequency, back to back (a minute or two apart). Under **How to get them**, choose **Download a day** for a finished day (today too when live spots are available) or paste the spots from reversebeacon.net, then click **Load spots**. The two biggest frequency groups become A and B; change them with the dropdowns, then click **This matches what I did: show the result**. Skimmers report slightly different frequencies for the same signal, so the page splits spots 0.5 kHz or more apart, and looks down to 0.1 kHz if it finds one group. Use frequencies at least 0.5 kHz apart. RBN is compared by frequency only, because skimmers report a spot a minute or more after you send, which is too blurry to separate A and B by the clock.
 
 Send plenty of CQs on each side, at the same power and speed (or enter the power under **Power**).
 

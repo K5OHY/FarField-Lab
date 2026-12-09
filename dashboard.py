@@ -143,13 +143,13 @@ def tiles_html(bands, series, focus=(), units="mi"):
     return f'<div class="cd cd-tiles">{"".join(tiles)}</div>{key}'
 
 
-def strip_html(readings, est=None):
-    """The sun and the MUF in one strip, a number and a one-word reading each."""
+def strip_html(readings, est=None, units="mi"):
+    """The sun and the MUF in one strip, a number and a one-word reading each. The MUF says how far away it was measured."""
     chips = [(r["label"], r["value"], r["unit"], r["word"], TONE_CLASS[r["tone"]], "", r["help"]) for r in readings]
     if est:
         import ionosphere as iono
         top = iono.top_band(est["muf"][3000])
-        chips.append(("Est. MUF, 3,000 km", f"{est['muf'][3000]:.0f}", "MHz", "Model estimate", "tn",
+        chips.append(("Est. MUF, 3,000 km", f"{est['muf'][3000]:.0f}", "MHz", "Measured {:,.0f} {} away".format(est["nearest_km"] / (1.609344 if units == "mi" else 1.0), units), "tn",
                       f"NVIS ceiling {est['fof2']:.1f} MHz",
                       "The highest frequency expected to work over a 3,000 km path, estimated from the nearest ionosondes"
                       + (f" ({top} and below)" if top else "") + ". It is an estimate, not a limit on what WSPR shows is working: "
@@ -247,7 +247,7 @@ def grid_html(chance, counts, focus=(), clues=None):
            + ('<br><i style="box-shadow:inset 0 0 0 1px rgba(63,185,80,.75);margin-left:0"></i>hint: a DX box WSPR alone would show '
               f'green or amber, with no \U0001F4E1 behind it. Such boxes came good only {cond.WSPR_HINT_RATE} in tests, against about 3 in 4 '
               'with a \U0001F4E1. Hover over it for the WSPR figure.' if hinted else '') + '</div>')
-    return (f'<div class="cd"><p class="cd-h">Where you would be heard</p><p class="cd-sub">Share of receivers in each region that '
+    return (f'<div class="cd"><p class="cd-h">Est. reach from nearby WSPR</p><p class="cd-sub">Share of receivers in each region that '
             f'would hear you</p><div class="cd-gridwrap"><table class="cd-grid"><tr><th>Region</th>{head}</tr>{rows}</table></div>{key}</div>')
 
 

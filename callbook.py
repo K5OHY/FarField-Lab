@@ -5,7 +5,7 @@ Two kinds of answer come from HamQTH.com's public data service (data provided by
   'area'  the call's own region, from HamQTH's DXCC tables: Kinki or Kanto, not just 'Japan'; a state of Brazil or Australia; an oblast of Russia. It needs no
           account. It is a region's centre, so it is a rough place, a good deal better than the centre of a country.
   'home'  the station's own home position from the HamQTH callbook, when the person running the app has put a HamQTH API key in the app's settings (the secret is
-          called HAMQTH_API_KEY). It is only ever shown as the centre of its 4 character grid square, like every other station's home. Without the key nothing here
+          called HAMQTH_API_KEY). It is only ever shown as the centre of its 4 character grid square, like every other station's home (or of its 8 character square, about 1/4 by 1/2 mile, when it is inside the 6 character grid the log gives). Without the key nothing here
           changes except that this is skipped.
 
 The key is sent in a header to HamQTH and nowhere else: never in an address, a message, a log line or a saved file. A portable callsign (EA8/DF4UE, W1AW/P) is placed by

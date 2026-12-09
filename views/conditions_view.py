@@ -199,7 +199,7 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
                           badge, badge_tone, badge_help))
     st.caption(":material/info: An estimate from the WSPR stations near you, restated for your power and mode. A band with no reports is not necessarily closed.")
     tiles_slot = st.container()  # the tiles and the table are drawn once the band buttons by the map have been read
-    strip = dash.strip_html(sw.readings(data), est)
+    strip = dash.strip_html(sw.readings(data), est, units)
     if strip:                    # NOAA and the MUF service both out of reach: nothing to show (an empty box would stop the whole page)
         st.html(strip)
 

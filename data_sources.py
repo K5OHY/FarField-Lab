@@ -15,7 +15,7 @@ import disk_cache
 import example_data
 import frozen_data
 from conditions import fetch_nearby
-from log_check import LISTENING_SLOT, _NORTH_AMERICA, finish_place, listening_day, listening_from_zip, listening_rows, listening_table
+from log_check import HOME_POINT_SOURCES, LISTENING_SLOT, _NORTH_AMERICA, finish_place, home_in_grid, listening_day, listening_from_zip, listening_rows, listening_table
 from wspr_data import HEADERS
 from rbn_data import add_callbook_places, country_location, get_band, load_skimmers, lookup_callsign_location, maidenhead_to_latlon, refresh_skimmer_cache
 from wspr_data import clean_callsign, fetch_listening, fetch_wspr_spots, grid_from_spots, latest_tx_grid
@@ -87,7 +87,7 @@ def _download_rbn_day(date, callsign):
     if kept is not None:
         return _tidy_day(kept)
     raw = rbn_day_zip(date)
-    listen = None if disk_cache.has_frame("rbnlisten", date) else []
+    listen = None if disk_cache.has_frame(LISTEN_CACHE, date) else []
 
     with zipfile.ZipFile(BytesIO(raw)) as z:
         name = next((n for n in z.namelist() if n.endswith(".csv")), None)
@@ -100,7 +100,7 @@ def _download_rbn_day(date, callsign):
                 if listen is not None:
                     listen.append(listening_rows(c))
     if listen is not None:
-        disk_cache.put_frame("rbnlisten", date, listening_table(listen))
+        disk_cache.put_frame(LISTEN_CACHE, date, listening_table(listen))
 
     df = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
     return _tidy_day(df)
@@ -345,16 +345,19 @@ def load_rbn_listening(days, start, end):
     return whole[keep].reset_index(drop=True)[["band", "slot", "b"]]
 
 
+LISTEN_CACHE = "rbnlisten-rx"   # each receiver kept apart (W1AW-1 and W1AW-2 are two); the older "rbnlisten" files counted stations and are not read
+
+
 def listening_for_day(date):
-    """Which skimmers were listening on one day (YYYYMMDD), as (band, slot, base callsign): from the disk cache, where reading your spots for that day put it, or else
-    read from the day's file now and kept."""
-    hit = disk_cache.get_frame("rbnlisten", date)
+    """Which skimmers were listening on one day (YYYYMMDD), as (band, slot, receiver callsign): from the disk cache, where reading your spots for that day put it, or else
+    from the collector's copy of the day, or read from the day's file now, and kept."""
+    hit = disk_cache.get_frame(LISTEN_CACHE, date)
     if hit:
         table = hit[0]
         table["slot"] = pd.to_datetime(table["slot"])
         return table
     import live_rbn
-    text = live_rbn.archived("listening", date)              # the collector's copy, when it keeps the day: no 20 to 60 MB download
+    text = live_rbn.archived("receivers", date)              # the collector's copy, when it keeps the day: no 20 to 60 MB download
     table = None
     if text is not None:
         try:
@@ -364,7 +367,7 @@ def listening_for_day(date):
             table = None
     if table is None:
         table = listening_day(rbn_day_zip(date))
-    disk_cache.put_frame("rbnlisten", date, table)
+    disk_cache.put_frame(LISTEN_CACHE, date, table)
     return table
 
 
@@ -572,7 +575,8 @@ def _place_without_lookup(call, state, country, dx_places=None):
 
 
 def _place_from_log_grid(call, state, country, grids):
-    """A contact placed from the grid square the log itself gives (the centre of its 4 character square, so a street is never drawn), or None."""
+    """A contact placed from the grid square the log itself gives, as the centre of that square (4, 6 or 8 characters, as given: a 6 character square is
+    about 3 by 4 miles, an 8 character one about 1/4 by 1/2 mile), or None."""
     from rbn_data import maidenhead_to_latlon
     grid = str((grids or {}).get(call, "")).strip()
     if len(grid) < 4:
@@ -583,7 +587,7 @@ def _place_from_log_grid(call, state, country, grids):
                 lat, lon = maidenhead_to_latlon(grid[:size])
             except ValueError:
                 continue
-            return finish_place((lat, lon, grid[:size], "grid square in the log"), state, country)
+            return {"lat": lat, "lon": lon, "source": "grid square in the log", "level": "grid", "grid": grid[:4].upper() + grid[4:6].lower() + grid[6:size]}
     return None
 
 
@@ -604,7 +608,7 @@ def _place_from_reference(call, ref_grids):
 
 def load_contact_places(rows, skimmers, progress=None, workers=6, grids=None, dx_places=None, ref_grids=None):
     """Where each station in a log was, as a table indexed by call (lat, lon, level, source, grid). `rows` is a list of
-    (call, state, country). Exact answers are shown at the centre of the 4 character grid square, a miss falls back to the centre of
+    (call, state, country). Exact answers are shown at the centre of the 4 character grid square (a logged 6 character grid is narrowed to its home's 8 character square when the home is inside it: see home_in_grid), a miss falls back to the centre of
     the state in the log, and a call that cannot be placed at all is left out. Stations the log puts outside North America are placed at
     the centre of their country without a lookup. `grids` maps a call to the grid square the log gives it: such a contact is placed from that, with no
     lookup at all. `dx_places` is callbook.load_places' answer for the stations outside North America (a station in it is placed from it even when the log gives no
@@ -615,6 +619,16 @@ def load_contact_places(rows, skimmers, progress=None, workers=6, grids=None, dx
         futures = {}
         for call, state, country in rows:
             from_log = _place_from_log_grid(call, state, country, grids) or _place_from_reference(call, ref_grids)
+            if from_log and len(from_log["grid"]) == 6 and "/" not in call:     # a 6 character grid (3 by 4 miles): its home, when inside it, narrows it to 1/4 mile
+                known = (dx_places or {}).get(call)
+                if known and known["source"] == "home":
+                    out[call] = home_in_grid(known["lat"], known["lon"], from_log["grid"]) or from_log
+                    done += 1
+                    continue
+                if country in _NORTH_AMERICA and call not in (dx_places or {}):
+                    out[call] = from_log                                       # kept as it is when the lookup fails or the home is elsewhere
+                    futures[pool.submit(_found, call, skimmers)] = (call, state, country, from_log["grid"])
+                    continue
             if from_log:
                 out[call] = from_log
                 done += 1
@@ -628,7 +642,18 @@ def load_contact_places(rows, skimmers, progress=None, workers=6, grids=None, dx
         if progress and done:
             progress(done, len(rows))
         for future in as_completed(futures):
-            call, state, country = futures[future]
+            call, state, country, *logged = futures[future]
+            if logged:
+                try:
+                    found = future.result()
+                except Exception:
+                    found = None
+                if found is not None and str(found[3]).startswith(HOME_POINT_SOURCES):
+                    out[call] = home_in_grid(found[0], found[1], logged[0]) or out[call]
+                done += 1
+                if progress:
+                    progress(done, len(rows))
+                continue
             try:
                 placed = finish_place(future.result(), state, country)
             except Exception:

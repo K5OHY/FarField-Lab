@@ -310,6 +310,8 @@ _PAGE = r"""<!DOCTYPE html>
 const D = window.REPLAY;
 document.getElementById("ant").value = D.antenna || "";
 const TILE = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/";
+const HILL = "https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade_Dark/MapServer/tile/";    // the shape of the land, close in
+const LABELS = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/"; // town names, close in
 const SHAPES = { tall: [1080, 1920], square: [1080, 1080], wide: [1920, 1080] };
 let INTRO = 2.8, OUTRO = 5;                // seconds of title card before the day plays, and of closing card after (shorter for a short video)
 const DX_KM = 4000;                        // a skimmer this far away is DX
@@ -373,7 +375,7 @@ const placeLine = () => { const w = document.getElementById("where"); return (w 
 // The other kind's running count goes in the corner too: skimmers heard so far in the contacts video, contacts so far in the RBN video.
 // No CW in the log means no RBN at all (the RBN hears CW): pick.py then sends no spots, and the RBN choices are hidden.
 const HAS_RBN = D.spots.length > 0, MODES = (D.modes || ["CW"]).join(" / ");
-const base = c => c.split("-")[0].toUpperCase();          // one station with several receivers (W1AW-1, W1AW-2) counts once, as the app's pages do
+const base = c => c.toUpperCase();          // every receiver counts: W1AW-1 and W1AW-2 are two, each with its own reports, as the app's pages count them
 const SKIM_FIRST = Object.values(D.spots.reduce((o, [m, c]) => (base(c) in o ? o : { ...o, [base(c)]: m }), {})).sort((a, b) => a - b);
 const QSO_MIN = D.qsos.map(q => q[0]).sort((a, b) => a - b);
 const upTo = (list, m) => { let lo = 0, hi = list.length; while (lo < hi) { const k = (lo + hi) >> 1; if (list[k] <= m) lo = k + 1; else hi = k; } return lo; };   // how many of a sorted list are <= m
@@ -432,11 +434,12 @@ function scr(lat, lng, lim) {
 function fit(pts) {                                   // the camera that shows these places inside the safe box
   let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
   for (const [la, lo] of pts) { const [x, y] = world(la, lo, 0); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-  const z = Math.max(zMin(), Math.min(5.2, Math.log2(Math.min(box.w / Math.max(x1 - x0, 1e-3), box.h / Math.max(y1 - y0, 1e-3)))));
+  const z = Math.max(zMin(), Math.min(ZMAX, Math.log2(Math.min(box.w / Math.max(x1 - x0, 1e-3), box.h / Math.max(y1 - y0, 1e-3)))));
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
   const lng = cx / 256 * 360 - 180, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * cy / 256))) / rad;
   return { lat, lng, z };
 }
+const ZMAX = 11, ZTILE = 13;      // the closest the camera comes (about 40 miles across a tall video: a 2m activation fills it) and the finest tiles
 const zMin = () => Math.log2(Math.max(W, H * (W < H ? 0.66 : 1)) / 256) + 0.02;   // never so far out that the world is narrower than the picture (a tall one may show
                                                                                  // a little past the poles, hidden under the titles and the dark bottom)
 function clampCam(c) {                                                // and never past the top or bottom of the world: in a tall video never inside the
@@ -448,32 +451,46 @@ function clampCam(c) {                                                // and nev
 const tiles = new Map();
 let loading = [];                           // the tiles the last frame wanted that had not arrived yet
 const TILE_LOOK = "brightness(1.18) contrast(1.08)";
-function bake(img) {                        // a tile brightened once, when it arrives, so a frame does not filter the whole map again
+function bake(img, look) {                  // a tile brightened once, when it arrives, so a frame does not filter the whole map again
+  if (!look) return img;
   try {
     const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
-    const g = c.getContext("2d"); g.filter = TILE_LOOK; g.drawImage(img, 0, 0);
+    const g = c.getContext("2d"); g.filter = look; g.drawImage(img, 0, 0);
     return c;
   } catch (e) { return img; }
 }
-function tile(z, x, y) {
+function tile(z, x, y, src = TILE, look = TILE_LOOK) {
   const n = 2 ** z, k = `${z}/${y}/${((x % n) + n) % n}`;
-  let t = tiles.get(k);
-  if (!t) { t = new Image(); t.crossOrigin = "anonymous"; t.onload = wake; t.src = TILE + k; tiles.set(k, t); }
+  let t = tiles.get(src + k);
+  if (!t) { t = new Image(); t.crossOrigin = "anonymous"; t.onload = wake; t.src = src + k; tiles.set(src + k, t); }
   if (!t.complete) loading.push(t);
   if (!(t.complete && t.naturalWidth)) return null;
-  if (!t.baked) t.baked = bake(t);
+  if (!t.baked) t.baked = bake(t, look);
   return t.baked;
 }
-function drawTiles() {
-  loading = [];
-  for (const zt of [Math.max(1, Math.round(cam.z) - 2), Math.max(1, Math.min(6, Math.round(cam.z)))]) {     // a coarse layer first, so nothing is ever blank
+function drawLayer(src, look, levels, alpha = 1, op = "source-over") {
+  ctx.save(); ctx.globalAlpha = alpha; ctx.globalCompositeOperation = op;
+  for (const zt of levels) {
     const scale = 2 ** (cam.z - zt), size = 256 * scale, c = world(cam.lat, cam.lng, zt).map(v => v * scale), n = 2 ** zt;
     const ox = box.cx - c[0], oy = box.cy - c[1];
     for (let ty = Math.max(0, Math.floor(-oy / size)); ty <= Math.min(n - 1, Math.floor((H - oy) / size)); ty++)
       for (let tx = Math.floor(-ox / size); tx <= Math.floor((W - ox) / size); tx++) {
-        const img = tile(zt, tx, ty);
+        const img = tile(zt, tx, ty, src, look);
         if (img) ctx.drawImage(img, Math.floor(ox + tx * size), Math.floor(oy + ty * size), Math.ceil(size) + 1, Math.ceil(size) + 1);
       }
+  }
+  ctx.restore();
+}
+const HILL_LOOK = "contrast(2.2) brightness(1.25) sepia(1) hue-rotate(170deg) saturate(1.6)", LABEL_LOOK = "brightness(2.2) contrast(1.3)";
+const CLOSE_FROM = 6.5, CLOSE_FULL = 8;     // zoom at which the land's shape and the town names start to show, and are fully shown
+function drawTiles() {
+  loading = [];
+  const fine = Math.max(1, Math.min(ZTILE, Math.round(cam.z)));
+  drawLayer(TILE, TILE_LOOK, [Math.max(1, Math.round(cam.z) - 2), fine]);         // a coarse layer first, so nothing is ever blank
+  const close = Math.max(0, Math.min(1, (cam.z - CLOSE_FROM) / (CLOSE_FULL - CLOSE_FROM)));
+  if (close > 0) {                     // a log of nearby contacts (a 2m summit, a local net): hills and valleys, and which town is which
+    drawLayer(HILL, HILL_LOOK, [fine], 0.6 * close, "screen");      // flat land stays dark, slopes light up blue-grey
+    drawLayer(LABELS, LABEL_LOOK, [Math.max(1, fine - 1)], close);    // one level coarser: bigger, brighter town names
   }
 }
 function preload() { for (const z of [1, 2, 3]) { const n = 2 ** z; for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) tile(z, x, y); } }
@@ -693,7 +710,7 @@ function makePlan(AHEAD, STAY, SMOOTH) {
 }
 let plan = null;
 function frameOf(b, bx = box) {           // the camera that shows these bounds inside the frame bx (normally the map's frame)
-  const z = Math.max(zMin(), Math.min(5.2, Math.log2(Math.min(bx.w / Math.max(b[1] - b[0], 1e-3), bx.h / Math.max(b[3] - b[2], 1e-3)))));
+  const z = Math.max(zMin(), Math.min(ZMAX, Math.log2(Math.min(bx.w / Math.max(b[1] - b[0], 1e-3), bx.h / Math.max(b[3] - b[2], 1e-3)))));
   const s = 256 * 2 ** z, X = (b[0] + b[1]) / 2 / 256 * s + box.cx - bx.cx, Y = (b[2] + b[3]) / 2 / 256 * s + box.cy - bx.cy;
   return { lng: X / s * 360 - 180, lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * Y / s))) / rad, z };
 }

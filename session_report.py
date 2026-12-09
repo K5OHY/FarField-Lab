@@ -60,8 +60,8 @@ def region_of(call, loc=None):
 
 
 def _rx(call):
-    """A receiver as it is counted: its callsign without a -# suffix, so a station that runs several receivers counts once, as it does everywhere else on the site."""
-    return str(call).split("-")[0].upper()
+    """A receiver as it is counted: its whole callsign, so W1AW-1 and W1AW-2 are two receivers, each with its own reports."""
+    return str(call).upper()
 
 
 def _prepare(spots, locs, home):

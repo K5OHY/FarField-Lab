@@ -5,7 +5,7 @@
 This is where the working is.
 
 - **[Technical methodology](METHODOLOGY.md).** Every rule and number, how the program was checked (including tests where A and B are the same antenna), and what it does not establish.
-- **[How the comparison works](compare-antennas.md#compare-two-antennas) and the math, step by step.** Folded away in the Compare antennas section, under *How does the comparison work, step by step?*
+- **[How the comparison works](compare-antennas.md#how-the-comparison-works) and the math, step by step.** Folded away in the Compare antennas section, under *How does the comparison work, step by step?*
 - **[Checked against a published study](#checked-against-a-published-study).** How the results compare with published work.
 - **[Dale, N3HXZ](https://www.n3hxz.net/).** The long-test method this app's second mode follows.
 - **[Files](developer.md#files) and [Data sources and thanks](developer.md#data-sources-and-thanks).** What each file is for, and where the data comes from.

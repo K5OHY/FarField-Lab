@@ -17,7 +17,8 @@ Web addresses:
                                           for the Band conditions page's RBN clues (JSON; the same answer is kept for a minute)
     GET /archive/spots?call=K5OHY&date=2026-11-12   that callsign's spots on a finished day, from RBN's own daily file, as CSV with the file's
                                           columns (see rbn_archive.py; 404 when the day is not kept)
-    GET /archive/listening?date=2026-11-12  which skimmers were listening that day: band, 15-minute slot, callsign (CSV; 404 when not kept)
+    GET /archive/listening?date=2026-11-12  which skimmers were listening that day: band, 15-minute slot, callsign without -# (CSV; 404 when not kept)
+    GET /archive/receivers?date=2026-11-12  the same with each receiver kept apart: W1AW-1 and W1AW-2 are two (CSV; 404 when not kept or not made yet)
 If RBN_SERVICE_KEY is set, /spots, /recent and /archive/... need the same value in an X-Api-Key header.
 """
 import argparse
@@ -312,7 +313,7 @@ def make_handler(store, collector, key, limiter, archive=None, archiver=None):
             url = urlparse(self.path)
             if url.path == "/health":
                 return self.send(200, self.health())
-            if url.path not in ("/spots", "/recent", "/archive/spots", "/archive/listening"):
+            if url.path not in ("/spots", "/recent", "/archive/spots", "/archive/listening", "/archive/receivers"):
                 return self.send(404, {"error": "not found"})
             if key and self.headers.get("X-Api-Key", "") != key:
                 return self.send(401, {"error": "a key is needed"})
@@ -375,6 +376,8 @@ def make_handler(store, collector, key, limiter, archive=None, archiver=None):
                 return self.send(400, {"error": "date must look like 2026-11-22"})
             if path == "/archive/listening":
                 text = archive.listening_csv(day)
+            elif path == "/archive/receivers":
+                text = archive.receivers_csv(day)
             else:
                 call = (q.get("call", [""])[0]).strip().upper()
                 if not call or not CALL_RE.match(call) or len(call) > 14:

@@ -26,19 +26,19 @@ class OneDefinitionOfASkimmer(unittest.TestCase):
         return pd.DataFrame({"spotter": ["W3LPL", "W3LPL-2", "W3LPL-3", "DL1AAA", "DL1AAA-1", "K9XYZ"], "band": ["20m"] * 6, "snr": [10.0] * 6,
                              "time": [T("2026-11-21 20:30")] * 6})
 
-    def test_a_station_with_several_receivers_is_one_skimmer_on_the_log_page_and_in_the_card(self):
+    def test_each_receiver_is_a_skimmer_on_the_log_page_and_in_the_card(self):
         spots = self.spots()
-        self.assertEqual(spots["spotter"].nunique(), 6)                                   # the old count
-        self.assertEqual(lr.reporter_count(spots), 3)                                     # what the findings card and the card under the maps both say now
+        self.assertEqual(lr.reporter_count(spots), 6)                                     # W3LPL, W3LPL-2 and W3LPL-3 are three receivers, each with its own reports
+        self.assertEqual(lr.reporter_count(spots.assign(spotter=spots["spotter"].str.lower())), 6)   # however the callsign is written
 
     def test_the_session_report_counts_the_same_way(self):
         locs = {"W3LPL": (39.0, -77.0), "W3LPL-2": (39.0, -77.0), "W3LPL-3": (39.0, -77.0), "DL1AAA": (50.0, 8.0), "DL1AAA-1": (50.0, 8.0), "K9XYZ": (40.0, -88.0)}
         spots, home = self.spots(), (32.2, -101.5)
-        self.assertEqual(sr.band_scorecard(spots, locs, home).loc["20m", "Receivers"], 3)
-        self.assertIn("from **3 skimmers**", " ".join(sr.headline(spots, locs, home, noun="skimmer")))
+        self.assertEqual(sr.band_scorecard(spots, locs, home).loc["20m", "Receivers"], 6)
+        self.assertIn("from **6 skimmers**", " ".join(sr.headline(spots, locs, home, noun="skimmer")))
         table = sr.region_table(spots, locs, home)
-        self.assertEqual(int(table.loc["All bands", "Total"]), 3)
-        self.assertEqual(int(sr.country_table(spots)["Receivers"].sum()), 3)
+        self.assertEqual(int(table.loc["All bands", "Total"]), 6)
+        self.assertEqual(int(sr.country_table(spots)["Receivers"].sum()), 6)
 
     def test_the_summary_card_says_the_same_number_as_the_card_under_the_maps(self):
         import inspect
@@ -181,10 +181,10 @@ class AMapOfNobodyDoesNotBreakThePage(unittest.TestCase):
 
 
 class TheSkimmerCardCountsAsTheText(unittest.TestCase):
-    def test_a_station_with_several_receivers_is_one_skimmer_on_the_my_spots_card(self):
+    def test_each_receiver_is_a_skimmer_on_the_my_spots_card(self):
         from maps import compute_stats
         spots = pd.DataFrame({"spotter": ["W3LPL", "W3LPL-2", "DL1AAA-1", "K9XYZ"], "snr": [10.0] * 4})
-        self.assertEqual(compute_stats(spots, {}, (32.0, -97.0))["skimmers"], 3)
+        self.assertEqual(compute_stats(spots, {}, (32.0, -97.0))["skimmers"], 4)
 
 
 class BandConditionsSaysOneThingAboutDx(unittest.TestCase):

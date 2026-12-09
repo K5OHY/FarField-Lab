@@ -75,7 +75,7 @@ def skimmer_table(spots, locs, home):
             continue
         inv = Geodesic.WGS84.Inverse(home[0], home[1], float(place[0]), float(place[1]))
         bearing = inv["azi1"] % 360
-        rows.append({"spotter": spotter, "who": lc._base(spotter), "km": inv["s12"] / 1000, "bearing": bearing, "sector": lf.sector_of(bearing),
+        rows.append({"spotter": spotter, "who": lc._rx(spotter), "km": inv["s12"] / 1000, "bearing": bearing, "sector": lf.sector_of(bearing),
                      "continent": lf.continent_of_region(region_of(spotter, (float(place[0]), float(place[1]))))})
     return pd.DataFrame(rows, columns=cols)
 

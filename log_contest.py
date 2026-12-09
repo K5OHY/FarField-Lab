@@ -49,7 +49,7 @@ def has_run_marks(log):
 
 def run_table(log, spots=None, bin_min=BIN_MIN, half_min=SKIMMER_HALF_MIN):
     """One row per `bin_min` minutes from the first contact to the last: slot, run (contacts made calling CQ), sp (made hunting), and
-    skimmers (how many skimmers heard you within `half_min` minutes either side of the slot's start, a skimmer being its call without -#).
+    skimmers (how many skimmers heard you within `half_min` minutes either side of the slot's start, each receiver counted: W1AW-1 and W1AW-2 are two).
     `spots` should be this log's spots (log_reach.session_spots); with none the skimmers column is 0."""
     if not len(log):
         return pd.DataFrame(columns=["slot", "run", "sp", "skimmers"])
@@ -63,7 +63,7 @@ def run_table(log, spots=None, bin_min=BIN_MIN, half_min=SKIMMER_HALF_MIN):
     if spots is None or not len(spots):
         out["skimmers"] = 0
     else:
-        when, who = spots["time"], spots["spotter"].map(lc._base)
+        when, who = spots["time"], spots["spotter"].map(lc._rx)
         half = pd.Timedelta(minutes=half_min)
         out["skimmers"] = [int(who[(when >= s - half) & (when < s + half)].nunique()) for s in slots]
     return out
@@ -341,17 +341,17 @@ def sibling_classes(classes, mine):
 
 def _slots(spots):
     s = spots.dropna(subset=["snr"])
-    return s.assign(k=s["spotter"].map(lc._base), slot=s["time"].dt.floor(f"{BIN_MIN}min")).groupby(["band", "k", "slot"])["snr"].max()
+    return s.assign(k=s["spotter"].map(lc._rx), slot=s["time"].dt.floor(f"{BIN_MIN}min")).groupby(["band", "k", "slot"])["snr"].max()
 
 
 def station_stats(spots, mine):
-    """What RBN heard from one station in the contest's hours: skimmers (its call without -#), by continent of the skimmer, its CW speed, and how
+    """What RBN heard from one station in the contest's hours: skimmers (each receiver counted), by continent of the skimmer, its CW speed, and how
     much louder it was than you (`mine`: your spots) at the same skimmer, band and 5 minutes. `spots` has spotter, band, snr, time, speed and
     de_cont (the skimmer's continent; RBN's "NA" read by pandas as missing is North America)."""
     if spots is None or not len(spots):
         return {"skimmers": 0, "by_cont": {}, "wpm": None, "shared": 0, "louder": None}
     cont = spots["de_cont"].fillna("NA") if "de_cont" in spots else pd.Series("", index=spots.index)
-    k = spots["spotter"].map(lc._base)
+    k = spots["spotter"].map(lc._rx)
     by_cont = k.groupby(cont).nunique().to_dict()
     wpm = float(spots["speed"].median()) if "speed" in spots and spots["speed"].notna().any() else None
     shared, louder = 0, None

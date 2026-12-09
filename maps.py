@@ -552,7 +552,7 @@ def compute_stats(spots, skimmers, home):
                 best = (d, spotter)
     return {
         "spots": len(spots),
-        "skimmers": spots["spotter"].map(lambda c: str(c).split("-")[0].upper()).nunique(),   # one with several receivers (W1AW-1, W1AW-2) counts once, as the page's text does
+        "skimmers": spots["spotter"].map(lambda c: str(c).upper()).nunique(),   # every receiver counts: W1AW-1 and W1AW-2 are two, each with its own reports
         "max_km": best[0],
         "farthest": best[1],
         "max_snr": spots["snr"].max(),

@@ -310,7 +310,7 @@ def recent(minutes=60):
 def archived(kind, day, call=None):
     """CSV text from the collector's archive of finished days, or None when there is no collector, it does not keep that day, or it cannot be
     reached (the app then reads RBN's own daily file, as it always did). `kind` is 'spots' (one callsign's spots, with the daily file's columns) or
-    'listening' (band, slot, b: which skimmers were listening that day); `day` is YYYYMMDD."""
+    'receivers' (band, slot, b: which skimmers were listening that day, each receiver apart); `day` is YYYYMMDD."""
     url = base_url()
     if not url:
         return None

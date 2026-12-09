@@ -23,6 +23,7 @@ import disk_cache  # noqa: E402
 import conditions as cond  # noqa: E402
 import log_check as lc  # noqa: E402
 import log_check_html as lh  # noqa: E402
+import log_foundations as lf  # noqa: E402
 import dashboard as dash  # noqa: E402
 import example_data  # noqa: E402
 import ionosphere as iono  # noqa: E402
@@ -1246,7 +1247,7 @@ class LogCheck(unittest.TestCase):
         with zipfile.ZipFile(buffer, "w") as z:
             z.writestr("20261118.csv", csv)
         got = lc.listening_from_zip(buffer.getvalue(), pd.Timestamp("2026-11-18 20:00"), pd.Timestamp("2026-11-18 21:00"))
-        self.assertEqual(sorted(zip(got["band"], got["b"])), [("20m", "K1AAA"), ("40m", "K2BBB")])  # the -2 is dropped, a repeat counts once
+        self.assertEqual(sorted(zip(got["band"], got["b"])), [("20m", "K1AAA-2"), ("40m", "K2BBB")])  # each receiver as it is called; a repeat counts once
 
     # ---- setting the log beside spots and WSPR
     def scene(self, spotters=("K1AAA", "K2BBB", "K3CCC", "K5EEE"), wspr_calls=("K1AAA", "K2BBB", "K3CCC", "K4DDD"), obs=22.0):
@@ -1518,7 +1519,7 @@ class LogCheckReportsAndPlaces(unittest.TestCase):
         worked = lc.where_worked(self.log(), self.places())
         spots = pd.DataFrame({"spotter": ["K1AAA-2", "K1AAA", "K9ZZZ"], "band": "20m", "snr": 10, "time": pd.Timestamp("2026-11-18 20:05")})
         table = lc.region_table(worked, spots, {"K1AAA-2": (40.0, -75.0), "K9ZZZ": (40.0, -100.0)})
-        self.assertEqual(table.loc["US East"].to_dict(), {"contacts": 3, "stations": 2, "skimmers": 1})  # K1AAA twice is one skimmer
+        self.assertEqual(table.loc["US East"].to_dict(), {"contacts": 3, "stations": 2, "skimmers": 2})  # two receivers at K1AAA, each counted
         self.assertEqual(table.loc["US Central", "contacts"], 0)
         self.assertEqual(table.loc["US Central", "skimmers"], 1)
 
@@ -1736,8 +1737,8 @@ class LogCheckReportsAndPlaces(unittest.TestCase):
         locs = {"DL1AAA": (50.0, 8.0), "DL1AAA-2": (50.0, 8.0), "W5XX": (32.0, -101.0)}     # the last has no place, so it is not counted
         out = lc.add_rbn_far(grid, spots, locs, HOME)
         box = out[(out["band"] == "20m") & (out["slot"] == pd.Timestamp("2026-11-18 20:00"))].iloc[0]
-        self.assertEqual(int(box["rbn_far"]), 1)                                            # DL1AAA and its -2 are one skimmer; W5XX is near
-        self.assertEqual(int(out["rbn_far"].sum()), 1)
+        self.assertEqual(int(box["rbn_far"]), 2)                                            # DL1AAA and DL1AAA-2 are two receivers; W5XX is near
+        self.assertEqual(int(out["rbn_far"].sum()), 2)
         self.assertEqual(int(lc.add_rbn_far(grid, spots.iloc[0:0], locs, HOME)["rbn_far"].sum()), 0)
 
     def dx_table(self, rows):
@@ -2372,10 +2373,44 @@ class LogCheckReportsAndPlaces(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"RBN_CACHE_DIR": folder}), mock.patch.object(ds, "lookup_callsign_location", lookup):
             ds._RECENT.clear()
             table = ds.load_contact_places(rows, {}, workers=1, grids=grids)
-        self.assertEqual(sorted(asked), ["W2BBB", "W4CCC"])                                    # only the two without a usable grid were looked up
-        self.assertEqual((table.loc["W1AAA", "level"], table.loc["W1AAA", "source"], table.loc["W1AAA", "grid"]), ("grid", "grid square in the log", "FN31"))   # shown at the 4 character centre
+        self.assertEqual(sorted(asked), ["W1AAA", "W2BBB", "W4CCC"])                           # the two without a usable grid, and the 6 character one (is its home inside it?)
+        self.assertEqual((table.loc["W1AAA", "level"], table.loc["W1AAA", "source"], table.loc["W1AAA", "grid"]), ("grid", "grid square in the log", "FN31pr"))   # its own 6 character square
         self.assertEqual(table.loc["DL1AAA", "grid"], "JO62")                                  # a station abroad is placed from its grid too
-        self.assertAlmostEqual(table.loc["W1AAA", "lat"], 41.5)
+        self.assertAlmostEqual(table.loc["W1AAA", "lat"], 41.72917)
+        self.assertAlmostEqual(table.loc["W1AAA", "lon"], -72.70833)
+
+    def test_a_home_inside_the_logged_grid_narrows_it_to_a_quarter_mile_square(self):
+        homes = {"W1AAA": (41.7301234, -72.7012345, "FN31pr", "FCC (callook.info)"),       # at home, inside the FN31pr it gave
+                 "W2BBB": (40.95, -73.85, "FN30xx", "FCC (callook.info)"),                 # home elsewhere: it was out, so its logged square is kept
+                 "W3CCC": (41.72917, -72.70833, "FN31pr", "HamDB"),                         # an answer that is itself only a grid's centre: no narrower than the log
+                 "W5EEE": (41.7301234, -72.7012345, "FN31pr", "FCC (callook.info)")}       # logs only 4 characters: never narrowed
+        rows = [(c, "CT", "United States") for c in ("W1AAA", "W2BBB", "W3CCC", "W5EEE")] + [("G4DDD", "", "England")]
+        grids = {"W1AAA": "FN31PR", "W2BBB": "FN31pr", "W3CCC": "FN31pr", "W5EEE": "FN31", "G4DDD": "IO91wm"}
+        dx = {"G4DDD": {"lat": 51.5012, "lon": -0.1234, "source": "home", "where": "IO91wm"}}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"RBN_CACHE_DIR": folder}),                 mock.patch.object(ds, "lookup_callsign_location", lambda call, skimmers=None: homes.get(call)):
+            ds._RECENT.clear()
+            table = ds.load_contact_places(rows, {}, workers=1, grids=grids, dx_places=dx)
+        w1 = table.loc["W1AAA"]
+        self.assertEqual((w1["grid"], w1["source"]), ("FN31pr" + lc.grid8(41.7301234, -72.7012345)[6:], "grid square in the log, home inside it"))
+        self.assertEqual(lf.grid_point(w1["grid"]), (w1["lat"], w1["lon"]))                   # the centre of the 8 character square, never the home's own point
+        self.assertNotAlmostEqual(w1["lat"], 41.7301234, places=4)
+        self.assertEqual(table.loc["W2BBB", "grid"], "FN31pr")
+        self.assertEqual(table.loc["W3CCC", "grid"], "FN31pr")
+        self.assertEqual(table.loc["W5EEE", "grid"], "FN31")
+        self.assertEqual(len(table.loc["G4DDD", "grid"]), 8)                                   # a HamQTH home abroad, inside its logged square
+        self.assertTrue(lc.place_note("grid", w1["source"]).startswith("Logged grid, registered home"))
+        log = lc.parse_adif("<CALL:5>W1AAA <QSO_DATE:8>20261209 <TIME_ON:4>0212 <BAND:2>2m <MODE:2>FM <GRIDSQUARE:6>FN31pr <EOR>"
+                            "<CALL:5>W1AAA <QSO_DATE:8>20261209 <TIME_ON:4>0230 <BAND:2>2m <MODE:2>FM <GRIDSQUARE:6>FN31qr <EOR>")
+        placed = lc.contact_places(log, (41.0, -73.0), looked_up={"W1AAA": (w1["lat"], w1["lon"])})
+        self.assertEqual(placed["c_lat"].iloc[0], w1["lat"])                                   # the analysis uses the same ¼ mile square as the map
+        self.assertEqual((placed["c_lat"].iloc[1], placed["c_lon"].iloc[1]), lf.grid_point("FN31qr"))    # and not for a contact from another square
+
+    def test_grid8_round_trips_and_keeps_to_its_square(self):
+        from rbn_data import maidenhead_to_latlon
+        for g in ("DM79jq88", "FN31pr00", "QF56oc99", "IO91wm50", "AA00aa00", "RR99xx99"):
+            self.assertEqual(lc.grid8(*maidenhead_to_latlon(g)), g)
+        self.assertIsNone(lc.home_in_grid(41.73, -72.70, "FN31"))
+        self.assertIsNone(lc.home_in_grid(41.73, -72.70, "FN31qr"))
 
     def test_the_followers_diamond_is_drawn_above_the_blocks(self):
         rule = lh.CSS[lh.CSS.index(".lc-d{"):]

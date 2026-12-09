@@ -47,14 +47,14 @@ class TheLog(unittest.TestCase):
         self.assertIsNone(plain["run"].iloc[0])
 
     def test_the_run_chart_counts_run_and_sp_and_the_skimmers_around_each_bar(self):
-        heard = spots(("W3LPL-2", "20m", "19:01", 10), ("W3LPL-3", "20m", "19:03", 12),     # one skimmer under two suffixes
+        heard = spots(("W3LPL-2", "20m", "19:01", 10), ("W3LPL-3", "20m", "19:03", 12),     # two receivers at W3LPL
                       ("DL1SKM", "20m", "19:07", 5, "EU"), ("K9SKM", "20m", "19:19", 8))
         t = kc.run_table(self.log(), heard)
         self.assertEqual(list(t["slot"].dt.strftime("%H:%M")), ["19:00", "19:05", "19:10", "19:15"])
         self.assertEqual(list(t["run"]), [3, 1, 0, 1])
         self.assertEqual(list(t["sp"]), [0, 0, 2, 0])
-        # ±5 min: 19:00 → 18:55–19:05 (W3LPL); 19:05 → 19:00–19:10 (W3LPL, DL1SKM); 19:10 → DL1SKM; 19:15 → K9SKM
-        self.assertEqual(list(t["skimmers"]), [1, 2, 1, 1])
+        # ±5 min: 19:00 → 18:55–19:05 (W3LPL-2, -3); 19:05 → 19:00–19:10 (W3LPL-2, -3, DL1SKM); 19:10 → DL1SKM; 19:15 → K9SKM
+        self.assertEqual(list(t["skimmers"]), [2, 3, 1, 1])
         self.assertEqual(list(kc.run_table(self.log())["skimmers"]), [0, 0, 0, 0])
 
     def test_a_log_without_run_marks_keeps_its_best_10_minutes_and_calls_nothing_sp(self):

@@ -139,7 +139,7 @@ def _separate_by_frequency(spots, gap_khz):
     freqs = ", ".join(f"{f:.1f}" for f, _ in groups)
     if len(groups) < 2:
         st.warning(f"Found only {len(groups)} frequency group ({freqs or 'none'} kHz). Comparing needs spots on at "
-                   f"least two frequencies. Call CQ on a different frequency with each antenna, at least 0.1 kHz apart.")
+                   f"least two frequencies. Call CQ on a different frequency with each antenna, at least 0.5 kHz apart.")
         return None
 
     def option_label(i):
@@ -1503,8 +1503,9 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                 "A and B were sent within " + (f"{close_in_time:.0f} minute{'s' if round(close_in_time) != 1 else ''}"
                                                if close_in_time >= 1 else "a minute") +
                 " of each other, so they saw the same band conditions and the time of day is not a concern here.")
+        picked = verdict.setdefault("selection", [])   # how the receivers were chosen: folded under the summary, not warnings
         if listening_note and listening_note["kept"] < listening_note["total"]:
-            verdict["caveats"].append(
+            picked.append(
                 f"Only receivers that were on the band during both sides' transmissions are counted ({listening_note['kept']} "
                 f"of {listening_note['total']}): they decoded other stations in your transmission slots. Many WSPR receivers hop between bands and are on this band only in some time slots, "
                 "which would otherwise look like one side reaching more.")
@@ -1513,7 +1514,7 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
             cut = an["leave_out"]
             pair_note = (f" {an['strength']['n']} of those heard both in the same pair of neighbouring transmissions, which the strength comparison needs, "
                          f"so the strength figures rest on {an['strength']['n']}." if an["paired"] and an["strength"]["n"] < cut["kept"] else "")
-            verdict["caveats"].append(
+            picked.append(
                 f"The Receiver by receiver tab keeps {cut['kept']} of the {cut['total']} {noun}s that heard both: " + "; ".join(
                     ([f"at least {applied_min} reports on each antenna"] if applied_min > 1 else []) + ([leave_text] if leave_text else []))
                 + f".{pair_note} How many {noun}s heard each side is not changed.")
@@ -1530,12 +1531,12 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                 in_pair = " in the same pair" if an["paired"] else ""
                 extra = (f"the extra {noun}s had fewer than {applied_min} reports on at least one antenna, so they swing more" if applied_min > 1 and not leave_text
                          else f"the extra {noun}s are the ones those settings leave out")
-                verdict["caveats"].append(f"On all {so['n']} {noun}s that heard both{in_pair} it is {counting(so)}; {extra}.")
+                picked.append(f"On all {so['n']} {noun}s that heard both{in_pair} it is {counting(so)}; {extra}.")
                 other_row = (f"**Signal advantage, all {noun}s**", _lead_text(names, so["mean"]),
                              f"The same figure on all {so['n']} {noun}s that heard both{in_pair}, instead of the {sa['n']} the Receiver by "
                              f"receiver settings keep, which this summary uses. {extra[0].upper()}{extra[1:]}.")
             else:
-                verdict["caveats"].append(
+                picked.append(
                     f"On the {so['n']} {noun}s the slider keeps ({m_o} or more reports on each antenna) it is {counting(so)}. Turn on "
                     "\"Use these settings for the summary and the other tabs too\" on the Receiver by receiver tab to use it.")
                 other_row = (f"**Signal advantage, slider's {noun}s**", _lead_text(names, so["mean"]),

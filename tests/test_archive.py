@@ -65,14 +65,36 @@ class Building(unittest.TestCase):
         self.assertIsNone(self.arch.spots_csv("20261117", "N0TEST"))
         self.assertIsNone(self.arch.listening_csv("20261117"))
 
-    def test_the_listening_table_is_the_apps_own(self):
+    def test_the_receivers_table_is_the_apps_own(self):
         import log_check as lc
         raw = (Path(self.tmp.name) / f"{DAY}.zip").read_bytes()
         app = lc.listening_day(raw)
-        kept = pd.read_csv(io.StringIO(self.arch.listening_csv(DAY)))
+        kept = pd.read_csv(io.StringIO(self.arch.receivers_csv(DAY)))
         key = lambda d: sorted(zip(d["band"], pd.to_datetime(d["slot"]), d["b"]))
         self.assertEqual(key(kept), key(app))
-        self.assertEqual(set(kept["b"]), {"K1AAA", "K2BBB", "DL1CCC", "K4EEE"})            # the -2 is dropped; K3DDD had no band
+        self.assertEqual(set(kept["b"]), {"K1AAA-2", "K2BBB", "DL1CCC", "K4EEE"})          # each receiver as it is called; K3DDD had no band
+
+    def test_the_older_listening_table_still_counts_stations_for_apps_that_ask_for_it(self):
+        kept = pd.read_csv(io.StringIO(self.arch.listening_csv(DAY)))
+        self.assertEqual(set(kept["b"]), {"K1AAA", "K2BBB", "DL1CCC", "K4EEE"})            # the -2 is dropped, as before
+
+    def test_a_day_kept_before_the_receivers_table_gets_one_without_being_sorted_again(self):
+        import shutil
+        import sqlite3
+        db = sqlite3.connect(str(self.arch.folder / "index.db"))
+        db.execute("delete from receivers")
+        db.commit()
+        db.close()
+        self.assertFalse(self.arch.has_receivers(DAY))
+        before = (self.arch.folder / f"{DAY}.blk").stat().st_mtime_ns
+        archiver = ra.Archiver(self.arch, log=lambda *_: None)
+        zip_path = Path(self.tmp.name) / f"{DAY}.zip"
+        fake = lambda d, folder: Path(shutil.copy(zip_path, Path(folder) / "copy.zip"))  # noqa: E731
+        with mock.patch.object(ra, "wanted_days", return_value=[DAY]), mock.patch.object(ra, "download", side_effect=fake), mock.patch.object(ra, "BETWEEN_DAYS", 0):
+            self.assertEqual(archiver.run_once(), [])                                       # nothing new archived, only the table added
+        self.assertTrue(self.arch.has_receivers(DAY))
+        self.assertEqual((self.arch.folder / f"{DAY}.blk").stat().st_mtime_ns, before)       # the sorted spots were left alone
+        self.assertIn("K1AAA-2", self.arch.receivers_csv(DAY))
 
     def test_a_file_with_no_band_column_takes_the_band_from_the_frequency(self):
         arch = ra.Archive(Path(self.tmp.name) / "other")
@@ -165,6 +187,9 @@ class Serving(unittest.TestCase):
         code, ctype, body = self.get("/archive/listening?date=2026-11-18")
         self.assertEqual(code, 200)
         self.assertTrue(body.startswith("band,slot,b\n"))
+        code, ctype, body = self.get("/archive/receivers?date=2026-11-18")
+        self.assertEqual((code, ctype.split(";")[0]), (200, "text/csv"))
+        self.assertIn(",K1AAA-2\n", body)
 
     def test_a_day_not_kept_bad_input_and_no_key_get_plain_answers(self):
         self.assertEqual(self.get("/archive/spots?call=N0TEST&date=2026-11-17")[0], 404)
@@ -200,7 +225,7 @@ class TheAppUsesIt(unittest.TestCase):
         self.tmp.cleanup()
 
     def collector(self, kind, day, call=None):
-        return self.arch.listening_csv(day) if kind == "listening" else self.arch.spots_csv(day, call)
+        return self.arch.receivers_csv(day) if kind == "receivers" else self.arch.spots_csv(day, call)
 
     def test_the_same_tables_from_the_collector_as_from_rbns_file(self):
         import live_rbn

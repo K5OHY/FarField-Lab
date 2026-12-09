@@ -37,14 +37,14 @@ class TheCounts(unittest.TestCase):
         return log_of(rec("A1AAA", "1405"), rec("A1BBB", "1440"), rec("A1CCC", "1500", mode="SSB"), rec("B1AAA", "1210", band="40m"), rec("C1AAA", "1010", band="15m"))
 
     def listening(self):
-        return listening(("20m", "2026-11-18 14:00", "W1AW"), ("20m", "2026-11-18 14:15", "W1AW"), ("20m", "2026-11-18 14:30", "W1AW"),      # one skimmer, three slots: counted once
+        return listening(("20m", "2026-11-18 14:00", "W1AW-2"), ("20m", "2026-11-18 14:15", "W1AW-2"), ("20m", "2026-11-18 14:30", "W1AW-3"),  # one receiver, two slots: counted once
                          ("20m", "2026-11-18 14:00", "DL1AAA"), ("20m", "2026-11-18 14:00", "K9XYZ"),
                          ("20m", "2026-11-18 13:00", "N0OUT"), ("20m", "2026-11-18 16:00", "K1ABC"),                                          # active, but not in a half hour with a contact
                          ("40m", "2026-11-18 12:00", "VK6ANC"), ("40m", "2026-11-18 12:15", "W2ABC"),
                          ("15m", "2026-11-18 10:00", "W5DDD"), ("15m", "2026-11-18 10:15", "W0BBB"))
 
     def spots(self):
-        return spots(("W1AW-2", "20m", "2026-11-18 14:10"), ("W1AW-3", "20m", "2026-11-18 14:40"), ("DL1AAA", "20m", "2026-11-18 14:35"),     # W1AW twice, under two suffixes
+        return spots(("W1AW-2", "20m", "2026-11-18 14:10"), ("W1AW-3", "20m", "2026-11-18 14:40"), ("DL1AAA", "20m", "2026-11-18 14:35"),     # two receivers at W1AW
                      ("K1ABC", "20m", "2026-11-18 16:05"),                                                                                  # a spot outside the half hours
                      ("VK6ANC", "40m", "2026-11-18 12:20"))
 
@@ -58,7 +58,7 @@ class TheCounts(unittest.TestCase):
 
     def test_a_skimmer_is_counted_once_per_band_and_only_in_those_half_hours(self):
         r = self.rows()["20m"]
-        self.assertEqual((r["reporters"], r["active"]), (2, 3))                          # W1AW (two suffixes, two half hours) and DL1AAA; K9XYZ was active and did not report you
+        self.assertEqual((r["reporters"], r["active"]), (3, 4))                          # W1AW-2 and W1AW-3 (two receivers) and DL1AAA; K9XYZ was active and did not report you
         self.assertEqual(r["reports"], 3)                                                # three spots of you in the half hours (the one at 16:05 is outside them)
         self.assertEqual(r["spots_total"], 4)                                            # but the whole log's four spots of you on the band are kept for the first and last spot
         self.assertEqual((r["first_spot"], r["last_spot"]), (T("2026-11-18 14:10"), T("2026-11-18 16:05")))
@@ -67,7 +67,7 @@ class TheCounts(unittest.TestCase):
         r = self.rows()["20m"]
         self.assertEqual(sum(a for _, a in r["regions"].values()), r["active"])
         self.assertEqual(r["regions"]["Europe"], [1, 1])
-        self.assertEqual(r["regions"]["US East"], [1, 1])
+        self.assertEqual(r["regions"]["US East"], [2, 2])                               # W1AW's two receivers, each counted
         self.assertEqual(r["regions"]["US Central"], [0, 1])
         elsewhere = lr.reach_by_band(self.log(), self.spots(), self.listening().pipe(lambda d: pd.concat([d, listening(("20m", "2026-11-18 14:00", "ZZ9ZZZ"))])), LOCS, HOME)
         again = {r["band"]: r for r in elsewhere}["20m"]
@@ -104,11 +104,11 @@ class TheCounts(unittest.TestCase):
     def test_a_missing_day_leaves_only_its_own_half_hours_out(self):
         two = log_of(rec("A1AAA", "1405"), rec("A1BBB", "1405", date="20261119"))
         out = lr.reach_by_band(two, spots(("W1AW-2", "20m", "2026-11-18 14:10"), ("W1AW-2", "20m", "2026-11-19 14:10")),
-                               listening(("20m", "2026-11-18 14:00", "W1AW"), ("20m", "2026-11-19 14:00", "W1AW"), ("20m", "2026-11-19 14:00", "DL1AAA")), LOCS, HOME, missing={"20261119"})[0]
+                               listening(("20m", "2026-11-18 14:00", "W1AW-2"), ("20m", "2026-11-19 14:00", "W1AW-2"), ("20m", "2026-11-19 14:00", "DL1AAA")), LOCS, HOME, missing={"20261119"})[0]
         self.assertEqual((out["windows"], out["windows_all"], out["reporters"], out["active"], out["missing_days"]), (1, 2, 1, 1, ["20261119"]))
 
     def test_the_map_and_the_card_read_the_same_spots_over_the_same_half_hours(self):
-        """The skimmers on the map are the skimmers in the card: the same half hours, the same spots, and a skimmer with a -# suffix counted once."""
+        """The skimmers on the map are the skimmers in the card: the same half hours, the same spots, and each receiver counted (W1AW-2 and W1AW-3 are two)."""
         for band in ("20m", "40m", "15m"):
             inside, half_hours = lr.window_spots(self.log(), self.spots(), band)
             card = self.rows()[band]
@@ -117,7 +117,7 @@ class TheCounts(unittest.TestCase):
             self.assertEqual(half_hours, card["windows"], band)
         inside, _ = lr.window_spots(self.log(), self.spots(), "20m")
         self.assertEqual(inside["spotter"].nunique(), 3)                                  # W1AW-2, W1AW-3 and DL1AAA as written
-        self.assertEqual(lr.reporter_count(inside), 2)                                    # W1AW once, and DL1AAA
+        self.assertEqual(lr.reporter_count(inside), 3)                                    # W1AW-2, W1AW-3 and DL1AAA
         none, count = lr.window_spots(log_of(rec("A1AAA", "1405", mode="SSB")), self.spots(), "20m")
         self.assertEqual((len(none), count), (0, 0))                                      # a band with only phone contacts has no half hours
         empty, count = lr.window_spots(self.log(), None, "20m")
@@ -128,7 +128,7 @@ class TheCounts(unittest.TestCase):
         day = pd.concat([self.spots(), spots(("W6AAA", "20m", "2026-11-18 09:05"), ("W0BBB", "17m", "2026-11-18 13:55"))], ignore_index=True)
         kept = lr.session_spots(self.log(), day)
         self.assertEqual(sorted(kept["spotter"]), ["DL1AAA", "VK6ANC", "W1AW-2", "W1AW-3"])
-        self.assertEqual(lr.reporter_count(kept), 3)
+        self.assertEqual(lr.reporter_count(kept), 4)
         self.assertEqual(lc.bands_top_down(kept), ["20m", "40m"])                      # 2 bands, not the 17m warm-up
         self.assertTrue(lr.session_spots(self.log(), day.iloc[0:0]).empty)
         self.assertIsNone(lr.session_spots(self.log(), None))
@@ -148,7 +148,7 @@ class TheCard(unittest.TestCase):
     def rows(self):
         log = log_of(rec("A1AAA", "1405"), rec("A1BBB", "1440"), rec("B1AAA", "1210", band="40m"), rec("C1AAA", "1010", band="15m"))
         sp = spots(("W1AW-2", "20m", "2026-11-18 14:10"), ("DL1AAA", "20m", "2026-11-18 14:35"), ("VK6ANC", "40m", "2026-11-18 12:20"))
-        ls = listening(("20m", "2026-11-18 14:00", "W1AW"), ("20m", "2026-11-18 14:00", "DL1AAA"), ("20m", "2026-11-18 14:00", "K9XYZ"),
+        ls = listening(("20m", "2026-11-18 14:00", "W1AW-2"), ("20m", "2026-11-18 14:00", "DL1AAA"), ("20m", "2026-11-18 14:00", "K9XYZ"),
                        ("40m", "2026-11-18 12:00", "VK6ANC"), ("40m", "2026-11-18 12:00", "W2ABC"), ("15m", "2026-11-18 10:00", "W5DDD"))
         return lr.reach_by_band(log, sp, ls, LOCS, HOME)
 

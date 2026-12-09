@@ -1456,7 +1456,7 @@ class HelpPage(unittest.TestCase):
             self.assertIn(heading, text)
         self.assertEqual(len(at.get("image")), 2)  # the brand strip, and the README's picture of one pair of transmissions
         self.assertTrue(os.path.exists(os.path.join(HERE, "images", "two-transmissions.png")))
-        self.assertIn("For your first test", text)  # one recommended test, as a range and not a hard number
+        self.assertIn("at least 8 to 12 transmissions", text)  # one recommended test, as a range and not a hard number
         self.assertIn("16 to 28", text)
 
     def test_each_page_topic_opens_with_the_pages_own_guide(self):

@@ -187,8 +187,8 @@ class _Flow:
             self._lines(lines, MARGIN + 0.45, 9.5)
             self.y += 0.05
         self.y += 0.2
-        if v.get("caveats"):
-            self.bullets([c for c in v["caveats"]], 8.5)
+        if v.get("caveats") or v.get("selection"):
+            self.bullets(list(v.get("caveats", [])) + list(v.get("selection", [])), 8.5)
 
     def metrics(self, items):
         self.ensure(0.9)

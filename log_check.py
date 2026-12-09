@@ -42,7 +42,13 @@ _FIELD = re.compile(rb"<([A-Za-z0-9_]+):(\d+)(?::[A-Za-z0-9_]+)?>")
 
 
 def _base(call):
+    """A skimmer's station: its callsign without a -# suffix. Used to find where it is and to match it with a WSPR receiver of the same call, not to count."""
     return str(call).split("-")[0].upper()
+
+
+def _rx(call):
+    """A receiver as it is counted: its whole callsign, so W1AW-1 and W1AW-2 are two receivers, each with its own reports."""
+    return str(call).strip().upper()
 
 
 def _rank(band):
@@ -814,6 +820,30 @@ def snap_to_grid4(lat, lon):
     return (*maidenhead_to_latlon(grid), grid)
 
 
+HOME_POINT_SOURCES = ("FCC", "RBN skimmer list")    # lookup answers that give a station's own point, not only the centre of a grid square
+
+
+def grid8(lat, lon):
+    """The 8 character grid square (like DM79jq88, about 1/4 by 1/2 mile) a point is in."""
+    from conditions import latlon_to_maidenhead
+    lon_e, lat_n = (lon + 180.0) % 360.0, min(max(lat + 90.0, 0.0), 179.999999)
+    return latlon_to_maidenhead(lat, lon) + str(min(9, int(lon_e % (1 / 12) * 120))) + str(min(9, int(lat_n % (1 / 24) * 240)))
+
+
+def home_in_grid(lat, lon, logged):
+    """Where to show a station whose registered home (lat, lon) is inside the 6 character grid square the log gives for it, so it was most likely
+    at home: the centre of the home's 8 character square, as {'lat', 'lon', 'source', 'level', 'grid'}; None when the home is elsewhere (it was
+    mobile or portable) or the log gives less than 6 characters. A home is never shown more exactly than that square, so no address can be read from it."""
+    logged = str(logged or "").strip()
+    if len(logged) < 6 or lat is None or lon is None:
+        return None
+    g = grid8(float(lat), float(lon))
+    if g[:6].upper() != logged[:6].upper():
+        return None
+    lat, lon = maidenhead_to_latlon(g)
+    return {"lat": lat, "lon": lon, "source": "grid square in the log, home inside it", "level": "grid", "grid": g}
+
+
 def finish_place(found, state="", country=""):
     """Turns a lookup result (lat, lon, grid, source) into where to show a contact: {'lat', 'lon', 'source', 'level'} or None.
     level is 'grid' (the centre of its 4 character grid square, from an exact lookup), 'state' (the state's centre, used when the
@@ -833,6 +863,8 @@ def finish_place(found, state="", country=""):
 def place_note(level, source):
     """How a contact's place was found, in words for the map popup."""
     if level == "grid":
+        if str(source).startswith("grid square in the log, home"):
+            return "Logged grid, registered home inside it: the centre of a ¼ × ½ mile square, never the address"
         if str(source).startswith("grid square in the log"):
             return "Logged grid: the centre of its grid square"
         return f"Registered home location ({source}); where it operated is not confirmed. Shown as the centre of its grid square"
@@ -862,7 +894,7 @@ def region_table(worked, spots, locs):
     c = worked.assign(region=[region_of(call, (la, lo)) for call, la, lo in zip(worked["call"], worked["lat"], worked["lon"])])
     k = spots.assign(region=spots["spotter"].map(lambda x: region.get(_base(x)))).dropna(subset=["region"])
     out = pd.DataFrame({"contacts": c.groupby("region").size(), "stations": c.groupby("region")["call"].nunique(),
-                        "skimmers": k.groupby("region")["spotter"].apply(lambda x: x.map(_base).nunique())}).fillna(0).astype(int)
+                        "skimmers": k.groupby("region")["spotter"].apply(lambda x: x.map(_rx).nunique())}).fillna(0).astype(int)
     return out.loc[[r for r in REGION_ORDER if r in out.index]]
 
 
@@ -879,7 +911,7 @@ def contact_region(call, state=""):
 # ------------------------------------------------------------------------------------------- the skimmers that were listening
 
 def listening_from_zip(raw, start, end):
-    """Every skimmer that spotted anyone between two times, as a table (band, slot of 15 minutes, base callsign). A skimmer that
+    """Every skimmer that spotted anyone between two times, as a table (band, slot of 15 minutes, receiver callsign). A skimmer that
     spotted somebody in a slot was on the air and listening on that band then, whether or not it heard you."""
     seen = set()
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -892,7 +924,7 @@ def listening_from_zip(raw, start, end):
                 when = pd.to_datetime(chunk["date"])
                 keep = (when >= start) & (when <= end)
                 chunk, when = chunk[keep], when[keep]
-                seen.update(zip(chunk["band"], when.dt.floor("15min"), chunk["callsign"].map(_base)))
+                seen.update(zip(chunk["band"], when.dt.floor("15min"), chunk["callsign"].map(_rx)))
     return pd.DataFrame(list(seen), columns=["band", "slot", "b"])
 
 
@@ -900,7 +932,7 @@ LISTENING_SLOT = "15min"
 
 
 def listening_rows(chunk):
-    """The (band, slot of 15 minutes, skimmer callsign as sent) of one piece of an RBN day file, each once. The callsign is cut to its base later, on the much shorter
+    """The (band, slot of 15 minutes, skimmer callsign as sent) of one piece of an RBN day file, each once. The callsign is tidied later, on the much shorter
     table that is left (listening_table)."""
     if "callsign" not in chunk or "date" not in chunk:
         return pd.DataFrame(columns=["band", "slot", "b"])
@@ -913,16 +945,16 @@ def listening_rows(chunk):
 
 
 def listening_table(parts):
-    """The skimmers that spotted anyone, from the pieces listening_rows made: (band, slot, base callsign), each once."""
+    """The skimmers that spotted anyone, from the pieces listening_rows made: (band, slot, receiver callsign), each once. W1AW-1 and W1AW-2 are two receivers."""
     if not parts:
         return pd.DataFrame({"band": pd.Series(dtype=object), "slot": pd.Series(dtype="datetime64[ns]"), "b": pd.Series(dtype=object)})
     d = pd.concat(parts, ignore_index=True).drop_duplicates()
-    bases = {call: _base(call) for call in pd.unique(d["b"])}       # a few hundred skimmers, not millions of rows
-    return d.assign(b=d["b"].map(bases)).drop_duplicates().reset_index(drop=True)
+    calls = {call: _rx(call) for call in pd.unique(d["b"])}         # a few hundred skimmers, not millions of rows
+    return d.assign(b=d["b"].map(calls)).drop_duplicates().reset_index(drop=True)
 
 
 def listening_day(raw):
-    """Every skimmer that spotted anyone on one day (the day's RBN file, as bytes), as a table (band, slot of 15 minutes, base callsign): the whole day, read once,
+    """Every skimmer that spotted anyone on one day (the day's RBN file, as bytes), as a table (band, slot of 15 minutes, receiver callsign): the whole day, read once,
     so any stretch of it can be cut out afterwards without reading the file again (data_sources.load_rbn_listening). A skimmer that spotted somebody in a slot was on
     the air and listening on that band then, whether or not it heard you."""
     parts = []
@@ -989,16 +1021,16 @@ def compare(log, spots, wspr_for, listening, locs, home, power_w, mode="CW", ant
     region_of_base = {}
     for call, place in locs.items():
         region_of_base.setdefault(_base(call), region_of(_base(call), place))
-    spots = spots.assign(b=spots["spotter"].map(_base))
+    spots = spots.assign(b=spots["spotter"].map(_base), k=spots["spotter"].map(_rx))     # b: the station, to match a WSPR receiver; k: the receiver, to count
     spots = spots.assign(region=spots["b"].map(region_of_base))
-    listening = None if listening is None or listening.empty else listening.assign(region=listening["b"].map(region_of_base)).dropna(subset=["region"])
+    listening = None if listening is None or listening.empty else listening.assign(region=listening["b"].map(lambda c: region_of_base.get(_base(c)))).dropna(subset=["region"])
     cells, matches, spotted_by_band, no_picture = [], [], {}, set()
     power_by_band = {}       # the power each band was worked out for (it differs by band only when the log has a PowerPlan)
     on_sets, spot_sets = {}, {}     # the distinct skimmers on the band, and that spotted you, for each band and region
     for band, first, last, _ in stretches(own):
         t0, t1 = first - pd.Timedelta(minutes=WINDOW_PAD_MIN), last + pd.Timedelta(minutes=WINDOW_PAD_MIN)
         g = spots[(spots["band"] == band) & (spots["time"] >= t0) & (spots["time"] <= t1)]
-        spotted_by_band.setdefault(band, set()).update(g["b"])
+        spotted_by_band.setdefault(band, set()).update(g["k"])
         mid = t0 + (t1 - t0) / 2
         wspr = wspr_for(mid - timedelta(minutes=LOOKBACK_MIN), mid)
         power_then = lf.power_at(power_w, mid)               # a power that changed during the log is the power at the middle of this stretch
@@ -1020,8 +1052,8 @@ def compare(log, spots, wspr_for, listening, locs, home, power_w, mode="CW", ant
         for region, grp in lst.groupby("region"):
             on_sets.setdefault((band, region), set()).update(grp["b"])
         for region, grp in g.groupby("region"):
-            spot_sets.setdefault((band, region), set()).update(grp["b"])
-        n_listen, n_spot = lst.groupby("region")["b"].nunique(), g.groupby("region")["b"].nunique()
+            spot_sets.setdefault((band, region), set()).update(grp["k"])
+        n_listen, n_spot = lst.groupby("region")["b"].nunique(), g.groupby("region")["k"].nunique()
         for region in n_listen.index:
             chance, n_rx = res["chance"].loc[band].get(region, np.nan), int(res["regions_n"].loc[band].get(region, 0))
             nl = int(n_listen[region])
@@ -1396,6 +1428,9 @@ def contact_places(log, home, ref_places=None, looked_up=None):
     for key in set(keys):
         call, state, grid, cont, country, pota_cell, sota_cell, logged = key
         point, source = lf.grid_point(grid), "grid"
+        near = looked_up.get(call) if looked_up and point is not None and len(str(grid).strip()) == 6 else None
+        if near is not None and max(abs(near[0] - point[0]), abs(near[1] - point[1])) > 1e-6 and home_in_grid(near[0], near[1], grid):
+            point = near             # the map put this station at its home inside this logged grid: the same ¼ mile square here
         if point is None and logged is not None:
             point, source = logged, "coords"
         if point is None and ref_places:
@@ -1466,7 +1501,7 @@ def add_rbn_far(grid, spots, locs, home):
     for spotter in spots["spotter"].unique():
         place = locate_skimmer(spotter, locs)
         if place and Geodesic.WGS84.Inverse(home[0], home[1], float(place[0]), float(place[1]))["s12"] / 1000 >= DX_KM:
-            far[spotter] = _base(spotter)
+            far[spotter] = _rx(spotter)
     s = spots[spots["spotter"].isin(far)]
     if s.empty:
         return grid

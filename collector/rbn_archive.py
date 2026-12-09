@@ -4,7 +4,8 @@ so FarField Lab can ask for one callsign's spots on one day (a few kilobytes) in
 For each day it keeps:
   * every spot of the day, sorted by the callsign that was spotted (the file's own lines, unchanged), in one file of small compressed pieces, one piece for
     each callsign, with an index of where each piece is;
-  * which skimmers were listening: every (band, 15-minute slot, skimmer callsign without its -# suffix) that spotted anyone, the table the Log page uses.
+  * which skimmers were listening: every (band, 15-minute slot, skimmer callsign without its -# suffix) that spotted anyone (the older table, kept for apps that
+    still ask for it), and the same with each receiver kept apart (W1AW-1 and W1AW-2 are two), the table the Log page now uses.
 
 It keeps KEEP_DAYS days and, the first time it runs, fills in the last BACKFILL_DAYS days (RBN keeps its daily files for years). Days it cannot get yet
 (RBN has not published them) are tried again later. Python's own library only: no extra packages.
@@ -50,6 +51,11 @@ def band_of(freq):
     return "unknown"
 
 
+def receiver_call(call):
+    """A skimmer's whole callsign: W1AW-1 and W1AW-2 are two receivers, each with its own reports."""
+    return str(call).strip().upper()
+
+
 def base_call(call):
     """A skimmer's callsign without its '-#' suffix, as the app's log_check._base makes it."""
     return str(call).split("-")[0].upper()
@@ -82,6 +88,7 @@ class Archive:
         db.execute("create table if not exists days (day text primary key, header text, spots integer, callsigns integer, bytes integer, made text)")
         db.execute("create table if not exists blocks (day text, dx text, offset integer, length integer, n integer, primary key (day, dx))")
         db.execute("create table if not exists listening (day text primary key, data blob)")
+        db.execute("create table if not exists receivers (day text primary key, data blob)")
         db.commit()
         db.close()
 
@@ -96,6 +103,13 @@ class Archive:
         db = self._db()
         try:
             return db.execute("select 1 from days where day = ?", (day,)).fetchone() is not None
+        finally:
+            db.close()
+
+    def has_receivers(self, day):
+        db = self._db()
+        try:
+            return db.execute("select 1 from receivers where day = ?", (day,)).fetchone() is not None
         finally:
             db.close()
 
@@ -124,7 +138,7 @@ class Archive:
                     i_dx, i_call, i_date = cols.index("dx"), cols.index("callsign") if "callsign" in cols else None, cols.index("date") if "date" in cols else None
                     i_band, i_freq = (cols.index("band") if "band" in cols else None), (cols.index("freq") if "freq" in cols else None)
                     outs = [open(work / f"{b}.txt", "w", encoding="utf-8", newline="") for b in range(BUCKETS)]
-                    listening, spots = set(), 0
+                    listening, receivers, spots = set(), set(), 0
                     try:
                         for line in f:
                             if not line.strip():
@@ -145,6 +159,7 @@ class Archive:
                                 slot = slot_of(stamp)
                                 if call and band and band != "unknown" and slot:
                                     listening.add((band, slot, base_call(call)))
+                                    receivers.add((band, slot, receiver_call(call)))
                     finally:
                         for o in outs:
                             o.close()
@@ -169,6 +184,7 @@ class Archive:
                     db.execute("delete from blocks where day = ?", (day,))
                     db.executemany("insert into blocks values (?,?,?,?,?)", blocks)
                     db.execute("insert or replace into listening values (?, ?)", (day, zlib.compress(table.encode("utf-8"), 6)))
+                    db.execute("insert or replace into receivers values (?, ?)", (day, _table(receivers)))
                     db.execute("insert or replace into days values (?,?,?,?,?,?)", (day, header.rstrip("\r\n"), spots, len(blocks), offset,
                                                                                     datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")))
                     db.commit()
@@ -177,6 +193,39 @@ class Archive:
             return spots, len(blocks)
         finally:
             shutil.rmtree(work, ignore_errors=True)
+
+    def add_receivers(self, day, zip_path):
+        """Adds the table of receivers (each kept apart) to a day kept before there was one, from its RBN file, without sorting the day's spots again. Returns the rows."""
+        receivers = set()
+        with zipfile.ZipFile(zip_path) as z:
+            name = next((n for n in z.namelist() if n.endswith(".csv")), None)
+            if name is None:
+                raise ValueError("no CSV file in the zip")
+            with io.TextIOWrapper(z.open(name), encoding="utf-8", errors="replace", newline="") as f:
+                cols = [c.strip() for c in _fields(f.readline())]
+                if "callsign" not in cols or "date" not in cols:
+                    raise ValueError("the file has no callsign or date column")
+                i_call, i_date = cols.index("callsign"), cols.index("date")
+                i_band, i_freq = (cols.index("band") if "band" in cols else None), (cols.index("freq") if "freq" in cols else None)
+                for line in f:
+                    parts = _fields(line)
+                    if len(parts) <= max(i_call, i_date):
+                        continue
+                    call, stamp = parts[i_call], parts[i_date]
+                    band = parts[i_band] if i_band is not None and len(parts) > i_band else ""
+                    if i_band is None:
+                        band = band_of(parts[i_freq]) if i_freq is not None and len(parts) > i_freq else "unknown"
+                    slot = slot_of(stamp)
+                    if call and band and band != "unknown" and slot:
+                        receivers.add((band, slot, receiver_call(call)))
+        with self.lock:
+            db = self._db()
+            try:
+                db.execute("insert or replace into receivers values (?, ?)", (day, _table(receivers)))
+                db.commit()
+            finally:
+                db.close()
+        return len(receivers)
 
     # ------------------------------------------------------------------------------------------------------------- answering
 
@@ -205,6 +254,15 @@ class Archive:
             db.close()
         return None if row is None else zlib.decompress(row[0]).decode("utf-8")
 
+    def receivers_csv(self, day):
+        """The day's table of which receivers were listening (band, slot, b; each receiver apart) as CSV text, or None when the day has none yet."""
+        db = self._db()
+        try:
+            row = db.execute("select data from receivers where day = ?", (day,)).fetchone()
+        finally:
+            db.close()
+        return None if row is None else zlib.decompress(row[0]).decode("utf-8")
+
     def summary(self):
         db = self._db()
         try:
@@ -224,6 +282,7 @@ class Archive:
                 for d in old:
                     db.execute("delete from blocks where day = ?", (d,))
                     db.execute("delete from listening where day = ?", (d,))
+                    db.execute("delete from receivers where day = ?", (d,))
                     db.execute("delete from days where day = ?", (d,))
                 db.commit()
             finally:
@@ -236,6 +295,11 @@ class Archive:
                 else:
                     leftover.unlink(missing_ok=True)
         return old
+
+
+def _table(rows):
+    """(band, slot, callsign) rows as compressed CSV text with the header band,slot,b."""
+    return zlib.compress(("band,slot,b\n" + "".join(f"{band},{slot},{call}\n" for band, slot, call in sorted(rows))).encode("utf-8"), 6)
 
 
 def download(day, folder, timeout=300):
@@ -282,7 +346,8 @@ class Archiver(threading.Thread):
         for day in wanted_days(now, self.backfill):
             if self.stop.is_set():
                 break
-            if self.archive.has(day):
+            kept = self.archive.has(day)
+            if kept and self.archive.has_receivers(day):
                 continue
             path = None
             try:
@@ -290,9 +355,13 @@ class Archiver(threading.Thread):
                 path = download(day, self.archive.folder)
                 if path is None:
                     continue                      # not published yet
-                spots, calls = self.archive.build(day, path)
-                added.append(day)
-                self.log(f"archived {day}: {spots:,} spots of {calls:,} callsigns in {time.time() - started:.0f} s")
+                if kept:                          # a day kept before the receivers table: add it, leave the sorted spots as they are
+                    rows = self.archive.add_receivers(day, path)
+                    self.log(f"receivers added to {day}: {rows:,} rows in {time.time() - started:.0f} s")
+                else:
+                    spots, calls = self.archive.build(day, path)
+                    added.append(day)
+                    self.log(f"archived {day}: {spots:,} spots of {calls:,} callsigns in {time.time() - started:.0f} s")
             except Exception as exc:              # the network, RBN or a bad file: try again next time
                 self.last_problem = f"{day}: {type(exc).__name__}: {exc}"
                 self.log(f"archive problem {self.last_problem}")
