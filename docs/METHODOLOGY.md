@@ -54,7 +54,7 @@ The two strength methods do not always use the same observations. The paired met
 | --- | --- |
 | Strength range, paired tests | 95% bootstrap range of the receiver average (4,000 resamples of the receivers), then widened for fading at the transmitting end (below) |
 | Strength range, unpaired tests, fewer than 40 receivers | Student's t interval, because a bootstrap on a few receivers comes out too narrow |
-| Per-receiver gain with at least 3 reports on each antenna (one-receiver view; the table and range chart on Receiver by receiver) | Welch's unequal-variance interval on the two dB means. Reports minutes apart fade together, so it can run a little narrow |
+| Per-receiver gain with at least 3 reports on each antenna (one-receiver view; the table, range chart and map on Receiver by receiver) | Welch's unequal-variance interval on the two dB means. Reports minutes apart fade together, so it can run a little narrow |
 | A direction or distance band | 99% bootstrap range (about 14 bands are checked at once), counted only with at least 4 receivers and a difference of more than 2 dB |
 
 **Fading at the transmitting end.** Fading moves every receiver at once, so counting receivers as independent flags differences that are only fading. For paired tests, the range is widened: with 4 or more rounds, by the measured round-to-round spread of the averages, and with fewer rounds by 0.85 dB per pair (the spread of identical-antenna pairs measured on real WSPR data, 0.84 dB over 43 pairs). The final range is the wider of the receiver-based range and this one. That is a practical correction, not a full hierarchical resampling of receivers and rounds, and the program does not claim it is one.

@@ -1,4 +1,6 @@
 """The charts and tables for a comparison and for the session: direction, distance, relative gain, timeline, scoreboard."""
+import math
+
 import matplotlib.dates as mdates
 import numpy as np
 import pandas as pd
@@ -304,37 +306,109 @@ def _gain_interval(snr_a, snr_b):
     return welch_interval(snr_a, snr_b)
 
 
-def receiver_range_chart(shared, ranges, names):
-    """Each receiver at its direction from you, at its B minus A (the mean of the dB reports), with its 95% range as a bar: the shape of the
-    difference between the antennas. A receiver whose whole range is above zero is in B's colour, all below in A's, one whose range crosses
-    zero is grey (no clear difference there), and one with too few reports for a range is a small open circle."""
-    fig = Figure(figsize=(10.8, 3.6))
-    fig.patch.set_alpha(0)
-    ax = fig.add_subplot()
-    _style_axes(ax)
-    r = ranges.join(shared[["bearing_a"]], how="inner").dropna(subset=["mean_gain"])
-    has = r[r["clear"].notna()]
-    for side, colour in (("B", COLOR_B), ("A", COLOR_A), ("", COLOR_TIE)):
-        d = has[has["clear"] == side]
-        if len(d):
-            ax.errorbar(d["bearing_a"], d["mean_gain"], yerr=[d["mean_gain"] - d["lo"], d["hi"] - d["mean_gain"]], fmt="o", color=colour,
-                        ecolor=colour, elinewidth=1.4, capsize=2.5, markersize=5, alpha=0.9 if side else 0.55, zorder=3 if side else 2)
-    few = r[r["clear"].isna()]
-    if len(few):
-        ax.scatter(few["bearing_a"], few["mean_gain"], s=16, facecolors="none", edgecolors=COLOR_TIE, linewidths=0.9, zorder=2)
-    ax.axhline(0, color=COLOR_TIE, linestyle="--", linewidth=1, zorder=1)
-    ax.set_xlim(0, 360)
-    ax.set_xticks(range(0, 361, 45))
-    ax.set_xticklabels(["N", "NE", "E", "SE", "S", "SW", "W", "NW", "N"])
-    ax.set_xlabel("Direction from your station", fontsize=9, color=COLOR_TIE)
-    ax.set_ylabel("B − A (dB), with 95% range", fontsize=9, color=COLOR_TIE)
-    ends = pd.concat([has["lo"], has["hi"], r["mean_gain"]]).abs()
-    span = float(min(max(ends.max() if len(ends) else 2, 2), 40)) * 1.1
-    ax.set_ylim(-span, span)
-    ax.text(0.005, 0.97, f"{names['B']} stronger", transform=ax.transAxes, color=COLOR_B, fontsize=8, va="top")
-    ax.text(0.005, 0.03, f"{names['A']} stronger", transform=ax.transAxes, color=COLOR_A, fontsize=8, va="bottom")
-    fig.tight_layout()
-    return fig
+_OCTANT_NAMES = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+RANGE_PICK = "pick"         # the name of the click selection in the 95% range charts
+TOOLTIP_HTML = "<b>{receiver}</b><br/>{tip_gain}<br/>{verdict}<br/>{tip_where}"  # fixed: the fields are filled in as plain text
+
+
+def _hex_rgb(colour, alpha=230):
+    return [int(colour[k:k + 2], 16) for k in (1, 3, 5)] + [alpha]
+
+
+def range_rows(shared, ranges, names, units, locs=None):
+    """One row per receiver for the 95% range charts: where it is, its B minus A with the range, and a verdict word and colour.
+    Sorted by direction (N, NE, ... NW) and then by bearing. With `locs`, its lat and lon too (receivers without a place are left out)."""
+    k = KM_PER_MILE if units == "mi" else 1
+    r = ranges.join(shared[["km_a", "bearing_a"]], how="inner").dropna(subset=["mean_gain"])
+    verdict = {"B": f"{names['B']} clearly stronger", "A": f"{names['A']} clearly stronger", "": "can't tell (range crosses 0)"}
+    colour = {"B": COLOR_B, "A": COLOR_A, "": COLOR_TIE}
+    rows = pd.DataFrame({
+        "receiver": r.index.astype(str),
+        "octant_i": [int(((b + 22.5) % 360) // 45) for b in r["bearing_a"]],
+        "bearing": r["bearing_a"].round(0),
+        "dist": (r["km_a"] / k).round(0).astype(int),
+        "gain": r["mean_gain"].round(1), "lo": r["lo"].round(1), "hi": r["hi"].round(1),
+        "n_a": r["n_a"].astype(int), "n_b": r["n_b"].astype(int),
+        "verdict": [verdict.get(c, f"too few reports for a range") if pd.notna(c) else "too few reports for a range" for c in r["clear"]],
+        "colour": [colour.get(c, COLOR_TIE) if pd.notna(c) else COLOR_TIE for c in r["clear"]],
+    })
+    rows["octant"] = [_OCTANT_NAMES[i] for i in rows["octant_i"]]
+    rows["label"] = [f"{c} \u00b7 {d:,} {units}" for c, d in zip(rows["receiver"], rows["dist"])]
+    rows["range"] = [f"{lo:+.1f} to {hi:+.1f} dB" if lo == lo else "too few reports" for lo, hi in zip(rows["lo"], rows["hi"])]
+    rows["text"] = [f"{g:+.1f} dB ({rg}) \u00b7 {v} \u00b7 {d:,} {units} {o} \u00b7 {na} reports on A, {nb} on B"
+                    for g, rg, v, d, o, na, nb in zip(rows["gain"], rows["range"], rows["verdict"], rows["dist"], rows["octant"],
+                                                       rows["n_a"], rows["n_b"])]
+    rows["tip_gain"] = [f"{g:+.1f} dB ({rg})" for g, rg in zip(rows["gain"], rows["range"])]
+    rows["tip_where"] = [f"{d:,} {units} {o} · {na} reports on A, {nb} on B"
+                         for d, o, na, nb in zip(rows["dist"], rows["octant"], rows["n_a"], rows["n_b"])]
+    if locs is not None:
+        places = [skimmer_location(c, locs) for c in rows["receiver"]]
+        rows["lat"] = [p[0] if p else np.nan for p in places]
+        rows["lon"] = [p[1] if p else np.nan for p in places]
+        rows = rows.dropna(subset=["lat", "lon"])
+    return rows.sort_values(["octant_i", "bearing"]).reset_index(drop=True)
+
+
+def receiver_rows_chart(rows, names, width=680):
+    """Altair chart, one row per receiver grouped by direction: a dot at its B minus A and a bar for its 95% range, coloured by whether
+    the range is clear of zero. Click a row to pick that receiver (the selection is named RANGE_PICK)."""
+    import altair as alt
+    pick = alt.selection_point(name=RANGE_PICK, fields=["receiver"], on="click", clear="dblclick")
+    domain = [f"{names['B']} clearly stronger", f"{names['A']} clearly stronger", "can't tell (range crosses 0)",
+              "too few reports for a range"]
+    colour = alt.Color("verdict:N", scale=alt.Scale(domain=domain, range=[COLOR_B, COLOR_A, COLOR_TIE, COLOR_TIE]),
+                       legend=alt.Legend(title=None, orient="top", direction="horizontal", columns=2, labelLimit=400))
+    y = alt.Y("label:N", sort=alt.EncodingSortField("order"), title=None, axis=alt.Axis(labelLimit=220, ticks=False, domain=False, labelOverlap=False))
+    tip = [alt.Tooltip("receiver:N", title="Receiver"), alt.Tooltip("text:N", title="B \u2212 A")]
+    data = rows.assign(order=range(len(rows)))
+    lo_all = float(np.nanmin([data["lo"].min(), data["gain"].min(), 0])) if len(data) else -1.0
+    hi_all = float(np.nanmax([data["hi"].max(), data["gain"].max(), 0])) if len(data) else 1.0
+    pad = max(hi_all - lo_all, 2) * 0.06
+    x = alt.X("gain:Q", title="B \u2212 A (dB) \u00b7 dot = average \u00b7 bar = 95% range",
+              scale=alt.Scale(domain=[lo_all - pad, hi_all + pad], nice=False))
+    base = alt.Chart()
+    # a thick see-through copy of each bar, on top, so a row is easy to click
+    bars = base.mark_rule(strokeWidth=3, strokeCap="round").encode(x=alt.X("lo:Q"), x2="hi:Q", y=y, color=colour, tooltip=tip)
+    dots = base.mark_circle(size=70, cursor="pointer").encode(x=x, y=y, color=colour, tooltip=tip)
+    hit = base.mark_rule(strokeWidth=16, opacity=0.01, cursor="pointer").encode(x=alt.X("lo:Q"), x2="hi:Q", y=y, color=colour,
+                                                                                 tooltip=tip).add_params(pick)
+    zero = base.mark_rule(strokeDash=[4, 4], color=COLOR_TIE).encode(x=alt.datum(0))
+    layered = alt.layer(zero, bars, dots, hit).properties(height=alt.Step(22), width=width)  # the see-through bar on top takes the clicks
+    return layered.facet(row=alt.Row("octant:N", sort=_OCTANT_NAMES, title=None,
+                                      header=alt.Header(labelAngle=0, labelAlign="left", labelFontWeight="bold", labelFontSize=13)),
+                         data=data).resolve_scale(y="independent").configure_view(stroke=None)
+
+
+def _fit_view(lats, lons, width, height):
+    """A pydeck view (centre and zoom) that shows every point on a web-Mercator map `width` by `height` pixels, with a margin."""
+    import pydeck as pdk
+    merc = lambda la: math.degrees(math.log(math.tan(math.pi / 4 + math.radians(max(min(la, 85), -85)) / 2)))  # noqa: E731
+    s, n, w, e = min(lats), max(lats), min(lons), max(lons)
+    zx = math.log2(width * 360 / (512 * max(e - w, 0.5)))  # deck.gl: the world is 512 pixels wide at zoom 0
+    zy = math.log2(height * 360 / (512 * max(merc(n) - merc(s), 0.5)))
+    mid = math.degrees(2 * math.atan(math.exp(math.radians((merc(n) + merc(s)) / 2))) - math.pi / 2)
+    return pdk.ViewState(latitude=mid, longitude=(w + e) / 2, zoom=max(0.5, min(zx, zy, 9) - 0.35))
+
+
+def receiver_map_deck(rows, home, width=560, height=600, map_style=None):
+    """pydeck map of the receivers, each dot coloured like the 95% range chart, with a faint line from home. Point at a dot for its
+    numbers; click it to pick that receiver (the layer is named RANGE_PICK)."""
+    import pydeck as pdk
+    data = rows.assign(fill=[_hex_rgb(c) for c in rows["colour"]])
+    lines = data.assign(home_lon=home[1], home_lat=home[0], line=[_hex_rgb(c, 70) for c in data["colour"]])
+    view = _fit_view(list(data["lat"]) + [home[0]], list(data["lon"]) + [home[1]], width, height)
+    layers = [
+        pdk.Layer("LineLayer", lines, get_source_position=["home_lon", "home_lat"], get_target_position=["lon", "lat"],
+                  get_color="line", get_width=1.2, pickable=False),
+        pdk.Layer("ScatterplotLayer", data, id=RANGE_PICK, get_position=["lon", "lat"], get_fill_color="fill",
+                  get_line_color=[255, 255, 255, 220], stroked=True, line_width_min_pixels=1, get_radius=20000,
+                  radius_min_pixels=6, radius_max_pixels=9, pickable=True, auto_highlight=True),
+        pdk.Layer("ScatterplotLayer", pd.DataFrame({"lon": [home[1]], "lat": [home[0]]}), get_position=["lon", "lat"],
+                  get_fill_color=[255, 255, 255, 255], get_line_color=[0, 0, 0, 255], stroked=True, line_width_min_pixels=1,
+                  get_radius=20000, radius_min_pixels=7, radius_max_pixels=10, pickable=False),
+    ]
+    return pdk.Deck(layers=layers, initial_view_state=view, map_style=map_style,
+                    tooltip={"html": TOOLTIP_HTML, "style": {"fontSize": "12px"}})  # the map shows each value as text
 
 
 def receiver_time_chart(spots_a, spots_b, receiver, names, offset=0.0, linear=True):

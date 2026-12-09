@@ -24,7 +24,10 @@ from charts import (
     paired_scatter,
     reach_bar_html,
     receiver_time_chart,
-    receiver_range_chart,
+    RANGE_PICK,
+    range_rows,
+    receiver_map_deck,
+    receiver_rows_chart,
     relative_gain_chart,
     scoreboard_html,
     sector_means,
@@ -891,6 +894,18 @@ def _gain_text(v):
 _OCTANTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 
 
+def _pick_from_click(picked):
+    """Send a click on the 95% range chart or map to the "One receiver over time" list. True when there was one: the caller then
+    reruns, and the new click count gives both charts new keys, so they start unselected and an old click cannot undo a later pick
+    from the list."""
+    now = (picked[0] or {}).get("receiver") if picked else None
+    if not now:
+        return False
+    st.session_state["rx_pick"] = now
+    st.session_state["_rx_clicks"] = st.session_state.get("_rx_clicks", 0) + 1
+    return True
+
+
 def _direction_ranges_note(every, ranges, names, noun):
     """One line under the 95% range chart: how many receivers show a clear difference each way, and in which directions."""
     r = ranges.join(every[["bearing_a"]], how="inner")
@@ -906,8 +921,8 @@ def _direction_ranges_note(every, ranges, names, noun):
     if few:
         parts.append(f"too few reports at {few}")
     head = "; ".join(parts) + "." if parts else ""
-    return (f"{head} Dot = one {noun} at its bearing · bar = 95% range. Colour = whole bar one side of 0 · grey = crosses 0 · "
-            f"open circle = < {RANGE_MIN_REPORTS} reports on an antenna. A beam shows colour in front, grey or the other colour behind.")
+    return (f"{head} Click a {noun}, in the chart or on the map, to show it in **One {noun} over time** below. Colour = whole range "
+            f"one side of 0 · grey = crosses 0 or < {RANGE_MIN_REPORTS} reports. A beam shows colour in front, grey or the other colour behind.")
 
 
 def _gain_summary_view(summary, first_col, noun, by=None):
@@ -1843,9 +1858,18 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                     _chart(gain_dir, relative_gain_chart, every, names, units, "direction")
                     _chart(gain_dist, relative_gain_chart, every, names, units, "distance")
 
-                    st.markdown(f"##### Each {noun}'s 95% range, by direction")
-                    _chart(st, receiver_range_chart, every, ranges, names)
+                    st.markdown(f"##### Each {noun}'s 95% range")
                     st.caption(_direction_ranges_note(every, ranges, names, noun))
+                    rows_all = range_rows(every, ranges, names, units)
+                    rows_map = range_rows(every, ranges, names, units, locs)
+                    n_click = st.session_state.get("_rx_clicks", 0)  # a new key after each click starts both charts unselected
+                    ev_rows = st.altair_chart(receiver_rows_chart(rows_all, names), on_select="rerun", key=f"rx_rows_sel_{n_click}",
+                                              width="content")
+                    ev_map = st.pydeck_chart(receiver_map_deck(rows_map, home, width=900, height=520), on_select="rerun",
+                                             selection_mode="single-object", key=f"rx_map_sel_{n_click}", height=520)
+                    if _pick_from_click(ev_rows.selection.get(RANGE_PICK, [])) or _pick_from_click(
+                            ev_map.selection.objects.get(RANGE_PICK, [])):
+                        st.rerun()
 
                     st.markdown("##### Average relative gain by direction and distance")
                     c_groups, c_short, c_medium = st.columns([2, 1, 1])
@@ -1888,8 +1912,10 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                                  "Direction": lambda r: every.at[r, "bearing_a"],
                                  "Most reports": lambda r: (-min(reports_a.get(r, 0), reports_b.get(r, 0)), every.at[r, "km_a"])}[sort_by]
                     ranked = sorted(every.index, key=order_key)
+                    if st.session_state.get("rx_pick") not in ranked:
+                        st.session_state.pop("rx_pick", None)
                     pick = st.selectbox(
-                        f"Pick a {noun}", ranked,
+                        f"Pick a {noun}", ranked, key="rx_pick",
                         format_func=lambda r: (f"{r} \u00b7 {every.at[r, 'km_a'] / kk:,.0f} {units} "
                                                f"{COMPASS_16[int(((every.at[r, 'bearing_a'] + 11.25) % 360) // 22.5)]} \u00b7 "
                                                f"{reports_a.get(r, 0)} on A, {reports_b.get(r, 0)} on B"))

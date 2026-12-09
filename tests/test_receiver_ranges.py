@@ -13,6 +13,7 @@ import charts  # noqa: E402
 import compare_stats as cs  # noqa: E402
 
 NAMES = {"A": "Whip", "B": "Vertical"}
+LOCS = {"R1": (40.0, -100.0), "R2": (35.0, -90.0), "R3": (45.0, -110.0), "R4": (47.0, -95.0)}
 
 
 def _spots(rows):
@@ -103,16 +104,49 @@ class RangeTableChartAndNote(unittest.TestCase):
         view = charts.head_to_head_table(self.shared, "km").data
         self.assertNotIn(charts.RANGE_COL, view.columns)
 
-    def test_chart_draws(self):
-        fig = charts.receiver_range_chart(self.shared, self.ranges, NAMES)
-        ax = fig.axes[0]
-        self.assertEqual(ax.get_xlim(), (0.0, 360.0))
-        self.assertGreater(ax.get_ylim()[1], 10)  # room for R1's +10 dB and its bar
+    def test_rows_sorted_by_direction_with_places(self):
+        rows = charts.range_rows(self.shared, self.ranges, NAMES, "km", LOCS)
+        self.assertEqual(list(rows["receiver"]), ["R1", "R2", "R3", "R4"])  # N, E, W, NW
+        self.assertEqual(list(rows["octant"]), ["N", "E", "W", "NW"])
+        self.assertEqual(rows.loc[0, "colour"], charts.COLOR_B)
+        self.assertEqual(rows.loc[2, "colour"], charts.COLOR_A)
+        self.assertEqual(rows.loc[3, "verdict"], "too few reports for a range")
+        self.assertAlmostEqual(rows.loc[0, "lat"], 40.0)
+        without = charts.range_rows(self.shared, self.ranges, NAMES, "km", {"R1": (40.0, -100.0)})
+        self.assertEqual(list(without["receiver"]), ["R1"])  # receivers with no known place stay off the map
 
-    def test_chart_with_only_few_reports(self):
-        few = self.ranges.loc[["R4"]]
-        fig = charts.receiver_range_chart(self.shared, few, NAMES)
-        self.assertEqual(len(fig.axes), 1)
+    def test_rows_chart_has_click_selection(self):
+        spec = charts.receiver_rows_chart(charts.range_rows(self.shared, self.ranges, NAMES, "km"), NAMES).to_dict()
+        self.assertIn(charts.RANGE_PICK, [p["name"] for p in spec["params"]])
+        self.assertEqual(len(next(iter(spec["datasets"].values()))), 4)
+
+    def test_map_has_pickable_layer_and_safe_tooltip(self):
+        import json
+        names = {"A": "<b>whip</b>", "B": "Vertical"}
+        rows = charts.range_rows(self.shared, self.ranges, names, "km", LOCS)
+        deck = json.loads(charts.receiver_map_deck(rows, (39.0, -77.0)).to_json())
+        layer = next(lay for lay in deck["layers"] if lay.get("id") == charts.RANGE_PICK)
+        self.assertTrue(layer["pickable"])
+        self.assertEqual(charts.TOOLTIP_HTML, "<b>{receiver}</b><br/>{tip_gain}<br/>{verdict}<br/>{tip_where}")  # names go in as fields
+        self.assertIn("<b>whip</b> clearly stronger", set(rows["verdict"]))  # left as typed: the map shows field values as text
+
+    def test_map_view_fits_the_points(self):
+        v = charts._fit_view([30, 50], [-120, -75], 900, 520)
+        self.assertAlmostEqual(v.longitude, -97.5)
+        self.assertTrue(30 < v.latitude < 50)
+        self.assertTrue(2 < v.zoom < 4.5, v.zoom)
+
+    def test_click_picks_a_receiver_and_resets_the_charts(self):
+        from unittest import mock
+        from views import compare_view
+        state = {}
+        with mock.patch.object(compare_view.st, "session_state", state):
+            self.assertFalse(compare_view._pick_from_click([]))
+            self.assertNotIn("rx_pick", state)
+            self.assertTrue(compare_view._pick_from_click([{"receiver": "R3"}]))
+            self.assertEqual((state["rx_pick"], state["_rx_clicks"]), ("R3", 1))  # new chart keys: the click does not linger
+            self.assertTrue(compare_view._pick_from_click([{"receiver": "R1"}]))
+            self.assertEqual((state["rx_pick"], state["_rx_clicks"]), ("R1", 2))
 
     def test_note_counts_and_directions(self):
         from views.compare_view import _direction_ranges_note
