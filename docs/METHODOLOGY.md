@@ -30,7 +30,7 @@ This is the detailed companion to the [README](../README.md) and to the page gui
 - **After every transmission (WSPR):** transmissions are labelled A, B, A, B or A, B, B, A. A **round** is an A transmission and the B one next to it. Neighbouring transmissions share nearly the same propagation, so drift mostly cancels.
 - **In long blocks (WSPR):** one antenna for a set time, then the other. Nothing is paired; each receiver's reports on A and on B are compared as a whole.
 - **Equal time on the air:** if one side was on the air more than 15% longer, the longer side is thinned at random (with a fixed seed, so the answer is repeatable) to match.
-- **Sequential tests:** when A and B ran one after the other (separate frequencies or time windows more than 10 minutes apart, mostly unpaired transmissions, or fewer than 4 blocks), the summary says changing conditions could explain a difference.
+- **Sequential tests:** when A and B ran one after the other (separate frequencies or time windows more than 10 minutes apart, mostly unpaired transmissions, or fewer than 4 blocks), the summary says changing conditions could explain a difference. A labelled test with no A and B within 10 minutes of each other (no pairs) is still run, on all of each receiver's reports, with a warning saying so.
 
 ## 3. What is being estimated
 

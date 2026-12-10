@@ -383,6 +383,18 @@ def _separate_by_log(spots):
             "default": {"A": "A", "B": "B"}, "log": sorted(labels.items())}
 
 
+def _no_pairs_warning(spots_a, spots_b, names, max_gap=10):
+    """Why a test with no neighbouring A/B pair may be off: the closest A and B transmissions and how far apart they are."""
+    ta, tb = sorted(spots_a["time"].unique()), sorted(spots_b["time"].unique())
+    gap, x, y = min((abs(pd.Timestamp(b) - pd.Timestamp(a)), pd.Timestamp(a), pd.Timestamp(b)) for a in ta for b in tb)
+    first, second = sorted([(x, names["A"]), (y, names["B"])])
+    return (f"⚠ No pairs: no {names['A']} transmission has a {names['B']} one within {max_gap} min (closest: "
+            f"{first[1]} {first[0]:%H:%M} → {second[1]} {second[0]:%H:%M} UTC, {gap.total_seconds() / 60:.0f} min apart). "
+            "So each receiver's A reports are compared with its B reports over the whole test. The band changes from minute to "
+            "minute, so part of the difference may be the band, not the antenna. Switching after every transmission "
+            "(A, B, B, A …) cancels that.")
+
+
 def _clock(text):
     """(hour, minute) from a typed time such as 12:30, 1230, 12.30, 12 30 or 930, or None."""
     m = re.fullmatch(r"(\d{1,2})[:.\s]?(\d{2})", re.sub(r"\s*(utc|z)$", "", (text or "").strip(), flags=re.IGNORECASE))
@@ -1460,6 +1472,9 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                     notes.caption(f"\u2139\ufe0f {unpaired} transmission{'s' if unpaired != 1 else ''} had no partner on the other "
                                "antenna, so they are left out of the A/B comparison (they still show on the maps).")
             else:
+                if sep.get("labeled"):  # no A has a B close enough to pair with: still run it, on every report, and say why it may be off
+                    spots_a, spots_b = spots_a.drop(columns="round"), spots_b.drop(columns="round")
+                    notes.warning(_no_pairs_warning(spots_a, spots_b, {"A": "A", "B": "B"}))
                 # For WSPR the time on the air that matters is the transmissions that actually happened (2 minutes each),
                 # not the scheduled minutes: a transmitter that picks its slots at random can put far more of them on one side.
                 n_a, n_b = spots_a["time"].nunique(), spots_b["time"].nunique()

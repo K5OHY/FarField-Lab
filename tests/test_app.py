@@ -776,6 +776,16 @@ class ComparePage(unittest.TestCase):
         self.assertTrue(any("holds both N0CVL/0 and N0CVL/1" in c.value for c in at.main.caption))
 
     @needs_network
+    def test_a_test_with_no_pairs_still_runs_and_says_why(self):
+        """N0CVL: 3 on the full dipole, then 3 on the V-dipole 14 minutes later. No pairs, so it compares all reports and warns."""
+        at = page("compare_page", call="N0CVL/0", cb="N0CVL/1", src="wspr", date="2026-12-08", band="40m", go="1", n="6").run()
+        self.assertEqual(errors(at), [])
+        self.assertTrue(any("No pairs" in w.value and "14 min apart" in w.value for w in at.warning))
+        shown = {m.label: m.value for m in at.main.metric}
+        self.assertGreater(int(shown["Receivers"]), 50)
+        self.assertLess(float(shown["Average gain"].replace(" dB", "")), -3)   # the full dipole (A) was ahead
+
+    @needs_network
     def test_hand_corrected_antenna_cells_travel_in_the_link(self):
         at = page("compare_page", call="K5OHY", src="wspr", date="2026-10-04", band="20m", go="1", n="12", ord="abba",
                   ed="3B,5X").run()
