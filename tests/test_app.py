@@ -761,6 +761,21 @@ class ComparePage(unittest.TestCase):
         self.assertIn("cb=M0XXT", link)
 
     @needs_network
+    def test_two_callsigns_when_one_sent_nothing_that_day(self):
+        """N0CVL/0 sent nothing on 30 Nov 2026, N0CVL/1 did: the page loads the one that did and says so, instead of crashing."""
+        at = page("compare_page", call="N0CVL/0", cb="N0CVL/1", src="wspr", date="2026-11-30", band="20m", go="1").run()
+        self.assertEqual(errors(at), [])
+        self.assertTrue(any("N0CVL/0 has no WSPR spots" in w.value for w in at.warning))
+
+    @needs_network
+    def test_two_callsigns_count_covers_both_calls(self):
+        """N0CVL/0 sent 3 transmissions, then N0CVL/1 sent 3 (8 Dec 2026, 40m): a count of 2 would hold only /1, so it is raised to 6."""
+        at = page("compare_page", call="N0CVL/0", cb="N0CVL/1", src="wspr", date="2026-12-08", band="40m", go="1", n="2").run()
+        self.assertEqual(errors(at), [])
+        self.assertEqual(at.session_state["test_cycles"], 6)
+        self.assertTrue(any("holds both N0CVL/0 and N0CVL/1" in c.value for c in at.main.caption))
+
+    @needs_network
     def test_hand_corrected_antenna_cells_travel_in_the_link(self):
         at = page("compare_page", call="K5OHY", src="wspr", date="2026-10-04", band="20m", go="1", n="12", ord="abba",
                   ed="3B,5X").run()

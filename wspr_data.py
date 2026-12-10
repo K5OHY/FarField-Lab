@@ -43,6 +43,15 @@ CALL_RE = re.compile(r"^[A-Z0-9]{1,6}(/[A-Z0-9]{1,4})?$|^[A-Z0-9]{1,4}/[A-Z0-9]{
 COLUMNS = ["spotter", "dx", "freq", "snr", "time", "band", "power", "drift", "rx_lat", "rx_lon", "rx_loc", "tx_loc"]
 
 
+def empty_spots():
+    """A spot table with no rows but the same column types as a full one, so joining it to another keeps the times as times."""
+    df = pd.DataFrame({c: pd.Series(dtype="float64") for c in COLUMNS})
+    df["time"] = pd.Series(dtype="datetime64[us]")
+    for c in ("spotter", "dx", "band", "rx_loc", "tx_loc"):
+        df[c] = pd.Series(dtype="object")
+    return df[COLUMNS]
+
+
 class WsprError(RuntimeError):
     """A problem talking to wspr.live that is worth showing to the user as-is."""
 
@@ -96,7 +105,7 @@ def fetch_wspr_spots(tx_call, start, end, band=None, timeout=90):
         raise WsprError(f"wspr.live sent an unexpected reply: {resp.text[:200].strip()}") from exc
 
     if not rows:
-        return pd.DataFrame(columns=COLUMNS), False
+        return empty_spots(), False
     raw = pd.DataFrame(rows, columns=names)  # JSONCompact sends bare arrays, which is about half the size
     df = pd.DataFrame({
         "spotter": raw["rx_sign"].str.upper(),

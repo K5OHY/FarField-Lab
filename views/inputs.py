@@ -489,9 +489,17 @@ def load_spots(ss, skimmers, where):
             if tx_call_b:
                 with st.spinner(f"Looking up {tx_call_b}'s WSPR spots…"):
                     df_b, truncated_b = load_wspr(tx_call_b, where.wspr_start, where.wspr_end)
-                df, truncated = pd.concat([df, df_b], ignore_index=True), truncated or truncated_b
+                if df_b.empty or df.empty:                           # joining an empty table would turn the times into text
+                    missing = tx_call_b if df_b.empty else tx_call
+                    if not (df.empty and df_b.empty):
+                        notice = (f"{missing} has no WSPR spots in that time, so only "
+                                  f"{tx_call if df_b.empty else tx_call_b}'s spots are loaded. Check the date and both callsigns.")
+                    df = df_b if df.empty and not df_b.empty else df
+                else:
+                    df = pd.concat([df, df_b], ignore_index=True)
+                truncated = truncated or truncated_b
             if truncated:
-                notice = "That much hit the spot limit, so the oldest spots are missing. Pick fewer days."
+                notice = " ".join(filter(None, [notice, "That much hit the spot limit, so the oldest spots are missing. Pick fewer days."]))
             locs = receiver_locations(df) if not df.empty else {}
             ss.file_date = f"{days[0]:%Y%m%d}" + (f"-{days[-1]:%Y%m%d}" if len(days) > 1 else "")
         elif where.source == "Paste from RBN site":
@@ -522,7 +530,8 @@ def load_spots(ss, skimmers, where):
                 raise RuntimeError("Download failed. " + " | ".join(failed))
             for msg in failed:
                 st.warning(f"Skipped {msg}")
-            df = pd.concat(frames, ignore_index=True)
+            full = [f for f in frames if not f.empty]                # an empty day would turn the times into text
+            df = pd.concat(full, ignore_index=True) if full else frames[0]
             notice = " ".join(live_notes) or notice
             ss.file_date = f"{days[0]:%Y%m%d}" + (f"-{days[-1]:%Y%m%d}" if len(days) > 1 else "")
         ss.raw, ss.callsign = df, where.callsign

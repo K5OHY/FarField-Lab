@@ -2688,3 +2688,14 @@ class YourPinIsFoundFromTheBestSourceFirst(unittest.TestCase):
         with mock.patch.object(callbook, "locate", return_value=None):
             self.assertIsNone(rbn_data._hamqth_location("JA1ZZZ"))
 
+
+class EmptySpotTable(unittest.TestCase):
+    def test_an_empty_table_joined_to_a_full_one_keeps_times_as_times(self):
+        """N0CVL/0 and N0CVL/1: when one callsign sent nothing that day, joining its empty table must not turn the times into text."""
+        full = wd.empty_spots()
+        full.loc[0] = ["G4ABC", "N0CVL/1", 14097.1, -12.0, pd.Timestamp("2026-11-30 20:50"), "20m", 37.0, 0.0, 51.0, 0.0, "IO91", "EN34"]
+        full["time"] = pd.to_datetime(full["time"])
+        joined = pd.concat([wd.empty_spots(), full], ignore_index=True)
+        self.assertTrue(pd.api.types.is_datetime64_any_dtype(wd.empty_spots()["time"]))
+        self.assertTrue(pd.api.types.is_datetime64_any_dtype(joined["time"]))
+        self.assertEqual(list(wd.empty_spots().columns), wd.COLUMNS)

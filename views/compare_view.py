@@ -225,6 +225,25 @@ def _labels_by_call(spots, stamps, call_a, call_b):
     return [labels[next(iter(heard[t]))] if len(heard[t]) == 1 and next(iter(heard[t])) in labels else None for t in stamps]
 
 
+def _latest_round_by_call(spots, stamps, call_a, call_b):
+    """How many of the latest transmissions it takes to hold the last run on each callsign (N0CVL/0 for 3 transmissions, then
+    N0CVL/1 for 3, is 6), rounded up to an even number. None when the spots do not hold both callsigns."""
+    labels = _labels_by_call(spots, stamps, call_a, call_b)
+    if "A" not in labels or "B" not in labels:
+        return None
+    i = len(labels) - 1
+    while i >= 0 and labels[i] is None:       # a last slot heard on both callsigns says nothing
+        i -= 1
+    last = labels[i]
+    while i >= 0 and labels[i] in (last, None):
+        i -= 1
+    other = labels[i]
+    while i >= 0 and labels[i] in (other, None):
+        i -= 1
+    n = len(labels) - 1 - i
+    return n + n % 2
+
+
 def _separate_by_log(spots):
     """WSPR antenna test: each transmission is logged with the antenna that was connected. Either the antenna changed
     after every transmission (the user says how many there were and where the test started, and the app lists them with a
@@ -260,6 +279,11 @@ def _separate_by_log(spots):
     most = max(2, min(len(all_stamps), 80))
     # Two transmissions is a coin toss; start on 12 (six pairs) when the data has them, and never above what there is
     st.session_state["test_cycles"] = max(2, min(st.session_state.get("test_cycles", 12 - 12 % 2), most - most % 2))
+    raised = None
+    if by_call and st.session_state.get("test_start", "Latest") == "Latest":  # one callsign per antenna: the latest few must hold both
+        need = _latest_round_by_call(spots, all_stamps, call_a, call_b)
+        if need and st.session_state["test_cycles"] < need <= most:
+            st.session_state["test_cycles"] = raised = need
     n_cycles = int(top[0].number_input(
         "Transmissions in your test", min_value=2, max_value=most, step=2,
         key="test_cycles",
@@ -267,6 +291,8 @@ def _separate_by_log(spots):
              "More is steadier: 8 or more (4 pairs) is a solid test, 12 to 16 for differences under 1 dB. "
              "Use whole rounds (a multiple of 2, or of 4 for A B B A): an odd count leaves one transmission without a partner."))
     n_cycles = min(n_cycles, len(all_stamps))
+    if raised:
+        st.caption(f"Set to {raised} so the test holds both {call_a} and {call_b}.")
     if len(all_stamps) >= 20 and n_cycles < len(all_stamps) // 2:
         st.info(f"The data holds **{len(all_stamps)} transmissions**, but this quick test uses only the latest **{n_cycles}**. "
                 "If you ran a long test with one antenna for 30 minutes or an hour at a time, choose **In long blocks** above "
@@ -311,9 +337,11 @@ def _separate_by_log(spots):
                   if smallest > EQUAL_DB else
                   f"show differences down to about {EQUAL_DB:g} dB. Anything smaller counts as equal, so more pairs "
                   "won't change the answer much."))
-    st.caption("Which antenna was connected for each transmission? The antenna changes after every transmission, down "
-               "the list. Fix any row to match your notes, or clear a row to leave it out.")
-    if any(g > 2.5 for g in [(y - x).total_seconds() / 60 for x, y in zip(stamps, stamps[1:])]):
+    st.caption("Which antenna was connected for each transmission? "
+               + ("Each row is labelled by the callsign it was sent under. " if by_call else
+                  "The antenna changes after every transmission, down the list. ")
+               + "Fix any row to match your notes, or clear a row to leave it out.")
+    if not by_call and any(g > 2.5 for g in [(y - x).total_seconds() / 60 for x, y in zip(stamps, stamps[1:])]):
         st.caption("\u26a0 Some cycles are missing between these rows (the transmitter skipped them, or nobody heard "
                    "them). The labels assume you changed antenna after each transmission you made; if you changed on "
                    "a timer instead, correct the rows after each gap.")

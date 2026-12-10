@@ -213,3 +213,14 @@ class PolarChart(unittest.TestCase):
         self.assertAlmostEqual(r2["x"], 0.0, places=6)   # due south: below the centre, and farther out
         self.assertLess(r2["y"], -r1["x"])
         self.assertGreater(r1["sure"], r2["sure"])        # R2's range crosses 0, so it is drawn faint
+
+
+class LatestRoundByCall(unittest.TestCase):
+    def test_last_run_on_each_callsign(self):
+        from views.compare_view import _latest_round_by_call
+        calls = ["X/1"] * 2 + ["X/0"] * 3 + ["X/1"] * 4        # an older run on /1, then 3 on /0, then 4 on /1
+        times = pd.date_range("2026-12-08 02:00", periods=len(calls), freq="2min")
+        spots = pd.DataFrame({"time": times, "dx": calls, "spotter": "R1"})
+        stamps = list(times)
+        self.assertEqual(_latest_round_by_call(spots, stamps, "X/0", "X/1"), 8)   # 3 + 4 = 7, rounded up to 8
+        self.assertIsNone(_latest_round_by_call(spots[spots["dx"] == "X/1"], stamps[-4:], "X/0", "X/1"))
