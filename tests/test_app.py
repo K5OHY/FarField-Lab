@@ -784,6 +784,12 @@ class ComparePage(unittest.TestCase):
         shown = {m.label: m.value for m in at.main.metric}
         self.assertGreater(int(shown["Receivers"]), 50)
         self.assertLess(float(shown["Average gain"].replace(" dB", "")), -3)   # the full dipole (A) was ahead
+        line = [c.value for c in at.main.caption if c.value.startswith("Assumed setup")]
+        self.assertEqual(len(line), 1)
+        self.assertIn("A is A (N0CVL/0) and B is B (N0CVL/1), each under its own callsign", line[0])
+        self.assertIn("order A A A B B B", line[0])
+        self.assertNotIn("switched after every transmission", line[0])
+        self.assertEqual(len([e for e in at.main.expander if e.label == "Each receiver's 95% range"]), 1)
 
     @needs_network
     def test_hand_corrected_antenna_cells_travel_in_the_link(self):

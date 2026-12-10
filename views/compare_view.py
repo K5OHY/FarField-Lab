@@ -1207,13 +1207,24 @@ def _setup_line(sep, names, kind):
                f"{sides.count('A')} on A and {sides.count('B')} on B, from {span})")
     elif sep.get("labeled"):
         log = sep["log"]
-        how = (f"switched after every transmission ({len(log)} transmissions from {log[0][0]:%H:%M} UTC, order "
-               + " ".join(str(lab) for _, lab in log[:8]) + (" …" if len(log) > 8 else "") + ")")
+        order = [str(lab) for _, lab in log]
+        detail = (f"{len(log)} transmissions from {log[0][0]:%H:%M} UTC, order "
+                  + " ".join(order[:8]) + (" …" if len(order) > 8 else ""))
+        calls = (st.session_state.get("tx_call"), st.session_state.get("tx_call_b"))
+        if all(calls):                               # each antenna under its own callsign: the callsign says which, not a switch
+            how = f"each under its own callsign ({detail})"
+            names = {"A": f"{names['A']} ({calls[0]})", "B": f"{names['B']} ({calls[1]})"}
+        elif any(x == y for x, y in zip(order, order[1:])):   # some neighbours on the same antenna: do not claim a switch each time
+            how = f"labelled transmission by transmission ({detail})"
+        else:
+            how = f"switched after every transmission ({detail})"
     elif sep.get("time_based"):
         how = "separated by time window"
     else:
         how = "separated by frequency"
     who = f"A is {names['A']} and B is {names['B']}, " if (names["A"], names["B"]) != ("A", "B") else ""
+    if how.startswith("each under") and not who:
+        who = f"A is {names['A']} and B is {names['B']}, "
     return (f"Assumed setup: {who}{how}. If that is not what you did, open \"How this test was set up\" just below to change it.")
 
 
@@ -1936,12 +1947,12 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                                    f"Orange = {names['B']} stronger · blue = {names['A']} stronger · grey ≈ equal · "
                                    f"faint = its range crosses 0. Click a dot to show it in **One {noun} over time**.")
 
-                    st.markdown(f"##### Each {noun}'s 95% range")
-                    st.caption(_direction_ranges_note(every, ranges, names, noun))
-                    ev_rows = st.altair_chart(receiver_rows_chart(rows_all, names), on_select="rerun", key=f"rx_rows_sel_{n_click}",
-                                              width="content")
-                    ev_map = st.pydeck_chart(receiver_map_deck(rows_map, home, width=900, height=520), on_select="rerun",
-                                             selection_mode="single-object", key=f"rx_map_sel_{n_click}", height=520)
+                    with st.expander(f"Each {noun}'s 95% range"):     # folded: the round chart above already tells the story
+                        st.caption(_direction_ranges_note(every, ranges, names, noun))
+                        ev_rows = st.altair_chart(receiver_rows_chart(rows_all, names), on_select="rerun", key=f"rx_rows_sel_{n_click}",
+                                                  width="content")
+                        ev_map = st.pydeck_chart(receiver_map_deck(rows_map, home, width=900, height=520), on_select="rerun",
+                                                 selection_mode="single-object", key=f"rx_map_sel_{n_click}", height=520)
                     if (_pick_from_click(ev_polar.selection.get(RANGE_PICK, [])) or _pick_from_click(ev_rows.selection.get(RANGE_PICK, []))
                             or _pick_from_click(ev_map.selection.objects.get(RANGE_PICK, []))):
                         st.rerun()
