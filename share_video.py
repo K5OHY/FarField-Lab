@@ -25,6 +25,7 @@ from maps import distance_km
 from replay import glow_colour
 from ui_common import BAND_COLORS, RBN_SNR_SCALE, WSPR_SNR_SCALE, snr_color, snr_radius
 
+DX_KM = 4000            # a skimmer this far away is DX (the page has the same figure): its every spot is sent ("beats"), for the ring and the count
 QUIET_MIN = 60          # My spots: a station heard again on a band within this many minutes keeps its path lit; only after a longer pause is a new
                         # path drawn (WSPR can be 18,000 spots a day). The counts still take every spot.
 MARGIN_MIN = 15         # RBN spots this many minutes before the first contact and after the last are played too (a CQ before the first answer)
@@ -202,7 +203,8 @@ def busiest_spots(times):
 def spots_video_data(spots, locs, home, call, kind="RBN", units="mi", grid="", antenna=""):
     """What the My spots video plays: the spots alone, with no log, from the busiest stretch (busiest_spots), at the skimmers or WSPR
     receivers that can be placed. A station's spots on one band go as one row [first minute, station, band, best SNR, last minute] until a pause
-    of QUIET_MIN minutes, so a busy WSPR day stays light; "hits" keeps the minute of every spot on each band, so the counts stay whole. None
+    of QUIET_MIN minutes, so a busy WSPR day stays light; "hits" keeps the minute of every spot on each band, so the counts stay whole, and
+    "beats" every spot of a DX station ([minute, station, band]), so each repeat shows and its count is whole. None
     when no spot can be placed."""
     if spots is None or spots.empty:
         return None
@@ -214,7 +216,7 @@ def spots_video_data(spots, locs, home, call, kind="RBN", units="mi", grid="", a
     keep = ((when >= span[0]) & (when <= span[1])).values
     sp, when = sp[keep], when[keep]
     start = span[0].floor("min")
-    where, groups, hits, far = {}, {}, {}, {}
+    where, groups, hits, far, beats = {}, {}, {}, {}, []
     for spotter, band, snr, t in sorted(zip(sp["spotter"], sp["band"], sp["snr"], when), key=lambda r: r[3]):
         if spotter not in where:
             loc = skimmer_location(spotter, locs)
@@ -225,6 +227,8 @@ def spots_video_data(spots, locs, home, call, kind="RBN", units="mi", grid="", a
             continue
         m, snr = round((t - start).total_seconds() / 60, 2), int(round(float(snr)))
         hits.setdefault(band, []).append(int(m))
+        if far[spotter] >= DX_KM and kind != "WSPR":           # WSPR repeats every two minutes: rings would never stop
+            beats.append([m, spotter, band])
         g = groups.setdefault((spotter, band), [])
         if g and m - g[-1][4] < QUIET_MIN:
             g[-1][3], g[-1][4] = max(g[-1][3], snr), m
@@ -249,7 +253,7 @@ def spots_video_data(spots, locs, home, call, kind="RBN", units="mi", grid="", a
             "antenna": antenna, "bands": bands, "colors": {b: glow_colour(BAND_COLORS.get(b, "#3388ff")) for b in bands},
             "places": skim, "countries": {c: _country(c.split("-")[0]) for c in skim}, "snrLow": lo,
             "dots": [[snr_color(s, scale), round(snr_radius(s, scale), 1)] for s in range(lo, hi + 1)], "spots": rows, "qsos": [],
-            "hits": hits, "km": {c: far[c] for c in skim}, "kind": "WSPR" if wspr else "RBN", "first": span[0].strftime("%H:%M"), "last": span[1].strftime("%H:%M")}, call)
+            "hits": hits, "beats": beats, "km": {c: far[c] for c in skim}, "kind": "WSPR" if wspr else "RBN", "first": span[0].strftime("%H:%M"), "last": span[1].strftime("%H:%M")}, call)
 
 
 def video_page(data):
@@ -298,7 +302,7 @@ _PAGE = r"""<!DOCTYPE html>
   <label>Antenna <input id="ant" value="" size="16" placeholder="optional, e.g. EFHW at 30 ft"></label>
   <label id="whereL">Park / place <input id="where" value="" size="16" placeholder="optional, e.g. POTA US-2989"></label>
   <label class="chk"><input type="checkbox" id="slow" checked> Slow down for DX</label>
-  <label class="chk"><input type="checkbox" id="labels" checked> Station labels</label>
+  <label class="chk" title="A short card under the map when something stands out: a new continent, the farthest so far, a DX station on another band"><input type="checkbox" id="labels" checked> Cards for big moments</label>
   <label class="chk" title="Only on this screen: it is never in the saved video or picture"><input type="checkbox" id="guideOn"> Show where YouTube and Instagram put their buttons</label>
   <button id="save">Save video</button>
   <button id="picQ">Save QSO map picture</button>
@@ -321,7 +325,8 @@ const POP = 0.55, RING = 1.1;              // seconds the dot's burst and its ri
 let MOMENT = 4.2; const SLOW = 0.15, GAP = 5;  // a DX moment: how long, how slow the day runs, seconds at least between two
 // The DX moments a video has room for: a short one gets the few farthest new DX skimmers, a long one more, so the slow-downs take about
 // a third of the chosen length on top of it.
-let chosen = new Set();
+let chosen = new Set(), NEWBAND = new Map();     // the DX stations that get a stop; the DX stations on another band that get one (key: call|band)
+let STORY = new Set();                           // the day's story: those stations and the farthest. Only they get a count by the dot, and a bold ring
 function timing(len) {
   const firstDx = new Set(EV.map(e => e.call).filter(c => dist[c] >= DX_KM));
   INTRO = Math.min(2.8, 1.2 + len * 0.04); OUTRO = Math.min(9, 2 + len * 0.11);        // the closing card: 3.7 s in a 15 s video, 8.6 s in a minute MOMENT = Math.min(4.2, 1.8 + len * 0.055);
@@ -330,14 +335,24 @@ function timing(len) {
   // farthest first, skipping one that comes too soon after another already picked (the video would have no time between them)
   const rate = LAST / Math.max(4, len * 0.6), spacing = 1.2 * rate, firstAt = {};
   for (const { m, call } of EV) if (!(call in firstAt)) firstAt[call] = m;
-  const pick = [];
-  // only stations that set a record (see record()) get a stop: your farthest DX contact always, then the farthest of the others
-  const recs = recordsOf(EV), byFar = [...firstDx].filter(c => recs.has(c)).sort((a, b) => dist[b] - dist[a]), q = byFar.find(isQ);
-  for (const c of q ? [q, ...byFar.filter(c => c !== q)] : byFar) {
-    if (pick.length >= k) break;
-    if (pick.every(o => Math.abs(firstAt[o] - firstAt[c]) >= spacing)) pick.push(c);
+  // Two kinds of stop: a DX station that sets a record (see record()) when it first comes, and a DX station heard on another band ("heard me
+  // on 2 bands"). Your farthest DX contact always gets one; then the farthest of all the others, of either kind.
+  const recs = recordsOf(EV), byFar = [...firstDx].filter(c => recs.has(c)), q = byFar.find(isQ), cand = [], seenB = {};
+  for (const c of byFar) if (c !== q) cand.push({ m: firstAt[c], d: dist[c], call: c });
+  for (const { m, call, band } of BEATS) {
+    const s = seenB[call] || (seenB[call] = new Set());
+    if (s.size && !s.has(band)) cand.push({ m, d: dist[call], key: call + "|" + band, n: s.size + 1 });
+    s.add(band);
   }
-  chosen = new Set(pick);
+  cand.sort((a, b) => b.d - a.d || a.m - b.m);
+  const stops = [];
+  for (const c of q ? [{ m: firstAt[q], d: dist[q], call: q }, ...cand] : cand) {
+    if (stops.length >= k) break;
+    if (stops.every(o => Math.abs(o.m - c.m) >= spacing)) stops.push(c);
+  }
+  chosen = new Set(stops.filter(s => s.call).map(s => s.call));
+  NEWBAND = new Map(stops.filter(s => s.key).map(s => [s.key, s.n]));
+  STORY = new Set([...chosen, ...[...NEWBAND.keys()].map(key => key.split("|")[0]), far[0], qfar[0]].filter(Boolean));
   // the camera's plan in minutes of the day, scaled so its moves take about the same time on screen however fast the day plays
   plan = makePlan(Math.round(Math.max(12, rate * 1.3)), Math.round(Math.max(15, rate * 1.6)), Math.round(Math.max(25, rate * 3.2)));
 }
@@ -380,6 +395,8 @@ const SKIM_FIRST = Object.values(D.spots.reduce((o, [m, c]) => (base(c) in o ? o
 const QSO_MIN = D.qsos.map(q => q[0]).sort((a, b) => a - b);
 const upTo = (list, m) => { let lo = 0, hi = list.length; while (lo < hi) { const k = (lo + hi) >> 1; if (list[k] <= m) lo = k + 1; else hi = k; } return lo; };   // how many of a sorted list are <= m
 let MODE = "qso", EV = ALL.qso, LAST = 1, BANDS = D.bands, near = [], wholeDay = null;
+let BEATS = [], FULL = new Map();           // every spot (or contact) of a DX station, in order; and each one's bands with their counts, the whole day
+const tallyOf = list => { const t = new Map(); for (const { call, band } of list) { const b = t.get(call) || new Map(); b.set(band, (b.get(band) || 0) + 1); t.set(call, b); } return t; };
 const QFADE = 45;                           // minutes a contact's path stays (a DX contact: DX_FADE)
 
 // ---- distances, places and the great-circle paths, worked out once ----
@@ -415,6 +432,10 @@ const arc = c => isDx(c) ? gc[c].filter((_, i) => i % 8 === 0 || i === 64) : [gc
 function setMode(mode) {
   MODE = mode; EV = ALL[mode]; LAST = Math.floor(EV.reduce((a, e) => Math.max(a, e.m, e.end), 0)) + 1;     // to the last spot, so every count is whole at the end
   BANDS = D.bands.filter(b => EV.some(e => e.band === b));
+  // a DX station heard again rings its dot and adds to its count; on another band it can have a stop of its own. My spots sends each of its
+  // spots (its rows join a station's spots); the Log page's rows are each one spot or contact already.
+  BEATS = mode === "rbn" && D.beats ? D.beats.map(([m, call, band]) => ({ m, call, band })) : EV.filter(e => isDx(e.call)).map(e => ({ m: e.m, call: e.call, band: e.band }));
+  FULL = tallyOf(BEATS);
   const calls = [...new Set(EV.map(e => e.call))];
   near = calls.filter(c => !isDx(c)).map(c => gc[c][64]);                   // where most of the day happens: framed all through
   wholeDay = bounds([D.home, ...calls.flatMap(arc)]);
@@ -527,6 +548,7 @@ function night() {
 const out = document.getElementById("out"), ctx = out.getContext("2d");
 let len = 20, playing = false, recorder = null, phase = "idle", phaseT = 0, minute = 0, speed = 1, clock = 0, lastT = null;
 let queued = [], next, paths, heard, worked, ppSeen, bandCount, qCount, lastSeen, moment, lastMomentAt, callouts, seg = 0, jumpAt = null;
+let tally, pulses, bi;                  // the DX stations' counts so far (call -> band -> spots), their rings, the next beat
 let contSeen, farBest, waiting;           // the records so far: the continents heard (or worked) on, the farthest; a record's label waiting its turn
 function reset() {
   seg = 0; jumpAt = null;
@@ -534,6 +556,7 @@ function reset() {
   bandCount = Object.fromEntries(BANDS.map(b => [b, 0])); lastSeen = {};
   moment = null; queued = []; lastMomentAt = -99; callouts = []; minute = 0; speed = 1;
   contSeen = new Set(); farBest = 0; waiting = [];
+  tally = new Map(); pulses = new Map(); bi = 0;
 }
 // A station gets a label only when it sets a record: the first on a continent other than your own, or (DX only) farther than every station
 // before it. Labelled with why ("Japan \u00b7 first in Asia"), so the labels tell the day's story instead of naming whoever came next.
@@ -556,7 +579,7 @@ function recordsOf(events) {             // the stations of a whole play that se
 // caption and music along the bottom and a bar across the top. SAFE is the part they leave clear (rough figures: neither app publishes
 // exact ones), and everything that must be read stays inside it: the titles, the band buttons, the closing card, the labels and the map's
 // frame. Square and wide videos have nothing on top of them.
-let SAFE = null;
+let SAFE = null, STRIP = null;
 function setShape(name) {
   [W, H] = SHAPES[name]; U = Math.min(W, H) / 1080; out.width = W; out.height = H;
   const tall = W < H;
@@ -566,6 +589,10 @@ function setShape(name) {
     const top = 240 * U, bottom = (W === H ? 160 : 110) * U, side = 50 * U;
     box = { cx: W / 2, cy: top + (H - top - bottom) / 2, w: W - 2 * side, h: H - top - bottom };
   }
+  // the cards' strip, at the foot of the map: with the cards on, the camera frames the map above it, so a card never covers a path or a station
+  const sh = (tall ? 196 : 158) * U, sw = tall ? SAFE.r - SAFE.l : Math.min(W - 100 * U, 980 * U);
+  STRIP = { x: tall ? SAFE.l : (W - sw) / 2, y: box.cy + box.h / 2 - sh, w: sw, h: sh - 8 * U, k: tall ? 1 : 0.8 };
+  if (labelsOn()) { box.h -= sh + 6 * U; box.cy -= (sh + 6 * U) / 2; }
   document.getElementById("guideOn").disabled = !tall;
   cam = clampCam(planAt(0)); fitFrame();
 }
@@ -639,12 +666,18 @@ function tick(dt) {
     let p = paths.get(key);
     if (p && m - Math.max(p.last, p.until) <= fade(p)) { p.last = m; p.until = Math.max(p.until, end); p.snr = Math.max(p.snr, snr); p.p2p = p.p2p || p2p; continue; }
     const isNew = !(q ? worked : heard).has(call), why = isNew ? record(call) : "";       // record() names a station once, whichever band comes first
-    p = { call, band, dx, snr, q, p2p, first: m, last: m, until: end, progress: 0, landed: null, why };
+    const nb = isNew ? 0 : NEWBAND.get(key) || 0;                                       // a DX station on another band, picked for a stop of its own
+    p = { call, band, dx, snr, q, p2p, first: m, last: m, until: end, progress: 0, landed: null, why: why || (nb ? `${q ? "worked on" : "heard me on"} ${nb} bands` : ""), nb: nb > 0 };
     paths.set(key, p);
-    if (dx && isNew && chosen.has(call) && document.getElementById("slow").checked) {
+    if (dx && ((isNew && chosen.has(call)) || nb) && document.getElementById("slow").checked) {
       if (!moment) { moment = { at: clock, path: p }; lastMomentAt = clock; } else queued.push(p);      // one at a time: the next waits its turn
     }
-    else if (why && labelsOn()) waiting.push(p);                                // shown when nothing else is, in turn
+    else if (p.why && labelsOn()) waiting.push(p);                                // shown when nothing else is, in turn
+  }
+  while (phase !== "intro" && bi < BEATS.length && BEATS[bi].m <= minute) {     // a DX station heard: its count; heard again on a band, a ring
+    const { m, call, band } = BEATS[bi++], t = tally.get(call) || new Map(), again = t.has(band);
+    t.set(band, (t.get(band) || 0) + 1); tally.set(call, t);
+    if (again) { pulses.set(call, { at: clock, band }); const p = paths.get(call + "|" + band); if (p) p.last = Math.max(p.last, m); }    // and its path glows again
   }
   for (const [key, p] of paths) {
     if (p.landed === null) {
@@ -709,8 +742,9 @@ function makePlan(AHEAD, STAY, SMOOTH) {
   });
 }
 let plan = null;
-function frameOf(b, bx = box) {           // the camera that shows these bounds inside the frame bx (normally the map's frame)
-  const z = Math.max(zMin(), Math.min(ZMAX, Math.log2(Math.min(bx.w / Math.max(b[1] - b[0], 1e-3), bx.h / Math.max(b[3] - b[2], 1e-3)))));
+function frameOf(b, bx = box) {           // the camera that shows these bounds inside the frame bx (normally the map's frame), with room at the
+  const pad = 56 * U, fw = Math.max(bx.w / 2, bx.w - 2 * pad), fh = Math.max(bx.h / 2, bx.h - 2 * pad);    // edge for a far station's ring
+  const z = Math.max(zMin(), Math.min(ZMAX, Math.log2(Math.min(fw / Math.max(b[1] - b[0], 1e-3), fh / Math.max(b[3] - b[2], 1e-3)))));
   const s = 256 * 2 ** z, X = (b[0] + b[1]) / 2 / 256 * s + box.cx - bx.cx, Y = (b[2] + b[3]) / 2 / 256 * s + box.cy - bx.cy;
   return { lng: X / s * 360 - 180, lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * Y / s))) / rad, z };
 }
@@ -852,6 +886,27 @@ function drawSpots() {
       ctx.strokeStyle = D.colors[p.band]; ctx.lineWidth = (p.dx ? 4 : 2) * U; ctx.globalAlpha = (1 - rt) * (p.dx ? 0.9 : 0.55) * fadeOut; ctx.stroke();
     }
   }
+  // a DX station heard again: a ring in the band's colour at its dot and, with the cards on, how many spots it has sent so far
+  const vis = new Map();
+  for (const p of list) if (p.landed !== null) vis.set(p.call, Math.max(vis.get(p.call) || 0, Math.max(0, 1 - age(p) / fade(p)) * fadeOut));
+  for (const [c, pu] of pulses) {
+    const rt = (clock - pu.at) / 0.9;
+    if (rt >= 1 || !vis.get(c)) continue;
+    const [x, y] = scr(...gc[c][64]), bold = STORY.has(c);           // the others' rings are faint, so a busy corner of the map stays calm
+    ctx.beginPath(); ctx.arc(x, y, (14 + (bold ? 46 : 22) * ease(rt)) * U, 0, 7);
+    ctx.strokeStyle = D.colors[pu.band]; ctx.lineWidth = (1.5 + (bold ? 5 : 1.5) * (1 - rt)) * U; ctx.globalAlpha = (1 - rt) * (bold ? 0.95 : 0.4) * fadeOut; ctx.stroke();
+  }
+  if (labelsOn()) for (const [c, t] of tally) {
+    const n = [...t.values()].reduce((s, v) => s + v, 0), a = vis.get(c) || 0;
+    if (n < 2 || a < 0.05 || !STORY.has(c)) continue;
+    const [x, y] = scr(...gc[c][64]), label = `\u00d7${n}`;
+    ctx.font = `800 ${26 * U}px ${FONT}`;
+    const w = ctx.measureText(label).width + 22 * U, xr = SAFE ? SAFE.r : W - 20 * U, xl = SAFE ? SAFE.l : 20 * U;
+    const bx = Math.max(xl, x + 20 * U + w < xr ? x + 20 * U : x - 20 * U - w), by = y - 46 * U;
+    ctx.globalAlpha = a; ctx.fillStyle = "rgba(8,11,22,.85)"; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2 * U;
+    ctx.beginPath(); ctx.roundRect(bx, by, w, 36 * U, 18 * U); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#ffffff"; ctx.textAlign = "center"; ctx.fillText(label, bx + w / 2, by + 27 * U);
+  }
   ctx.restore(); ctx.globalAlpha = 1;
   // your station
   const [hx, hy] = scr(HLAT, HLNG);
@@ -862,33 +917,42 @@ function drawSpots() {
   ctx.closePath(); ctx.fillStyle = "#fff"; ctx.fill();
 }
 
+// A card, in its own strip under the map (STRIP), read at a glance: who and where on top, why below, then the bands with how many spots on
+// each (a contact: the bands worked), which keep counting while it shows. A ring marks the station on the map.
 function drawCallout(c) {
-  if (c.at === null) return;
-  const p = c.path, [sx, sy] = scr(...gc[p.call][64]);
-  const age = clock - c.at, a = Math.min(1, age / 0.3) * Math.min(1, (c.life - age) / 0.5);
+  const p = c.path, age = clock - c.at, a = Math.min(1, age / 0.25) * Math.min(1, (c.life - age) / 0.4);
   if (a <= 0) return;
-  const sc = c.big ? 1 : 0.75, col = D.colors[p.band];
-  // a contact says QSO and has no signal number (the logged report is not reliable); an RBN spot says who heard you and how strong
-  const about = p.q && /^center of/.test(QINFO[p.call].source) ? "about " : "";
-  const lines = [[name(p.call), 40 * sc, "#ffffff", 800], [[countryOf(p.call), p.why].filter(Boolean).join(" \u00b7 "), 28 * sc, "#ffd23c", 700],
-                 [p.q ? `${about}${miles(dist[p.call])} ${UNIT} · ${p.band} · ${hhmm(p.first)} UTC` : `${miles(dist[p.call])} ${UNIT} · ${p.band} · ${p.snr} dB · ${hhmm(p.first)} UTC`,
-                  22 * sc, "#dbe4ff", 500]];
-  const pp = p.q && QINFO[p.call].p2p;
-  ctx.font = `800 ${40 * sc * U}px ${FONT}`; let bw = ctx.measureText(name(p.call)).width + (pp ? 190 * sc * U : 0);     // room for "park to park"
-  ctx.font = `500 ${22 * sc * U}px ${FONT}`; bw = Math.max(bw, ctx.measureText(lines[2][0]).width);
-  ctx.font = `700 ${28 * sc * U}px ${FONT}`; bw = Math.max(bw, ctx.measureText(lines[1][0]).width) + 44 * sc * U;
-  const xl = SAFE ? SAFE.l : 30 * U, xr = SAFE ? SAFE.r : W - 30 * U, yb = SAFE ? box.cy + box.h / 2 : H - 220 * U;
-  const bh = 166 * sc * U, left = sx + 50 * U + bw > xr;
-  let bx = left ? sx - 50 * U - bw : sx + 50 * U, by = sy - 60 * U - bh;
-  bx = Math.max(xl, Math.min(xr - bw, bx)); by = Math.max(box.cy - box.h / 2, Math.min(yb - bh, by));
-  ctx.globalAlpha = a; ctx.strokeStyle = col; ctx.lineWidth = 2.5 * U;
-  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(left ? bx + bw : bx, by + bh); ctx.stroke();
-  ctx.fillStyle = "rgba(8,11,22,.88)"; ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 14 * U); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = col; ctx.fillRect(bx + 10 * U, by + 16 * U, 5 * U, bh - 32 * U);
+  const col = D.colors[p.band], [sx, sy] = scr(...gc[p.call][64]), S = STRIP, k = S.k;
+  ctx.globalAlpha = a; ctx.strokeStyle = col; ctx.lineWidth = 4 * U;
+  ctx.beginPath(); ctx.arc(sx, sy, 30 * U, 0, 7); ctx.stroke();
+  ctx.fillStyle = "rgba(8,11,22,.9)"; ctx.lineWidth = 3 * U;
+  ctx.beginPath(); ctx.roundRect(S.x, S.y, S.w, S.h, 18 * U); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = col; ctx.fillRect(S.x + 12 * U, S.y + 18 * U, 6 * U, S.h - 36 * U);
   ctx.globalAlpha = 1;
-  let y = by + 50 * sc * U;
-  for (const [t, size, color, weight] of lines) { text(t, bx + 28 * sc * U, y, size, color, weight, "left", a); y += (size + 14) * U; }
-  if (pp) { ctx.font = `800 ${40 * sc * U}px ${FONT}`; text("park to park", bx + 28 * sc * U + ctx.measureText(name(p.call)).width + 18 * sc * U, by + 46 * sc * U, 22 * sc, PARK, 800, "left", a); }
+  const x = S.x + 36 * U, room = S.w - 60 * U;
+  const fitted = (t, size, weight) => { ctx.font = `${weight} ${size * U}px ${FONT}`; return size * Math.min(1, room / Math.max(1, ctx.measureText(t).width)); };
+  const who = [name(p.call), countryOf(p.call)].filter(Boolean).join(" · ");
+  text(who, x, S.y + 62 * k * U, fitted(who, 50 * k, 800), "#ffffff", 800, "left", a);
+  // a contact placed at its country's centre says "about"; a contact has no signal number (the logged report is not reliable)
+  const about = p.q && /^center of/.test(QINFO[p.call].source) ? "about " : "", reach = `${about}${miles(dist[p.call])} ${UNIT}`;
+  const why = [p.nb ? p.why : p.why ? `${p.why} · ${reach}` : reach, p.q && QINFO[p.call].p2p ? "park to park" : ""].filter(Boolean).join(" · ");
+  text(why, x, S.y + 112 * k * U, fitted(why, 36 * k, 700), p.nb ? col : "#ffd23c", 700, "left", a);
+  bandChips(tally.get(p.call) || new Map([[p.band, 1]]), x, S.y + 128 * k * U, 30 * k, a);
+}
+const darkColour = hex => { const v = parseInt(String(hex).slice(1, 7), 16); return ((v >> 16) * 299 + ((v >> 8) & 255) * 587 + (v & 255) * 114) / 1000 < 150; };
+function bandChips(t, x, top, size, a, centre = false) {      // a station's bands, each in its colour, with its count (a contact's only when more than one)
+  const chips = [...t].map(([b, n]) => ({ b, label: MODE === "qso" && n < 2 ? b : `${b} ×${n}` }));
+  ctx.font = `800 ${size * U}px ${FONT}`;
+  const h = size * 1.5 * U, gap = 12 * U, ws = chips.map(c => ctx.measureText(c.label).width + size * 1.1 * U);
+  let cx = centre ? x - ws.reduce((s, w) => s + w + gap, -gap) / 2 : x;
+  chips.forEach((c, i) => {
+    const col = D.colors[c.b] || "#888888";
+    ctx.globalAlpha = a; ctx.fillStyle = col; ctx.beginPath(); ctx.roundRect(cx, top, ws[i], h, h / 2); ctx.fill();
+    ctx.fillStyle = darkColour(col) ? "#ffffff" : "#0b0d14"; ctx.textAlign = "left"; ctx.font = `800 ${size * U}px ${FONT}`;
+    ctx.fillText(c.label, cx + size * 0.55 * U, top + h / 2 + size * 0.36 * U);
+    cx += ws[i] + gap;
+  });
+  ctx.globalAlpha = 1;
 }
 
 function drawTitles() {
@@ -991,8 +1055,9 @@ function drawTitles() {
     parkMark(kx + 14 * U, keyY - 6 * U, 6 * U, kA);
     text("park to park", kx + 50 * U, keyY, 22, "#dbe4ff", 700, "left", kA);
   }
-  const bigOn = callouts.some(c => c.big && c.at !== null);
-  if (labelsOn()) callouts.filter(c => c.big || !bigOn).forEach(drawCallout);        // a big label hides any small one, so they never overlap; drawn over the bands
+  // one card at a time, in its strip (a stop's card first, else the newest); none once the closing card comes
+  const shown = callouts.filter(c => c.at !== null), card = shown.filter(c => c.big).pop() || shown.pop();
+  if (labelsOn() && card && phase !== "outro" && phase !== "done") drawCallout(card);
   if (!tall) {
     text("FarField Lab", m, H - 16 * U, 22, "#ffffff", 700, "left", 0.8);
     text("Map tiles © Esri", W - m, H - 16 * U, 16, "#9aa4bf", 500, "right", 0.8);
@@ -1034,8 +1099,16 @@ function drawCards() {
     } else {
       line(`${TOTAL.toLocaleString("en-US")} spots`, 0, 72, "#ffffff", 800);
       line(`${ENDING.skimmers} ${NOUN} · ${BANDS.length} band${BANDS.length === 1 ? "" : "s"}`, 62, 34, "#dbe4ff", 600);
-      line(`Farthest: ${far[0]}, ${countryOf(far[0])}`, 128, 30, "#ffd23c", 700);
-      line(`${miles(far[1])} ${UNIT_LONG}`, 168, 30, "#ffd23c", 700);
+      const ft = FULL.get(far[0]);          // the farthest station, when it is DX: its bands with how many spots on each
+      if (ft) {
+        const f = `Farthest: ${far[0]}, ${countryOf(far[0])} · ${miles(far[1])} ${UNIT}`;
+        ctx.font = `700 ${30 * k * U}px ${FONT}`;
+        line(f, 128, 30 * Math.min(1, (cw - 50 * U) / ctx.measureText(f).width), "#ffd23c", 700);
+        bandChips(ft, cx, y + 144 * k * U, 30 * k, a, true);
+      } else {
+        line(`Farthest: ${far[0]}, ${countryOf(far[0])}`, 128, 30, "#ffd23c", 700);
+        line(`${miles(far[1])} ${UNIT_LONG}`, 168, 30, "#ffd23c", 700);
+      }
     }
     const other = MODE === "qso" ? (HAS_RBN ? ` · heard by ${ENDING.skimmers} RBN skimmers` : "") : ONLY ? "" : ` · ${ENDING.qsos} QSOs in my log`;
     line(manyDays() ? `${dayShort(EV[0].m)} ${hhmm(EV[0].m)} – ${dayShort(LAST - 1)} ${hhmm(LAST - 1)} UTC${other}` : `${hhmm(EV[0].m)}–${hhmm(LAST - 1)} UTC${other}`, MODE === "qso" ? 232 : 212, 24, "#b8c4e4", 600);
@@ -1215,11 +1288,12 @@ window._mp4 = mp4;                          // for the checks
 $("play").onclick = () => start(false);
 $("save").onclick = () => makeVideo();
 $("shape").onchange = e => { setShape(e.target.value); if (phase === "done" && !playing) showWholeDay(); };
+$("labels").onchange = () => { setShape($("shape").value); if (phase === "done" && !playing) showWholeDay(); };     // the cards' strip comes or goes
 $("show").onchange = e => { setMode(e.target.value); reset(); clock = 0; phase = "idle"; cam = clampCam(planAt(0)); status.textContent = ""; };
 
 // ---- the pictures: the finished map of the whole day, with the titles and the card, saved as an image without playing the video ----
 function showWholeDay() {
-  reset(); minute = LAST; qCount = EV.length; clock = 100; phaseT = 0; phase = "done";
+  reset(); tally = tallyOf(BEATS); bi = BEATS.length; minute = LAST; qCount = EV.length; clock = 100; phaseT = 0; phase = "done";
   for (const e of EV) { if (!HITS) bandCount[e.band]++; lastSeen[e.band] = LAST; if (e.p2p) ppSeen.add(e.call + "|" + e.band); (e.q ? worked : heard).set(e.call, e.band); }
   if (HITS) countHits();
 }

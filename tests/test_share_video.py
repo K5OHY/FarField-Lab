@@ -186,11 +186,26 @@ class SpotsVideoData(unittest.TestCase):
         d = sv.spots_video_data(spots_of(("W1SKM", "20m", 10, "14:00", "CW"), ("JA1SKM", "20m", 9, "14:10", "CW")), SKIMMERS, (40.3, -80.0), "K3LR")
         self.assertEqual((d["conts"].get("Japan"), d["homeCont"]), ("AS", "NA"))      # first in Asia, from a station in North America
         page = sv.video_page(d)
-        self.assertIn('id="labels" checked', page)                                   # Station labels, on unless unticked
-        self.assertIn("if (labelsOn()) callouts", page)
+        self.assertIn('id="labels" checked', page)                                   # Cards for big moments, on unless unticked
+        self.assertIn("if (labelsOn() && card && ", page)                            # one card at a time, in its strip
+        self.assertIn("if (labelsOn()) { box.h -= sh", page)                         # with the cards on, the map is framed above their strip
         self.assertIn("`first in ${CONT_NAMES[ct] || ct}`", page)
         self.assertIn('"farthest so far"', page)
         self.assertNotIn("else if (dx && isNew && !moment && !callouts.length)", page)  # no label for whichever DX station came next
+
+    def test_every_dx_spot_is_sent_so_repeats_and_new_bands_show(self):
+        # ZL4YL on 10 Dec: five spots on 15m, then one on 12m. The rows join them; the beats keep each one, for the ring and the count
+        sp = spots_of(("JA1SKM", "15m", 22, "14:00", "CW"), ("JA1SKM", "15m", 14, "14:11", "CW"), ("JA1SKM", "15m", 18, "14:22", "CW"),
+                      ("JA1SKM", "12m", 6, "14:55", "CW"), ("W1SKM", "15m", 20, "14:01", "CW"), ("W1SKM", "15m", 21, "14:02", "CW"))
+        d = sv.spots_video_data(sp, SKIMMERS, HOME, "K5OHY")
+        self.assertEqual([r[1:3] for r in d["spots"]], [["JA1SKM", "15m"], ["W1SKM", "15m"], ["JA1SKM", "12m"]])
+        self.assertEqual(d["beats"], [[0, "JA1SKM", "15m"], [11, "JA1SKM", "15m"], [22, "JA1SKM", "15m"], [55, "JA1SKM", "12m"]])   # DX only
+        page = sv.video_page(d)
+        self.assertIn('`${q ? "worked on" : "heard me on"} ${nb} bands`', page)     # a new band is a moment of its own
+        self.assertIn("pulses.set(call, { at: clock, band })", page)               # a repeat rings the dot
+        self.assertIn("bandChips(ft, cx", page)                                     # the closing card keeps the farthest station's bands
+        wspr = sv.spots_video_data(sp, SKIMMERS, HOME, "K5OHY", kind="WSPR")
+        self.assertEqual(wspr["beats"], [])                                         # WSPR repeats every two minutes: no rings
 
     def test_two_days_say_their_dates_and_the_ending_says_both_days(self):
         times = pd.date_range("2026-12-03 14:00", "2026-12-04 02:00", freq="30min")                       # heard steadily across midnight
