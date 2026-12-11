@@ -302,6 +302,7 @@ _PAGE = r"""<!DOCTYPE html>
   <label>Antenna <input id="ant" value="" size="16" placeholder="optional, e.g. EFHW at 30 ft"></label>
   <label id="whereL">Park / place <input id="where" value="" size="16" placeholder="optional, e.g. POTA US-2989"></label>
   <label class="chk"><input type="checkbox" id="slow" checked> Slow down for DX</label>
+  <label title="Clean: the paths and dots alone. Standard: a ring for each band and each repeat, and counts where there is room. Full: a count on every DX station">Map detail <select id="detail"><option value="clean">Clean</option><option value="std" selected>Standard</option><option value="full">Full</option></select></label>
   <label class="chk" title="A short card under the map when something stands out: a new continent, the farthest so far, a DX station on another band"><input type="checkbox" id="labels" checked> Cards for big moments</label>
   <label class="chk" title="Only on this screen: it is never in the saved video or picture"><input type="checkbox" id="guideOn"> Show where YouTube and Instagram put their buttons</label>
   <button id="save">Save video</button>
@@ -396,6 +397,29 @@ const QSO_MIN = D.qsos.map(q => q[0]).sort((a, b) => a - b);
 const upTo = (list, m) => { let lo = 0, hi = list.length; while (lo < hi) { const k = (lo + hi) >> 1; if (list[k] <= m) lo = k + 1; else hi = k; } return lo; };   // how many of a sorted list are <= m
 let MODE = "qso", EV = ALL.qso, LAST = 1, BANDS = D.bands, near = [], wholeDay = null;
 let BEATS = [], FULL = new Map();           // every spot (or contact) of a DX station, in order; and each one's bands with their counts, the whole day
+// A DX station heard on more than one band: a ring for each band round its dot, the first band innermost, so the bands read at a glance
+// however busy the map is (lines on one route would cover each other)
+const RING_GAP = 8, COUNTS_MAX = 6;
+// Standard detail keeps the map calm: a story station always gets its marks; any other only while it touches none drawn so far
+// (its rings' circle and its count's box, with a little gap), and no more than COUNTS_MAX of them. Clean and Full need no room.
+function roomFor(det) {
+  const circles = [], boxes = [], m = 6 * U; let extra = 0;
+  return (story, x, y, r, box) => {
+    if (det === "std" && !story) {
+      if (extra >= COUNTS_MAX) return false;
+      if (circles.some(([cx, cy, cr]) => Math.hypot(x - cx, y - cy) < r + cr + m)) return false;
+      if (box && boxes.some(b => box[0] < b[2] + m && box[2] + m > b[0] && box[1] < b[3] + m && box[3] + m > b[1])) return false;
+      extra++;
+    }
+    circles.push([x, y, r]); if (box) boxes.push(box);
+    return true;
+  };
+}
+function bandRings(c, t, a, r0, w = 3.5) {
+  const [x, y] = scr(...gc[c][64]); let i = 0;
+  for (const b of t.keys()) { ctx.beginPath(); ctx.arc(x, y, (r0 + i * RING_GAP) * U, 0, 7); ctx.strokeStyle = D.colors[b]; ctx.lineWidth = w * U; ctx.globalAlpha = a; ctx.stroke(); i++; }
+  ctx.globalAlpha = 1;
+}
 const tallyOf = list => { const t = new Map(); for (const { call, band } of list) { const b = t.get(call) || new Map(); b.set(band, (b.get(band) || 0) + 1); t.set(call, b); } return t; };
 const QFADE = 45;                           // minutes a contact's path stays (a DX contact: DX_FADE)
 
@@ -568,6 +592,7 @@ function record(c) {
   return why;
 }
 const labelsOn = () => document.getElementById("labels").checked;
+const detail = () => document.getElementById("detail").value;     // clean, std or full: how much the map marks the DX stations heard again
 function recordsOf(events) {             // the stations of a whole play that set a record, worked out before it plays (for the slow-downs)
   const was = [contSeen, farBest], out = new Set(), seen = new Set();
   contSeen = new Set(); farBest = 0;
@@ -642,6 +667,14 @@ function countHits() {               // My spots: every spot up to this minute, 
   qCount = 0;
   for (const b of BANDS) { bandCount[b] = upTo(HITS[b] || [], minute); qCount += bandCount[b]; }
 }
+function bandsAt(call, m) {          // a station's spots per band up to minute m: a card's chips, fixed when it comes on so they match its words
+  const t = new Map(); for (const b of BEATS) if (b.call === call && b.m <= m) t.set(b.band, (t.get(b.band) || 0) + 1);
+  return t;
+}
+function startMoment(p) {             // a stop: the day slows, and its card comes on the same beat as the path sets off
+  moment = { at: clock, path: p }; lastMomentAt = clock;
+  callouts.push({ path: p, at: clock, life: Math.min(3.4, MOMENT * 0.8), big: true, t: bandsAt(p.call, p.first) });
+}
 function tick(dt) {
   clock += dt;
   if (phase === "intro" && clock >= INTRO) phase = "play";
@@ -666,18 +699,19 @@ function tick(dt) {
     let p = paths.get(key);
     if (p && m - Math.max(p.last, p.until) <= fade(p)) { p.last = m; p.until = Math.max(p.until, end); p.snr = Math.max(p.snr, snr); p.p2p = p.p2p || p2p; continue; }
     const isNew = !(q ? worked : heard).has(call), why = isNew ? record(call) : "";       // record() names a station once, whichever band comes first
-    const nb = isNew ? 0 : NEWBAND.get(key) || 0;                                       // a DX station on another band, picked for a stop of its own
+    const nb = isNew || p ? 0 : NEWBAND.get(key) || 0;                                  // a DX station on another band, picked for a stop of its own: only its first time on that band, not when it comes back after a pause
     p = { call, band, dx, snr, q, p2p, first: m, last: m, until: end, progress: 0, landed: null, why: why || (nb ? `${q ? "worked on" : "heard me on"} ${nb} bands` : ""), nb: nb > 0 };
     paths.set(key, p);
     if (dx && ((isNew && chosen.has(call)) || nb) && document.getElementById("slow").checked) {
-      if (!moment) { moment = { at: clock, path: p }; lastMomentAt = clock; } else queued.push(p);      // one at a time: the next waits its turn
+      if (!moment) startMoment(p); else queued.push(p);      // one at a time: the next waits its turn
     }
     else if (p.why && labelsOn()) waiting.push(p);                                // shown when nothing else is, in turn
   }
   while (phase !== "intro" && bi < BEATS.length && BEATS[bi].m <= minute) {     // a DX station heard: its count; heard again on a band, a ring
     const { m, call, band } = BEATS[bi++], t = tally.get(call) || new Map(), again = t.has(band);
     t.set(band, (t.get(band) || 0) + 1); tally.set(call, t);
-    if (again) { pulses.set(call, { at: clock, band }); const p = paths.get(call + "|" + band); if (p) p.last = Math.max(p.last, m); }    // and its path glows again
+    if (again || t.size > 1) pulses.set(call, { at: clock, band });       // heard again, or on a new band: a ring
+    if (again) { const p = paths.get(call + "|" + band); if (p) p.last = Math.max(p.last, m); }    // and its path glows again
   }
   for (const [key, p] of paths) {
     if (p.landed === null) {
@@ -685,20 +719,19 @@ function tick(dt) {
       p.progress = Math.min(1, p.progress + (star ? dt / DX_GROW : dt * Math.max(speed, 0.35) / (p.dx ? 1.1 : GROW)));
       if (p.progress >= 1) {
         p.landed = clock; (p.q ? worked : heard).set(p.call, p.band);
-        if (star) callouts.push({ path: p, at: clock, life: Math.min(3.4, MOMENT * 0.8), big: true });
         for (const c of callouts) if (c.path === p && c.at === null) c.at = clock;
       }
     } else if (age(p) > fade(p)) paths.delete(key);
   }
   if (HITS) countHits();
   if (moment && clock - moment.at > MOMENT) moment = null;
-  while (!moment && queued.length) { const p = queued.shift(); if (p.landed === null || clock - p.landed < 0.6) { moment = { at: clock, path: p }; lastMomentAt = clock; } }
+  while (!moment && queued.length) { const p = queued.shift(); if (p.landed === null || clock - p.landed < 0.6) startMoment(p); }
   callouts = callouts.filter(c => c.at === null || clock - c.at < c.life);
   while (!moment && !callouts.length && waiting.length) {           // a record's label, once the map has room for it (not if its day has moved on far)
     const p = waiting.shift(), late = minute - p.first, first = p.why.startsWith("first");
     // a station's continent first is the day's story, so it waits longer; with more waiting, each is shown for less time (its time is on it)
     if (late < (first ? Math.max(30, LAST / 8) : Math.max(20, LAST / 40)))
-      callouts.push({ path: p, at: p.landed === null ? null : clock, life: waiting.length ? 1.7 : 2.4, big: false });
+      callouts.push({ path: p, at: p.landed === null ? null : clock, life: waiting.length ? 1.7 : 2.4, big: false, t: bandsAt(p.call, p.first) });
   }
 }
 
@@ -836,6 +869,11 @@ function drawDayMap(t) {
       ctx.lineWidth = 1.2 * U; ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.stroke();
     }
   }
+  const det = detail(), room = roomFor(det), many = [...FULL].filter(([c, bt]) => bt.size > 1 && gc[c]);       // the whole day's bands of each DX station
+  if (det !== "clean") for (const [c, bt] of many.sort((p, q) => STORY.has(q[0]) - STORY.has(p[0]) || dist[q[0]] - dist[p[0]])) {
+    const [x, y] = scr(...gc[c][64]);
+    if (room(STORY.has(c), x, y, (12 + bt.size * RING_GAP) * U)) bandRings(c, bt, a, 12);
+  }
   ctx.globalAlpha = 1;
 }
 function drawSpots() {
@@ -886,23 +924,35 @@ function drawSpots() {
       ctx.strokeStyle = D.colors[p.band]; ctx.lineWidth = (p.dx ? 4 : 2) * U; ctx.globalAlpha = (1 - rt) * (p.dx ? 0.9 : 0.55) * fadeOut; ctx.stroke();
     }
   }
-  // a DX station heard again: a ring in the band's colour at its dot and, with the cards on, how many spots it has sent so far
+  // a DX station heard again or on a new band: a ring in the band's colour at its dot (Map detail: none when Clean; bold for every one when Full)
   const vis = new Map();
   for (const p of list) if (p.landed !== null) vis.set(p.call, Math.max(vis.get(p.call) || 0, Math.max(0, 1 - age(p) / fade(p)) * fadeOut));
-  for (const [c, pu] of pulses) {
+  const det = detail();
+  if (det !== "clean") for (const [c, pu] of pulses) {
     const rt = (clock - pu.at) / 0.9;
     if (rt >= 1 || !vis.get(c)) continue;
-    const [x, y] = scr(...gc[c][64]), bold = STORY.has(c);           // the others' rings are faint, so a busy corner of the map stays calm
+    const [x, y] = scr(...gc[c][64]), bold = det === "full" || STORY.has(c);           // the others' rings are faint, so a busy corner of the map stays calm
     ctx.beginPath(); ctx.arc(x, y, (14 + (bold ? 46 : 22) * ease(rt)) * U, 0, 7);
     ctx.strokeStyle = D.colors[pu.band]; ctx.lineWidth = (1.5 + (bold ? 5 : 1.5) * (1 - rt)) * U; ctx.globalAlpha = (1 - rt) * (bold ? 0.95 : 0.4) * fadeOut; ctx.stroke();
   }
-  if (labelsOn()) for (const [c, t] of tally) {
+  // Each DX station heard more than once: a ring per band heard so far and how many spots it has sent. Standard: the story stations
+  // first, then the others (farthest first) only where there is room, so a contest weekend with hundreds of DX stations stays calm
+  // and a quiet day shows most of them. Full: every one.
+  const want = [];
+  if (det !== "clean") for (const [c, t] of tally) {
     const n = [...t.values()].reduce((s, v) => s + v, 0), a = vis.get(c) || 0;
-    if (n < 2 || a < 0.05 || !STORY.has(c)) continue;
+    if (n >= 2 && a >= 0.05) want.push({ c, t, n, a, story: STORY.has(c) });
+  }
+  want.sort((p, q) => q.story - p.story || dist[q.c] - dist[p.c] || q.n - p.n);
+  const room = roomFor(det);
+  for (const { c, t, n, a, story } of want) {
     const [x, y] = scr(...gc[c][64]), label = `\u00d7${n}`;
     ctx.font = `800 ${26 * U}px ${FONT}`;
     const w = ctx.measureText(label).width + 22 * U, xr = SAFE ? SAFE.r : W - 20 * U, xl = SAFE ? SAFE.l : 20 * U;
-    const bx = Math.max(xl, x + 20 * U + w < xr ? x + 20 * U : x - 20 * U - w), by = y - 46 * U;
+    const o = (t.size > 1 ? 17 + t.size * RING_GAP : 20) * U;          // clear of its band rings
+    const bx = Math.max(xl, x + o + w < xr ? x + o : x - o - w), by = y - o - 26 * U;
+    if (!room(story, x, y, o, [bx, by, bx + w, by + 36 * U])) continue;
+    if (t.size > 1) bandRings(c, t, a, 17, 5);
     ctx.globalAlpha = a; ctx.fillStyle = "rgba(8,11,22,.85)"; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2 * U;
     ctx.beginPath(); ctx.roundRect(bx, by, w, 36 * U, 18 * U); ctx.fill(); ctx.stroke();
     ctx.fillStyle = "#ffffff"; ctx.textAlign = "center"; ctx.fillText(label, bx + w / 2, by + 27 * U);
@@ -923,9 +973,10 @@ function drawCallout(c) {
   const p = c.path, age = clock - c.at, a = Math.min(1, age / 0.25) * Math.min(1, (c.life - age) / 0.4);
   if (a <= 0) return;
   const col = D.colors[p.band], [sx, sy] = scr(...gc[p.call][64]), S = STRIP, k = S.k;
-  ctx.globalAlpha = a; ctx.strokeStyle = col; ctx.lineWidth = 4 * U;
-  ctx.beginPath(); ctx.arc(sx, sy, 30 * U, 0, 7); ctx.stroke();
-  ctx.fillStyle = "rgba(8,11,22,.9)"; ctx.lineWidth = 3 * U;
+  // the station's ring: white (not a band), thin, outside its band rings so they stay clear
+  const nb = (tally.get(p.call) || new Map()).size, rr = nb > 1 ? 17 + nb * RING_GAP + 10 : 30;
+  ctx.globalAlpha = a; ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 2.5 * U; ctx.beginPath(); ctx.arc(sx, sy, rr * U, 0, 7); ctx.stroke();
+  ctx.strokeStyle = col; ctx.fillStyle = "rgba(8,11,22,.9)"; ctx.lineWidth = 3 * U;
   ctx.beginPath(); ctx.roundRect(S.x, S.y, S.w, S.h, 18 * U); ctx.fill(); ctx.stroke();
   ctx.fillStyle = col; ctx.fillRect(S.x + 12 * U, S.y + 18 * U, 6 * U, S.h - 36 * U);
   ctx.globalAlpha = 1;
@@ -937,7 +988,7 @@ function drawCallout(c) {
   const about = p.q && /^center of/.test(QINFO[p.call].source) ? "about " : "", reach = `${about}${miles(dist[p.call])} ${UNIT}`;
   const why = [p.nb ? p.why : p.why ? `${p.why} · ${reach}` : reach, p.q && QINFO[p.call].p2p ? "park to park" : ""].filter(Boolean).join(" · ");
   text(why, x, S.y + 112 * k * U, fitted(why, 36 * k, 700), p.nb ? col : "#ffd23c", 700, "left", a);
-  bandChips(tally.get(p.call) || new Map([[p.band, 1]]), x, S.y + 128 * k * U, 30 * k, a);
+  bandChips(c.t.size ? c.t : new Map([[p.band, 1]]), x, S.y + 128 * k * U, 30 * k, a);
 }
 const darkColour = hex => { const v = parseInt(String(hex).slice(1, 7), 16); return ((v >> 16) * 299 + ((v >> 8) & 255) * 587 + (v & 255) * 114) / 1000 < 150; };
 function bandChips(t, x, top, size, a, centre = false) {      // a station's bands, each in its colour, with its count (a contact's only when more than one)
@@ -1162,7 +1213,7 @@ function playFor(total) {
   for (let i = 0; i < 8; i++) { const got = dryRun(play); if (Math.abs(total - got) < err) { err = Math.abs(total - got); best = play; } if (err < 0.1) break; play = Math.max(4, play + (total - got) * (i < 4 ? 1 : 0.5)); }
   return best;
 }
-function lock(on) { for (const id of ["save", "shape", "len", "show", "picQ", "picR", "slow", "labels"]) if ($(id)) $(id).disabled = on; $("play").textContent = on ? "Restart" : "Play"; }
+function lock(on) { for (const id of ["save", "shape", "len", "show", "picQ", "picR", "slow", "labels", "detail"]) if ($(id)) $(id).disabled = on; $("play").textContent = on ? "Restart" : "Play"; }
 const fileName = ext => `${D.file}-${D.start.slice(0, 10)}-${MODE === "qso" ? "contacts" : KIND}-replay-${$("shape").value}.${ext}`;
 function hand(blob, name) {                 // the finished file, to the visitor's downloads
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
@@ -1288,6 +1339,7 @@ window._mp4 = mp4;                          // for the checks
 $("play").onclick = () => start(false);
 $("save").onclick = () => makeVideo();
 $("shape").onchange = e => { setShape(e.target.value); if (phase === "done" && !playing) showWholeDay(); };
+$("detail").onchange = () => { if (phase === "done" && !playing) showWholeDay(); };
 $("labels").onchange = () => { setShape($("shape").value); if (phase === "done" && !playing) showWholeDay(); };     // the cards' strip comes or goes
 $("show").onchange = e => { setMode(e.target.value); reset(); clock = 0; phase = "idle"; cam = clampCam(planAt(0)); status.textContent = ""; };
 

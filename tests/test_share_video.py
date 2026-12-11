@@ -204,6 +204,11 @@ class SpotsVideoData(unittest.TestCase):
         self.assertIn('`${q ? "worked on" : "heard me on"} ${nb} bands`', page)     # a new band is a moment of its own
         self.assertIn("pulses.set(call, { at: clock, band })", page)               # a repeat rings the dot
         self.assertIn("bandChips(ft, cx", page)                                     # the closing card keeps the farthest station's bands
+        self.assertIn("if (room(STORY.has(c), x, y, (12 + bt.size * RING_GAP) * U)) bandRings(c, bt, a, 12)", page)           # the end map: a ring per band round a DX station's dot
+        self.assertIn("if (t.size > 1) bandRings(c, t, a, 17, 5)", page)               # and while it plays, the bands heard so far
+        self.assertIn("const nb = isNew || p ? 0 : NEWBAND.get(key) || 0", page)      # a new band is news once, not again after a quiet hour
+        self.assertIn("if (extra >= COUNTS_MAX) return false", page)                        # counts only where there is room, at most a few at once
+        self.assertIn('<option value="std" selected>Standard</option>', page)       # Map detail: Clean, Standard, Full
         wspr = sv.spots_video_data(sp, SKIMMERS, HOME, "K5OHY", kind="WSPR")
         self.assertEqual(wspr["beats"], [])                                         # WSPR repeats every two minutes: no rings
 
