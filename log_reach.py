@@ -38,6 +38,38 @@ def window_spots(log, spots, band, minutes=WINDOW_MIN):
     return spots[keep], len(wins)
 
 
+SESSION_PAD_MIN, SESSION_GAP_H = 30, 3
+
+
+def session_stretches(log, pad_min=SESSION_PAD_MIN, gap_h=SESSION_GAP_H):
+    """The log's outings as (start, end): its contacts split where none were made for `gap_h` hours or more (another day, or a second outing the same day),
+    each widened by `pad_min` either side, so CQs a little before the first contact and after the last are in."""
+    times = log["time"].dropna().sort_values()
+    if times.empty:
+        return []
+    out, lo, hi, pad = [], times.iloc[0], times.iloc[0], pd.Timedelta(minutes=pad_min)
+    for t in times.iloc[1:]:
+        if t - hi >= pd.Timedelta(hours=gap_h):
+            out.append((lo - pad, hi + pad))
+            lo = t
+        hi = t
+    out.append((lo - pad, hi + pad))
+    return out
+
+
+def heard_in_session(log, spots, band=None):
+    """Your spots on `band` (every band when None) during the log's outings: where RBN heard you, for the map beside the stations you worked. Unlike the card's half hours,
+    a run that starts just before a half hour, or a band where you called CQ and worked nobody, is all there."""
+    if spots is None or len(spots) == 0:
+        return spots.iloc[0:0] if spots is not None else pd.DataFrame({"spotter": [], "band": [], "snr": [], "time": pd.to_datetime([])})
+    keep = pd.Series(False, index=spots.index)
+    for lo, hi in session_stretches(log):
+        keep |= (spots["time"] >= lo) & (spots["time"] <= hi)
+    if band is not None:
+        keep &= spots["band"] == band
+    return spots[keep]
+
+
 def session_spots(log, spots, minutes=WINDOW_MIN):
     """Your spots that belong to this log: on each band, the ones in the half hours holding a logged CW contact on it, as the map and the card count them. Spots from
     another outing the same day, or on a band with no CW contact (a warm-up, a quick check), are left out, so the tile and the sending speed describe this session."""

@@ -414,6 +414,7 @@ def _reach_card(cw, log, spots, locs, home, days, missing, live=()):
     html = lh.reach_html(rows, BAND_COLORS, len(heard), lreach.reporter_count(heard), title=False)
     if html:                    # folded: the findings row and the maps for CW already say who heard you and where; the counts against the skimmers listening are here
         with st.expander(REACH_TITLE, expanded=False):
+            st.caption("Counts: the half hours with a CW contact on each band (RBN gives who was listening per half hour) → can be < the maps above (whole session).")
             st.html(lh.CSS + lh.with_id(html, "sec-rbn"))
 
 
@@ -869,6 +870,8 @@ def _maps_section(log, result, spots, locs, home, label, who, tiles, units, dige
     if result is not None:
         shown = set(result["bands"]["band"])
         bands = [b for b in lc.bands_top_down(log) if b in shown] or lc.bands_top_down(log)
+        extra = set(lreach.heard_in_session(log, spots)["band"]) - set(bands) if has_cw else set()      # a band you called CQ on and worked nobody: where RBN heard you, beside an empty map
+        bands = sorted(set(bands) | extra, key=lc._rank, reverse=True)
         first = _default_band(bands, result["regions"])
     else:                       # no RBN to compare with: the stations you worked are still mapped, for every band of the log
         bands = lc.bands_top_down(log)
@@ -890,7 +893,7 @@ def _maps_section(log, result, spots, locs, home, label, who, tiles, units, dige
         places = _places_for(rows, digest, locs, _log_grids(log), log.attrs.get("call_places"), _ref_grids(log))
         worked = lc.where_worked(shown_log, places)
         worked = worked.assign(bands_worked=worked["call"].map(log.groupby("call")["band"].nunique()))
-        heard, half_hours = lreach.window_spots(log, spots, pick)        # the same half hours, and the same skimmers, as the card under the maps
+        heard = lreach.heard_in_session(log, spots, pick)                 # every spot on this band during the outing: where you were heard, beside who you worked
         n_heard = lreach.reporter_count(heard)
         view = _view_points(home, heard, worked, locs)
         missing = shown_log["call"].nunique() - worked["call"].nunique()
@@ -899,16 +902,16 @@ def _maps_section(log, result, spots, locs, home, label, who, tiles, units, dige
                      if has_cw else ""),
             "right": build_map(spots.iloc[0:0], locs, home, label, who, False, tiles, units, None, title=f"{who} \u00b7 worked on {pick}",
                                contacts=worked if len(worked) else None, show_spots=False, contact_paths=False, view=view, show_legend=False).get_root().render(),
-            "left_caption": (f"{n_heard} skimmer{'s' if n_heard != 1 else ''} · {pick} · while you were working stations · dot = best SNR"
-                             if len(heard) else (f"No skimmer heard you on {pick} while you were working stations."
-                                                 if half_hours and result is not None else
-                                                 f"No CW contacts on {pick} → no skimmer map." if not half_hours and result is not None else
+            "left_caption": (f"{n_heard} skimmer{'s' if n_heard != 1 else ''} · {len(heard)} spot{'s' if len(heard) != 1 else ''} · {pick} · this session · dot = best SNR"
+                             if len(heard) else (f"No skimmer heard you on {pick} this session." if result is not None else
                                                  "No RBN spots → no skimmer map. The stations you worked are on the right.")),
-            "right_caption": (f"{worked['call'].nunique()} stations" + (f" · {missing} not placed" if missing else "")
+            "right_caption": (f"{worked['call'].nunique()} station{'s' if worked['call'].nunique() != 1 else ''}" + (f" · {missing} not placed" if missing else "")
                               + (f" · {int((shown_log['mode'] != 'CW').sum())} in other modes (not compared with RBN)" if has_cw and (shown_log["mode"] != "CW").any() else "")
                               + " · colour = report received · black ring = 2+ bands · click one for its contacts"),
         }
-        if shown_log.empty and len(mine):            # e.g. a band worked only in SSB, with CW contacts only ticked: say why the map is empty and how to see the contacts
+        if mine.empty:
+            drawn["right_caption"] = f"No contacts on {pick}."
+        elif shown_log.empty:            # e.g. a band worked only in SSB, with CW contacts only ticked: say why the map is empty and how to see the contacts
             drawn["right_caption"] = (f"There are no CW contacts on {pick}, only {len(mine)} in other modes, which are not compared with RBN. "
                                       "Untick **CW contacts only** to see them.")
         kept["maps"][key] = drawn

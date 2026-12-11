@@ -219,3 +219,31 @@ class TheCard(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheSessionMap(unittest.TestCase):
+    """The map beside the stations you worked shows every spot of the band during the outing, not only the card's half hours (10 Dec 2026: a 10m run began at
+    18:29:33, its one contact was at 18:34, and the half hour from 18:30 left out the Canary Islands and Seattle)."""
+
+    def test_a_run_just_before_the_half_hour_is_on_the_map(self):
+        log = log_of(rec("A1AAA", "1712", band="15m"), rec("N2KW", "1834", band="10m"), rec("A1BBB", "2220", band="15m"))
+        sp = spots(("EA8BFK", "10m", "2026-11-18 18:29:56"), ("K5EM", "10m", "2026-11-18 18:29:58"), ("NB3A", "10m", "2026-11-18 18:49:35"))
+        self.assertEqual(len(lr.window_spots(log, sp, "10m")[0]), 1)                       # the card's half hour: only the 18:49 spot
+        self.assertEqual(sorted(lr.heard_in_session(log, sp, "10m")["spotter"]), ["EA8BFK", "K5EM", "NB3A"])
+
+    def test_a_band_with_spots_and_no_contact_is_there(self):
+        log = log_of(rec("A1AAA", "1400"), rec("A1BBB", "1500"))
+        sp = spots(("W1AW-2", "10m", "2026-11-18 14:20"))
+        self.assertEqual(len(lr.heard_in_session(log, sp, "10m")), 1)
+
+    def test_another_outing_the_same_day_is_left_out(self):
+        log = log_of(rec("A1AAA", "1400"), rec("A1BBB", "1500"))
+        sp = spots(("W1AW-2", "20m", "2026-11-18 13:35"), ("W1AW-3", "20m", "2026-11-18 15:25"),      # 30 min either side: in
+                   ("K1ABC", "20m", "2026-11-18 13:20"), ("DL1AAA", "20m", "2026-11-18 20:00"))      # before, and an evening outing: out
+        self.assertEqual(sorted(lr.heard_in_session(log, sp, "20m")["spotter"]), ["W1AW-2", "W1AW-3"])
+
+    def test_a_long_gap_splits_the_log_into_outings(self):
+        log = log_of(rec("A1AAA", "1000"), rec("A1BBB", "1800"))
+        sp = spots(("W1AW-2", "20m", "2026-11-18 14:00"), ("W1AW-3", "20m", "2026-11-18 17:45"))
+        self.assertEqual(list(lr.heard_in_session(log, sp, "20m")["spotter"]), ["W1AW-3"])
+        self.assertEqual(len(lr.session_stretches(log)), 2)
