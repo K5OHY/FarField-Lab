@@ -194,16 +194,28 @@ def _replay_html(spots, locs, home, label, callsign, tiles, scale, noun):
 
 def _video_view(spots, locs, home, callsign, kind, units):
     """The Video choice above the map: the spots played back as a short video to post (share_video.py), in place of the map."""
-    data = sv.spots_video_data(spots, locs, home, callsign, kind, units)
+    times = spots.loc[spots["snr"].notna(), "time"]
+    labels = sv.outing_labels(times)
+    outing = None
+    if len(labels) > 1:            # several outings (a week of spots): one at a time, or all of them with the hours between cut out
+        busiest = sv.busiest_outing(times)
+        first, last = pd.Timestamp(sv._naive(times).min()), pd.Timestamp(sv._naive(times).max())
+        choices = list(range(len(labels))) + ["all"]
+        outing = st.selectbox("Play", choices, index=busiest, key=f"spots_outing_{hash(tuple(labels))}",
+                              format_func=lambda k: (f"All {len(labels)} outings · {sv._span_text({first.date(), last.date()})} · gaps cut" if k == "all"
+                                                     else labels[k] + (" · busiest" if k == busiest else "")),
+                              help="An outing ends where nobody heard you for more than 4 h.")
+    data = sv.spots_video_data(spots, locs, home, callsign, kind, units, outing=outing)
     if data is None:
         st.info("No spots that can be placed on the map → no video.")
         return
     st.iframe(sv.video_page(data), height="content")
     day = pd.Timestamp(data["start"]).strftime("%d %b")
-    whole = spots["time"].min().floor("min").strftime("%H:%M") == data["first"] and spots["time"].max().strftime("%H:%M") == data["last"]
-    st.caption(f":material/movie: {day} · {data['first']}–{data['last']} UTC"
-               + ("" if whole else " (busiest stretch · narrow the sidebar's time window for another)")
-               + " · Save video → MP4 made on your computer, nothing uploaded")
+    if data.get("outings", 1) > 1:
+        what = f"{data['dates']} · {data['outings']} outings, the hours between cut · a longer Length (45–60 s) gives each more time"
+    else:
+        what = f"{day} · {data['first']}–{data['last']} UTC" + (" · pick another outing above" if len(labels) > 1 else "")
+    st.caption(f":material/movie: {what} · Save video → MP4 made on your computer, nothing uploaded")
 
 
 def spots_page():

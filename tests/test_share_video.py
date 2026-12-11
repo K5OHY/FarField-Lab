@@ -223,5 +223,46 @@ class SpotsVideoData(unittest.TestCase):
         self.assertIn("manyDays() ? `${dayShort(EV[0].m)}", sv.video_page(d))
 
 
+class SpotsOutings(unittest.TestCase):
+    """My spots, a week loaded: a choice of each outing, or all of them with the hours between cut out."""
+
+    @staticmethod
+    def week():
+        rows = [("W1SKM", "20m", 10, "2026-12-05 21:00"), ("W1SKM", "20m", 12, "2026-12-05 21:20"),                 # outing 1: 2 spots
+                ("DL1SKM", "20m", 9, "2026-12-08 14:00"), ("DL1SKM", "20m", 11, "2026-12-08 14:30"), ("W1SKM", "15m", 8, "2026-12-08 15:00"),
+                ("JA1SKM", "20m", 7, "2026-12-10 17:00")]                                                             # outing 3: 1 spot
+        return pd.DataFrame({"spotter": [r[0] for r in rows], "band": [r[1] for r in rows], "snr": [r[2] for r in rows],
+                             "time": pd.to_datetime([r[3] for r in rows]), "tx_mode": "CW"})
+
+    def test_each_outing_is_named_and_the_busiest_is_picked(self):
+        sp = self.week()
+        self.assertEqual(sv.outing_labels(sp["time"]), ["05 Dec 21:00–21:20 UTC · 2 spots", "08 Dec 14:00–15:00 UTC · 3 spots",
+                                                        "10 Dec 17:00–17:00 UTC · 1 spot"])
+        self.assertEqual(sv.busiest_outing(sp["time"]), 1)
+        d = sv.spots_video_data(sp, SKIMMERS, HOME, "K5OHY")                                     # opens on the busiest, as before
+        self.assertEqual((d["dates"], d["first"], d["last"], d["outings"], d["segs"]), ("8 Dec 2026", "14:00", "15:00", 1, [[0.0, 0.0]]))
+        d = sv.spots_video_data(sp, SKIMMERS, HOME, "K5OHY", outing=0)                           # or any other
+        self.assertEqual((d["dates"], d["first"], d["last"], sorted(d["places"])), ("5 Dec 2026", "21:00", "21:20", ["W1SKM"]))
+
+    def test_all_outings_play_one_after_another_with_the_hours_between_cut(self):
+        d = sv.spots_video_data(self.week(), SKIMMERS, HOME, "K5OHY", outing="all")
+        self.assertEqual((d["dates"], d["first"], d["last"], d["outings"]), ("5–10 Dec 2026", "21:00", "17:00", 3))
+        # outing 1 runs 20 min, then CUT_MIN; outing 2 (60 min) starts at video minute 23 and its real start is 2.7 days on
+        self.assertEqual(d["segs"], [[0.0, 0.0], [23.0, 3900.0], [86.0, 6960.0]])
+        self.assertEqual(d["hits"], {"20m": [0, 20, 23, 53, 86], "15m": [83]})
+        self.assertEqual(sorted(r[0] for r in d["spots"]), [0, 23, 83, 86])
+
+    def test_a_station_heard_in_two_outings_gets_a_path_in_each(self):
+        sp = pd.DataFrame({"spotter": "W1SKM", "band": "20m", "snr": 10, "tx_mode": "CW",
+                           "time": pd.to_datetime(["2026-12-05 21:00", "2026-12-05 21:10", "2026-12-06 03:00"])})   # 6 h apart: two outings
+        d = sv.spots_video_data(sp, SKIMMERS, HOME, "K5OHY", outing="all")
+        self.assertEqual(d["spots"], [[0.0, "W1SKM", "20m", 10, 10.0], [13.0, "W1SKM", "20m", 10, 13.0]])         # not one path across the cut
+
+    def test_one_outing_has_no_choice(self):
+        sp = spots_of(("W1SKM", "20m", 10, "14:00", "CW"), ("W1SKM", "20m", 12, "15:00", "CW"))
+        self.assertEqual(len(sv.outing_labels(sp["time"])), 1)
+        self.assertEqual(sv.spots_video_data(sp, SKIMMERS, HOME, "K5OHY")["outings"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

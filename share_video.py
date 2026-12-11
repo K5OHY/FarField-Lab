@@ -183,26 +183,46 @@ def video_data(log, spots, places, skimmers, home, call, units="mi", grid="", an
 SPOTS_VIDEO_DAYS = 2      # My spots plays up to two days whole: a contest weekend (CQ WW is 48 hours)
 
 
-def busiest_spots(times):
-    """The stretch of spots the My spots video plays: the busiest stretch (a pause of some hours starts a new one), whole up to two days (a
-    contest weekend); of a longer one, its busiest two UTC days in a row. (first, last) or None."""
+def spots_outings(times):
+    """The outings in a set of spots, oldest first: (first, last, spots) for each stretch (a pause of some hours starts a new one, as on the
+    Log page), whole up to two days (a contest weekend); of a longer one (a WSPR station on all week), its busiest two UTC days in a row."""
     t = _naive(pd.Series(times)).dropna().sort_values().reset_index(drop=True)
-    if t.empty:
-        return None
-    parts = stretches(pd.DataFrame({"time": t}))
-    a, b = max(parts, key=lambda ab: int(((t >= ab[0]) & (t <= ab[1])).sum()))
-    if b - a > pd.Timedelta(days=SPOTS_VIDEO_DAYS):
+    out = []
+    for a, b in stretches(pd.DataFrame({"time": t})):
         part = t[(t >= a) & (t <= b)]
-        per_day = part.dt.floor("D").value_counts()
-        first = max(per_day.index, key=lambda d: sum(per_day.get(d + pd.Timedelta(days=k), 0) for k in range(SPOTS_VIDEO_DAYS)))
-        part = part[(part >= first) & (part < first + pd.Timedelta(days=SPOTS_VIDEO_DAYS))]
-        a, b = part.min(), part.max()
-    return a, b
+        if b - a > pd.Timedelta(days=SPOTS_VIDEO_DAYS):
+            per_day = part.dt.floor("D").value_counts()
+            first = max(per_day.index, key=lambda d: sum(per_day.get(d + pd.Timedelta(days=k), 0) for k in range(SPOTS_VIDEO_DAYS)))
+            part = part[(part >= first) & (part < first + pd.Timedelta(days=SPOTS_VIDEO_DAYS))]
+        out.append((part.min(), part.max(), len(part)))
+    return out
 
 
-def spots_video_data(spots, locs, home, call, kind="RBN", units="mi", grid="", antenna=""):
-    """What the My spots video plays: the spots alone, with no log, from the busiest stretch (busiest_spots), at the skimmers or WSPR
-    receivers that can be placed. A station's spots on one band go as one row [first minute, station, band, best SNR, last minute] until a pause
+def busiest_outing(times):
+    """The number of the outing (spots_outings) with the most spots, which the My spots video opens on; None when there are no spots."""
+    parts = spots_outings(times)
+    return max(range(len(parts)), key=lambda i: parts[i][2]) if parts else None
+
+
+def busiest_spots(times):
+    """The stretch of spots the My spots video opens on: the busiest outing (spots_outings). (first, last) or None."""
+    parts, k = spots_outings(times), busiest_outing(times)
+    return None if k is None else parts[k][:2]
+
+
+def outing_labels(times):
+    """Each outing as it is named in the My spots video's choice: '10 Dec 17:11–22:21 UTC · 1,034 spots'."""
+    out = []
+    for a, b, n in spots_outings(times):
+        end = f"{b:%H:%M}" if a.date() == b.date() else f"{b:%d %b %H:%M}"
+        out.append(f"{a:%d %b %H:%M}–{end} UTC · {n:,} spot{'s' if n != 1 else ''}")
+    return out
+
+
+def spots_video_data(spots, locs, home, call, kind="RBN", units="mi", grid="", antenna="", outing=None):
+    """What the My spots video plays: the spots alone, with no log, from one outing (spots_outings: number `outing`, the busiest when None) or
+    from all of them when `outing` is "all", played one after another with the hours between cut out (`segs`, as on the Log page's video),
+    at the skimmers or WSPR receivers that can be placed. A station's spots on one band go as one row [first minute, station, band, best SNR, last minute] until a pause
     of QUIET_MIN minutes, so a busy WSPR day stays light; "hits" keeps the minute of every spot on each band, so the counts stay whole, and
     "beats" every spot of a DX station ([minute, station, band]), so each repeat shows and its count is whole. None
     when no spot can be placed."""
@@ -210,12 +230,30 @@ def spots_video_data(spots, locs, home, call, kind="RBN", units="mi", grid="", a
         return None
     sp = spots[spots["snr"].notna()]
     when = _naive(sp["time"])
-    span = busiest_spots(when)
-    if span is None:
+    parts = spots_outings(when)
+    if not parts:
         return None
-    keep = ((when >= span[0]) & (when <= span[1])).values
-    sp, when = sp[keep], when[keep]
-    start = span[0].floor("min")
+    if outing != "all":
+        k = busiest_outing(when) if outing is None else outing
+        parts = [parts[min(max(int(k), 0), len(parts) - 1)]]
+    keep = pd.Series(False, index=sp.index)
+    for a, b, _ in parts:
+        keep |= ((when >= a) & (when <= b)).values
+    sp, when = sp[keep.values], when[keep.values]
+    bounds = [(a.floor("min"), b) for a, b, _ in parts]
+    start = bounds[0][0]
+    segs, at = [], 0.0                 # each outing in turn, CUT_MIN video minutes apart: the clock then jumps to its real time
+    for a, b in bounds:
+        segs.append([round(at, 2), round((a - start).total_seconds() / 60, 2)])
+        at += (b - a).total_seconds() / 60 + CUT_MIN
+
+    def vmin(t):
+        k = max(i for i, (a, _) in enumerate(bounds) if a <= t) if t >= bounds[0][0] else 0
+        return round(segs[k][0] + (t - bounds[k][0]).total_seconds() / 60, 2)
+
+    def seg_of(m):
+        return max(i for i, (v, _) in enumerate(segs) if v <= m) if m >= 0 else 0
+
     where, groups, hits, far, beats = {}, {}, {}, {}, []
     for spotter, band, snr, t in sorted(zip(sp["spotter"], sp["band"], sp["snr"], when), key=lambda r: r[3]):
         if spotter not in where:
@@ -225,12 +263,12 @@ def spots_video_data(spots, locs, home, call, kind="RBN", units="mi", grid="", a
                 far[spotter] = round(distance_km(home, loc), 1)
         if where[spotter] is None:
             continue
-        m, snr = round((t - start).total_seconds() / 60, 2), int(round(float(snr)))
+        m, snr = vmin(t), int(round(float(snr)))
         hits.setdefault(band, []).append(int(m))
         if far[spotter] >= DX_KM and kind != "WSPR":           # WSPR repeats every two minutes: rings would never stop
             beats.append([m, spotter, band])
         g = groups.setdefault((spotter, band), [])
-        if g and m - g[-1][4] < QUIET_MIN:
+        if g and m - g[-1][4] < QUIET_MIN and seg_of(m) == seg_of(g[-1][4]):     # never across a cut: the player clears the paths there
             g[-1][3], g[-1][4] = max(g[-1][3], snr), m
         else:
             g.append([m, spotter, band, snr, m])
@@ -248,12 +286,12 @@ def spots_video_data(spots, locs, home, call, kind="RBN", units="mi", grid="", a
     lo, hi = min(r[3] for r in rows), max(r[3] for r in rows)
     scale = WSPR_SNR_SCALE if wspr else RBN_SNR_SCALE
     return _with_continents({"call": call, "file": call.replace("/", "-") or "spots", "ref": "", "grid": grid or latlon_to_maidenhead(*home),
-            "dates": _span_text({t.date() for t in when}),
+            "dates": _span_text({t.date() for t in when}), "segs": segs,
             "home": [round(float(home[0]), 4), round(float(home[1]), 4)], "start": start.strftime("%Y-%m-%dT%H:%M:00Z"), "modes": modes, "units": units,
             "antenna": antenna, "bands": bands, "colors": {b: glow_colour(BAND_COLORS.get(b, "#3388ff")) for b in bands},
             "places": skim, "countries": {c: _country(c.split("-")[0]) for c in skim}, "snrLow": lo,
             "dots": [[snr_color(s, scale), round(snr_radius(s, scale), 1)] for s in range(lo, hi + 1)], "spots": rows, "qsos": [],
-            "hits": hits, "beats": beats, "km": {c: far[c] for c in skim}, "kind": "WSPR" if wspr else "RBN", "first": span[0].strftime("%H:%M"), "last": span[1].strftime("%H:%M")}, call)
+            "hits": hits, "beats": beats, "km": {c: far[c] for c in skim}, "kind": "WSPR" if wspr else "RBN", "first": parts[0][0].strftime("%H:%M"), "last": parts[-1][1].strftime("%H:%M"), "outings": len(parts)}, call)
 
 
 def video_page(data):
