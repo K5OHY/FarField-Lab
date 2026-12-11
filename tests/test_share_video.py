@@ -206,7 +206,10 @@ class SpotsVideoData(unittest.TestCase):
         self.assertIn("bandChips(ft, cx", page)                                     # the closing card keeps the farthest station's bands
         self.assertIn("if (room(STORY.has(c), x, y, (12 + bt.size * RING_GAP) * U)) bandRings(c, bt, a, 12)", page)           # the end map: a ring per band round a DX station's dot
         self.assertIn("if (t.size > 1) bandRings(c, t, a, 17, 5)", page)               # and while it plays, the bands heard so far
-        self.assertIn("const nb = isNew || p ? 0 : NEWBAND.get(key) || 0", page)      # a new band is news once, not again after a quiet hour
+        self.assertIn("const nb = isNew || begun.has(key) ? 0 : NEWBAND.get(key) || 0", page)     # a new band is news once, not again after a quiet hour
+        self.assertIn("PLACE = placeMilestone();", page)                              # one place milestone a video ("Canary Islands · 2 receivers · 5 bands")
+        self.assertIn("if (!tall && !endSpot) endSpot = endCorner(cw, ch);", page)   # square and wide: the closing card where it covers least
+        self.assertIn("  MOMENT = Math.min(4.2, 1.8 + len * 0.055);", page)        # a stop is shorter in a short video
         self.assertIn("if (extra >= COUNTS_MAX) return false", page)                        # counts only where there is room, at most a few at once
         self.assertIn('<option value="std" selected>Standard</option>', page)       # Map detail: Clean, Standard, Full
         wspr = sv.spots_video_data(sp, SKIMMERS, HOME, "K5OHY", kind="WSPR")

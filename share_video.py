@@ -327,10 +327,32 @@ let MOMENT = 4.2; const SLOW = 0.15, GAP = 5;  // a DX moment: how long, how slo
 // The DX moments a video has room for: a short one gets the few farthest new DX skimmers, a long one more, so the slow-downs take about
 // a third of the chosen length on top of it.
 let chosen = new Set(), NEWBAND = new Map();     // the DX stations that get a stop; the DX stations on another band that get one (key: call|band)
-let STORY = new Set();                           // the day's story: those stations and the farthest. Only they get a count by the dot, and a bold ring
+let STORY = new Set();
+// The video's one place milestone (RBN spots only): a DX country heard by 2 or more receivers that together reach more bands than any
+// one of them, at the spot that does it ("Canary Islands · 2 receivers · 5 bands"). It gets a card but no slow-down; at most one a video,
+// so a contest weekend (Germany alone has dozens of receivers) gets one, not dozens: the most bands, then the farthest.
+let PLACE = null;
+function placeMilestone() {
+  if (MODE !== "rbn") return null;
+  const by = {}, seen = new Set(); let best = null;
+  for (const { m, call, band } of BEATS) {
+    const ct = countryOf(call);
+    if (!ct || !isDx(call)) continue;
+    const g = by[ct] || (by[ct] = { calls: new Map(), bands: new Set() });
+    const mine = g.calls.get(call) || new Set(); g.calls.set(call, mine);
+    const grows = !g.bands.has(band); mine.add(band); g.bands.add(band);
+    const most = Math.max(...[...g.calls.values()].map(b => b.size));
+    if (!grows || g.calls.size < 2 || g.bands.size < 3 || g.bands.size <= most || seen.has(call + "|" + band)) continue;
+    seen.add(call + "|" + band);
+    const c = { m, call, band, key: call + "|" + band, place: ct, receivers: g.calls.size, bands: g.bands.size, d: dist[call] };
+    if (!best || c.bands > best.bands || (c.bands === best.bands && c.d > best.d)) best = c;
+  }
+  return best;
+}                           // the day's story: those stations and the farthest. Only they get a count by the dot, and a bold ring
 function timing(len) {
   const firstDx = new Set(EV.map(e => e.call).filter(c => dist[c] >= DX_KM));
-  INTRO = Math.min(2.8, 1.2 + len * 0.04); OUTRO = Math.min(9, 2 + len * 0.11);        // the closing card: 3.7 s in a 15 s video, 8.6 s in a minute MOMENT = Math.min(4.2, 1.8 + len * 0.055);
+  INTRO = Math.min(2.8, 1.2 + len * 0.04); OUTRO = Math.min(9, 2 + len * 0.11);        // the closing card: 3.7 s in a 15 s video, 8.6 s in a minute
+  MOMENT = Math.min(4.2, 1.8 + len * 0.055);                                            // a stop: 2.6 s in a 15 s video, 4.2 s from 45 s
   DX_GROW = Math.min(1.6, MOMENT * 0.4); GROW = len < 30 ? 0.45 : 0.6;
   const k = Math.max(1, Math.round(0.3 * len / (MOMENT * 0.7)));
   // farthest first, skipping one that comes too soon after another already picked (the video would have no time between them)
@@ -353,7 +375,8 @@ function timing(len) {
   }
   chosen = new Set(stops.filter(s => s.call).map(s => s.call));
   NEWBAND = new Map(stops.filter(s => s.key).map(s => [s.key, s.n]));
-  STORY = new Set([...chosen, ...[...NEWBAND.keys()].map(key => key.split("|")[0]), far[0], qfar[0]].filter(Boolean));
+  PLACE = placeMilestone();
+  STORY = new Set([...chosen, ...[...NEWBAND.keys()].map(key => key.split("|")[0]), far[0], qfar[0], PLACE && PLACE.call].filter(Boolean));
   // the camera's plan in minutes of the day, scaled so its moves take about the same time on screen however fast the day plays
   plan = makePlan(Math.round(Math.max(12, rate * 1.3)), Math.round(Math.max(15, rate * 1.6)), Math.round(Math.max(25, rate * 3.2)));
 }
@@ -396,6 +419,7 @@ const SKIM_FIRST = Object.values(D.spots.reduce((o, [m, c]) => (base(c) in o ? o
 const QSO_MIN = D.qsos.map(q => q[0]).sort((a, b) => a - b);
 const upTo = (list, m) => { let lo = 0, hi = list.length; while (lo < hi) { const k = (lo + hi) >> 1; if (list[k] <= m) lo = k + 1; else hi = k; } return lo; };   // how many of a sorted list are <= m
 let MODE = "qso", EV = ALL.qso, LAST = 1, BANDS = D.bands, near = [], wholeDay = null;
+let placeShown = false, endSpot = null, begun = new Set();      // begun: the stations, and station|band, whose first path has started;      // the place milestone's card has come; where the closing card sits (worked out once)
 let BEATS = [], FULL = new Map();           // every spot (or contact) of a DX station, in order; and each one's bands with their counts, the whole day
 // A DX station heard on more than one band: a ring for each band round its dot, the first band innermost, so the bands read at a glance
 // however busy the map is (lines on one route would cover each other)
@@ -580,7 +604,7 @@ function reset() {
   bandCount = Object.fromEntries(BANDS.map(b => [b, 0])); lastSeen = {};
   moment = null; queued = []; lastMomentAt = -99; callouts = []; minute = 0; speed = 1;
   contSeen = new Set(); farBest = 0; waiting = [];
-  tally = new Map(); pulses = new Map(); bi = 0;
+  tally = new Map(); pulses = new Map(); bi = 0; placeShown = false; endSpot = null; begun = new Set();
 }
 // A station gets a label only when it sets a record: the first on a continent other than your own, or (DX only) farther than every station
 // before it. Labelled with why ("Japan \u00b7 first in Asia"), so the labels tell the day's story instead of naming whoever came next.
@@ -673,7 +697,7 @@ function bandsAt(call, m) {          // a station's spots per band up to minute 
 }
 function startMoment(p) {             // a stop: the day slows, and its card comes on the same beat as the path sets off
   moment = { at: clock, path: p }; lastMomentAt = clock;
-  callouts.push({ path: p, at: clock, life: Math.min(3.4, MOMENT * 0.8), big: true, t: bandsAt(p.call, p.first) });
+  callouts.push({ path: p, at: clock, life: Math.max(3, Math.min(3.4, MOMENT * 0.8)), big: true, t: bandsAt(p.call, p.first) });      // at least 3 s to read, however short the video
 }
 function tick(dt) {
   clock += dt;
@@ -698,10 +722,17 @@ function tick(dt) {
     lastSeen[band] = Math.max(lastSeen[band] === undefined ? -1e9 : lastSeen[band], end); if (p2p) ppSeen.add(key);
     let p = paths.get(key);
     if (p && m - Math.max(p.last, p.until) <= fade(p)) { p.last = m; p.until = Math.max(p.until, end); p.snr = Math.max(p.snr, snr); p.p2p = p.p2p || p2p; continue; }
-    const isNew = !(q ? worked : heard).has(call), why = isNew ? record(call) : "";       // record() names a station once, whichever band comes first
-    const nb = isNew || p ? 0 : NEWBAND.get(key) || 0;                                  // a DX station on another band, picked for a stop of its own: only its first time on that band, not when it comes back after a pause
+    // A station is new, and a band new for it, only the first time a path starts for it: not again when it comes back after a pause, nor when
+    // it comes back before its first path has finished drawing (a long day played fast)
+    const isNew = !begun.has(call), why = isNew ? record(call) : "";                     // record() names a station once, whichever band comes first
+    const nb = isNew || begun.has(key) ? 0 : NEWBAND.get(key) || 0;                       // a DX station on another band, picked for a stop of its own
+    begun.add(call); begun.add(key);
     p = { call, band, dx, snr, q, p2p, first: m, last: m, until: end, progress: 0, landed: null, why: why || (nb ? `${q ? "worked on" : "heard me on"} ${nb} bands` : ""), nb: nb > 0 };
     paths.set(key, p);
+    if (PLACE && key === PLACE.key && !placeShown && labelsOn()) {          // the place milestone: its card, no slow-down
+      placeShown = true;
+      callouts.push({ path: p, at: clock, life: 3.2, big: true, t: bandsAt(call, m), place: PLACE });
+    }
     if (dx && ((isNew && chosen.has(call)) || nb) && document.getElementById("slow").checked) {
       if (!moment) startMoment(p); else queued.push(p);      // one at a time: the next waits its turn
     }
@@ -927,6 +958,7 @@ function drawSpots() {
   // a DX station heard again or on a new band: a ring in the band's colour at its dot (Map detail: none when Clean; bold for every one when Full)
   const vis = new Map();
   for (const p of list) if (p.landed !== null) vis.set(p.call, Math.max(vis.get(p.call) || 0, Math.max(0, 1 - age(p) / fade(p)) * fadeOut));
+  for (const c of callouts) if (c.big && c.at !== null && clock - c.at < c.life) vis.set(c.path.call, Math.max(vis.get(c.path.call) || 0, fadeOut));     // a card's station is lit while its card is up, its line still on the way
   const det = detail();
   if (det !== "clean") for (const [c, pu] of pulses) {
     const rt = (clock - pu.at) / 0.9;
@@ -982,13 +1014,14 @@ function drawCallout(c) {
   ctx.globalAlpha = 1;
   const x = S.x + 36 * U, room = S.w - 60 * U;
   const fitted = (t, size, weight) => { ctx.font = `${weight} ${size * U}px ${FONT}`; return size * Math.min(1, room / Math.max(1, ctx.measureText(t).width)); };
-  const who = [name(p.call), countryOf(p.call)].filter(Boolean).join(" · ");
+  const pl = c.place, who = pl ? `${pl.place} · ${pl.receivers} receivers · ${pl.bands} bands` : [name(p.call), countryOf(p.call)].filter(Boolean).join(" · ");
   text(who, x, S.y + 62 * k * U, fitted(who, 50 * k, 800), "#ffffff", 800, "left", a);
   // a contact placed at its country's centre says "about"; a contact has no signal number (the logged report is not reliable)
   const about = p.q && /^center of/.test(QINFO[p.call].source) ? "about " : "", reach = `${about}${miles(dist[p.call])} ${UNIT}`;
-  const why = [p.nb ? p.why : p.why ? `${p.why} · ${reach}` : reach, p.q && QINFO[p.call].p2p ? "park to park" : ""].filter(Boolean).join(" · ");
-  text(why, x, S.y + 112 * k * U, fitted(why, 36 * k, 700), p.nb ? col : "#ffd23c", 700, "left", a);
-  bandChips(c.t.size ? c.t : new Map([[p.band, 1]]), x, S.y + 128 * k * U, 30 * k, a);
+  const why = pl ? `${name(p.call)} heard me on ${p.band}` : [p.nb ? p.why : p.why ? `${p.why} · ${reach}` : reach, p.q && QINFO[p.call].p2p ? "park to park" : ""].filter(Boolean).join(" · ");
+  text(why, x, S.y + 112 * k * U, fitted(why, 36 * k, 700), p.nb || pl ? col : "#ffd23c", 700, "left", a);
+  const live = tally.get(p.call), t0 = c.t.size ? c.t : new Map([[p.band, 1]]);
+  bandChips(new Map([...t0].map(([b, n]) => [b, Math.max(n, (live && live.get(b)) || 0)])), x, S.y + 128 * k * U, 30 * k, a);
 }
 const darkColour = hex => { const v = parseInt(String(hex).slice(1, 7), 16); return ((v >> 16) * 299 + ((v >> 8) & 255) * 587 + (v & 255) * 114) / 1000 < 150; };
 function bandChips(t, x, top, size, a, centre = false) {      // a station's bands, each in its colour, with its count (a contact's only when more than one)
@@ -1106,8 +1139,8 @@ function drawTitles() {
     parkMark(kx + 14 * U, keyY - 6 * U, 6 * U, kA);
     text("park to park", kx + 50 * U, keyY, 22, "#dbe4ff", 700, "left", kA);
   }
-  // one card at a time, in its strip (a stop's card first, else the newest); none once the closing card comes
-  const shown = callouts.filter(c => c.at !== null), card = shown.filter(c => c.big).pop() || shown.pop();
+  // one card at a time, in its strip (the place card, else a stop's card, else the newest); none once the closing card comes
+  const shown = callouts.filter(c => c.at !== null), card = shown.filter(c => c.place).pop() || shown.filter(c => c.big).pop() || shown.pop();      // the place card over its receiver's own
   if (labelsOn() && card && phase !== "outro" && phase !== "done") drawCallout(card);
   if (!tall) {
     text("FarField Lab", m, H - 16 * U, 22, "#ffffff", 700, "left", 0.8);
@@ -1132,7 +1165,8 @@ function drawCards() {
   if ((phase === "outro" || phase === "done") && clock - phaseT > 1.0) {          // the closing card, once the day's map has drawn
     const tall = W < H, a = Math.min(1, (clock - phaseT - 1.0) / 0.7), t = tall ? cardTall() : null;      // tall: above the band buttons
     const k = tall ? t.k : 0.72, cw = tall ? t.w : (W > H ? 660 : 500) * U, ch = tall ? t.h : 268 * U;
-    const cx = tall ? t.cx : W - 40 * U - cw / 2, y = tall ? t.y : 40 * U + 66 * U;
+    if (!tall && !endSpot) endSpot = endCorner(cw, ch);
+    const cx = tall ? t.cx : endSpot.cx, y = tall ? t.y : endSpot.top + 66 * U;
     ctx.globalAlpha = a * 0.86; ctx.fillStyle = "#070a14";
     ctx.beginPath(); ctx.roundRect(cx - cw / 2, tall ? t.top : y - 66 * U, cw, ch, 22 * U); ctx.fill(); ctx.globalAlpha = 1;
     const line = (str, dy, size, color, weight) => text(str, cx, y + dy * k * U, size * k, color, weight, "center", a);
@@ -1164,6 +1198,23 @@ function drawCards() {
     const other = MODE === "qso" ? (HAS_RBN ? ` · heard by ${ENDING.skimmers} RBN skimmers` : "") : ONLY ? "" : ` · ${ENDING.qsos} QSOs in my log`;
     line(manyDays() ? `${dayShort(EV[0].m)} ${hhmm(EV[0].m)} – ${dayShort(LAST - 1)} ${hhmm(LAST - 1)} UTC${other}` : `${hhmm(EV[0].m)}–${hhmm(LAST - 1)} UTC${other}`, MODE === "qso" ? 232 : 212, 24, "#b8c4e4", 600);
   }
+}
+// Square and wide: where the closing card covers the least of the finished map. Its three places (the titles have the top left): top
+// right as before, bottom right and bottom left just above the band buttons. Each is scored by the dots and path points of the whole-day
+// map under it, as the ending's camera will show them; a tie keeps the top right.
+function endCorner(cw, ch) {
+  const m = 40 * U, two = W <= H, bottom = H - (46 * U) - 24 * U - (two ? 58 * U : 0) - 34 * U - 18 * U;
+  const spots = [{ cx: W - m - cw / 2, top: m }, { cx: W - m - cw / 2, top: bottom - ch }, { cx: m + cw / 2, top: bottom - ch }];
+  const keep = cam; cam = frameOf(wholeDay, endBox());
+  const pts = [];
+  for (const c of new Set(EV.map(e => e.call))) {
+    const g = gc[c]; if (!g) continue;
+    for (let i = 4; i < g.length; i += 6) pts.push(scr(...g[i]));
+    const d = scr(...g[64]); pts.push(d, d, d);            // a dot counts more than a stretch of path
+  }
+  cam = keep;
+  const under = s => pts.filter(([x, y]) => x > s.cx - cw / 2 - 10 * U && x < s.cx + cw / 2 + 10 * U && y > s.top - 10 * U && y < s.top + ch + 10 * U).length;
+  return spots.map(s => ({ ...s, n: under(s) })).reduce((b, s) => s.n < b.n ? s : b);
 }
 // The ending card's numbers. States and provinces only for contacts in the US and Canada (the log's state field holds other
 // things elsewhere); "about" when the farthest station is placed at its country's centre.
