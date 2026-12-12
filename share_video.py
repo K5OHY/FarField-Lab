@@ -748,7 +748,7 @@ function tick(dt) {
     const now = segAt(minute);
     if (now > seg) {              // the next stretch (the next day): the last one's paths go, and a card says the new date and time
       for (const p of paths.values()) { p.last = -1e9; p.until = -1e9; }
-      callouts = []; moment = null; queued = []; waiting = [];          // and its labels: the card has the middle of the map to itself
+      callouts = []; moment = null; queued = []; waiting = [];          // and its labels: the date card has the strip under the map
       seg = now; jumpAt = clock;
     }
   }
@@ -795,6 +795,7 @@ function tick(dt) {
   if (HITS) countHits();
   if (moment && clock - moment.at > MOMENT) moment = null;
   while (!moment && queued.length) { const p = queued.shift(); if (p.landed === null || clock - p.landed < 0.6) startMoment(p); }
+  if (jumpAt !== null && clock - jumpAt < JUMP_S) for (const c of callouts) if (c.at !== null) c.at = clock;     // the date card has the strip: a card waits
   callouts = callouts.filter(c => c.at === null || clock - c.at < c.life);
   while (!moment && !callouts.length && waiting.length) {           // a record's label, once the map has room for it (not if its day has moved on far)
     const p = waiting.shift(), late = minute - p.first, first = p.why.startsWith("first");
@@ -1046,20 +1047,45 @@ function drawCallout(c) {
   // the station's ring: white (not a band), thin, outside its band rings so they stay clear
   const nb = (tally.get(p.call) || new Map()).size, rr = nb > 1 ? 17 + nb * RING_GAP + 10 : 30;
   ctx.globalAlpha = a; ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 2.5 * U; ctx.beginPath(); ctx.arc(sx, sy, rr * U, 0, 7); ctx.stroke();
-  ctx.strokeStyle = col; ctx.fillStyle = "rgba(8,11,22,.9)"; ctx.lineWidth = 3 * U;
-  ctx.beginPath(); ctx.roundRect(S.x, S.y, S.w, S.h, 18 * U); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = col; ctx.fillRect(S.x + 12 * U, S.y + 18 * U, 6 * U, S.h - 36 * U);
   ctx.globalAlpha = 1;
-  const x = S.x + 36 * U, room = S.w - 60 * U;
+  // the words first, so the card can be as wide as its longest line (call and country, why, or the band chips) and no wider, centred in the strip
+  const room = S.w - 60 * U;
   const fitted = (t, size, weight) => { ctx.font = `${weight} ${size * U}px ${FONT}`; return size * Math.min(1, room / Math.max(1, ctx.measureText(t).width)); };
+  const wide = (t, size, weight) => { ctx.font = `${weight} ${size * U}px ${FONT}`; return ctx.measureText(t).width; };
   const pl = c.place, who = pl ? `${pl.place} · ${pl.receivers} receivers · ${pl.bands} bands` : [name(p.call), countryOf(p.call)].filter(Boolean).join(" · ");
-  text(who, x, S.y + 62 * k * U, fitted(who, 50 * k, 800), "#ffffff", 800, "left", a);
   // a contact placed at its country's centre says "about"; a contact has no signal number (the logged report is not reliable)
   const about = p.q && /^center of/.test(QINFO[p.call].source) ? "about " : "", reach = `${about}${miles(dist[p.call])} ${UNIT}`;
   const why = pl ? `${name(p.call)} heard me on ${p.band}` : [p.nb ? p.why : p.why ? `${p.why} · ${reach}` : reach, p.q && QINFO[p.call].p2p ? "park to park" : ""].filter(Boolean).join(" · ");
-  text(why, x, S.y + 112 * k * U, fitted(why, 36 * k, 700), p.nb || pl ? col : "#ffd23c", 700, "left", a);
   const live = tally.get(p.call), t0 = c.t.size ? c.t : new Map([[p.band, 1]]);
-  bandChips(new Map([...t0].map(([b, n]) => [b, Math.max(n, (live && live.get(b)) || 0)])), x, S.y + 128 * k * U, 30 * k, a);
+  const chips = new Map([...t0].map(([b, n]) => [b, Math.max(n, (live && live.get(b)) || 0)]));
+  const sWho = fitted(who, 50 * k, 800), sWhy = fitted(why, 36 * k, 700);
+  const cw = Math.min(S.w, Math.max(wide(who, sWho, 800), wide(why, sWhy, 700), chipsWidth(chips, 30 * k)) + 66 * U), left = S.x + (S.w - cw) / 2;
+  ctx.globalAlpha = a; ctx.strokeStyle = col; ctx.fillStyle = "rgba(8,11,22,.9)"; ctx.lineWidth = 3 * U;
+  ctx.beginPath(); ctx.roundRect(left, S.y, cw, S.h, 18 * U); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = col; ctx.fillRect(left + 12 * U, S.y + 18 * U, 6 * U, S.h - 36 * U);
+  ctx.globalAlpha = 1;
+  const x = left + 36 * U;
+  text(who, x, S.y + 62 * k * U, sWho, "#ffffff", 800, "left", a);
+  text(why, x, S.y + 112 * k * U, sWhy, p.nb || pl ? col : "#ffd23c", 700, "left", a);
+  bandChips(chips, x, S.y + 128 * k * U, 30 * k, a);
+}
+// The card at a cut: the new date and time, in the cards' strip under the map (so it covers no path), as wide as its words. A card due
+// in those seconds waits under it.
+const JUMP_S = 2.2;
+function drawJump() {
+  const S = STRIP, k = S.k, a = Math.min(1, (clock - jumpAt) / 0.25) * Math.min(1, (JUMP_S - (clock - jumpAt)) / 0.5);
+  const day = `⏭  ${dayAt(SEGS[seg][0])}`, sub = `${hhmm(SEGS[seg][0])} UTC · the hours between are cut`;
+  ctx.font = `800 ${50 * k * U}px ${FONT}`; const w1 = ctx.measureText(day).width;
+  ctx.font = `600 ${30 * k * U}px ${FONT}`; const w2 = ctx.measureText(sub).width;
+  const cw = Math.min(S.w, Math.max(w1, w2) + 72 * U), cx = S.x + S.w / 2;
+  ctx.globalAlpha = a; ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.fillStyle = "rgba(8,11,22,.9)"; ctx.lineWidth = 3 * U;
+  ctx.beginPath(); ctx.roundRect(cx - cw / 2, S.y, cw, S.h, 18 * U); ctx.fill(); ctx.stroke(); ctx.globalAlpha = 1;
+  text(day, cx, S.y + S.h / 2 - 2 * U, 50 * k, "#ffffff", 800, "center", a);
+  text(sub, cx, S.y + S.h / 2 + 44 * k * U, 30 * k, "#b8c4e4", 600, "center", a);
+}
+function chipsWidth(t, size) {       // how wide bandChips draws these chips
+  ctx.font = `800 ${size * U}px ${FONT}`;
+  return [...t].reduce((s, [b, n]) => s + ctx.measureText(MODE === "qso" && n < 2 ? b : `${b} ×${n}`).width + size * 1.1 * U + 12 * U, -12 * U);
 }
 const darkColour = hex => { const v = parseInt(String(hex).slice(1, 7), 16); return ((v >> 16) * 299 + ((v >> 8) & 255) * 587 + (v & 255) * 114) / 1000 < 150; };
 function bandChips(t, x, top, size, a, centre = false) {      // a station's bands, each in its colour, with its count (a contact's only when more than one)
@@ -1109,13 +1135,6 @@ function drawTitles() {
   const bw = 260 * U, by = T + m + 116 * U;
   ctx.globalAlpha = fade; ctx.fillStyle = "rgba(255,255,255,.2)"; ctx.fillRect(cx - bw, by, bw, 5 * U);
   ctx.fillStyle = "#ffd23c"; ctx.fillRect(cx - bw, by, bw * minute / LAST, 5 * U); ctx.globalAlpha = 1;
-  if (jumpAt !== null && clock - jumpAt < 2.2) {          // the card at a cut: the new date and time, in the middle of the map
-    const a = Math.min(1, (clock - jumpAt) / 0.25) * Math.min(1, (2.2 - (clock - jumpAt)) / 0.5);
-    ctx.globalAlpha = 0.75 * a; ctx.fillStyle = "rgba(5,7,13,1)";
-    ctx.fillRect(W / 2 - 300 * U, box.cy - 62 * U, 600 * U, 112 * U); ctx.globalAlpha = 1;
-    text(`⏭  ${dayAt(SEGS[seg][0])}`, W / 2, box.cy - 6 * U, 46, "#ffffff", 800, "center", a);
-    text(`${hhmm(SEGS[seg][0])} UTC · the hours between are cut`, W / 2, box.cy + 32 * U, 22, "#b8c4e4", 600, "center", a);
-  }
   // the counter: contacts (and how many with another park), or skimmers (and how many spots)
   if (MODE === "qso") {
     text(`${qCount} QSOs`, cx, by + 46 * U, 38, "#ffffff", 800, "right", fade);
@@ -1179,7 +1198,9 @@ function drawTitles() {
   }
   // one card at a time, in its strip (the place card, else a stop's card, else the newest); none once the closing card comes
   const shown = callouts.filter(c => c.at !== null), card = shown.filter(c => c.place).pop() || shown.filter(c => c.big).pop() || shown.pop();      // the place card over its receiver's own
-  if (labelsOn() && card && phase !== "outro" && phase !== "done") drawCallout(card);
+  const jumping = jumpAt !== null && clock - jumpAt < JUMP_S;
+  if (jumping) drawJump();
+  else if (labelsOn() && card && phase !== "outro" && phase !== "done") drawCallout(card);
   if (!tall) {
     text("FarField Lab", m, H - 16 * U, 22, "#ffffff", 700, "left", 0.8);
     text("Map tiles © Esri", W - m, H - 16 * U, 16, "#9aa4bf", 500, "right", 0.8);
