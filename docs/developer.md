@@ -30,7 +30,7 @@ The **Help** page in the app has one tab for each part: **Start here** (the READ
 | `session_report.py` | Builds the session report: timeline, band-by-hour grid, scorecard and regions |
 | `conditions.py` | Band conditions: nearby WSPR stations restated for your power and mode |
 | `dashboard.py` | The HTML for the Band conditions dashboard: band tiles, sun strip, region grids and highlights |
-| `log_check.py`, `log_check_html.py`, `views/log_view.py` | The Log analysis page:
+| `log_check.py`, `log_check_html.py`, `views/log_view.py` | The Log analysis page: the log set beside RBN and the nearby WSPR (tables only), its look (HTML and SVG), and the page itself |
 | `space_weather.py` | Current space weather from NOAA and a short plain reading of it; Kp, flux and flares for a past session (GFZ Potsdam, NOAA, the NASA HEK) |
 | `log_space.py`, `log_space_html.py` | The Log page's space weather card: the facts (sun, flares, Kp, logged activity, sentences) and its layout |
 | `ionosphere.py` | MUF and foF2 near you from the nearest working ionosondes (GIRO data via KC2G) |

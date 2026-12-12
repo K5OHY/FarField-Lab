@@ -13,4 +13,4 @@
 | "Not enough data yet" / too close to call | Run more transmissions: at least 8 to 12, and 16 to 28 is better. Repeat on another day. See *Before you begin* in the Compare antennas guide. |
 | "... not available right now" (RBN, wspr.live, NOAA or the MUF) | That service is down or slow. The rest of the page still works. Try again in a few minutes. |
 | Save video gives a .webm file, not .mp4 | Your browser can't record MP4. Use Chrome or Edge. |
-| Downloading is slow | A day of RBN data is a large file. Each day in a range is a separate download. Results are cached for an hour. |
+| Loading is slow | A finished day from the last month comes from the collector in seconds. An older day is a large RBN download, and each day in a range is its own download. A day is kept once read, so it is quick the next time. |
