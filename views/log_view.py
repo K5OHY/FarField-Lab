@@ -1311,7 +1311,7 @@ def _contest_compare(log, call, heard, days, digest):
     return {"standing": {"rank": int(me["rank"]), "entries": len(classes[mine]), "class": mine}, "signal": mine_sig}
 
 
-YEAR_COLOURS = ["#F26B2A", "#5B8CFF", "#aab2bf", "#8b93a1", "#6b7280", "#555c68"]      # this edition, the last, then older ones in greys
+YEAR_COLOURS = ["#F26B2A", "#5B8CFF", "#2FBF8A", "#B07CFF", "#E8C547", "#3FC1C9", "#FF6FA8"]      # this edition orange, the last blue, then a colour of its own each
 
 
 def _band_counts(plan, home, radius_km):
