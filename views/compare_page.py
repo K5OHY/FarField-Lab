@@ -2,7 +2,7 @@
 import streamlit as st
 
 from data_sources import place_old_skimmers, skimmer_data
-from ui_common import RBN_SNR_SCALE, brand_strip, page_guide, preview, SPLIT_FREQ, SPLIT_LOG, WSPR_SNR_SCALE, WSPR_SOURCE
+from ui_common import RBN_SNR_SCALE, brand_strip, page_guide, SPLIT_FREQ, SPLIT_LOG, WSPR_SNR_SCALE, WSPR_SOURCE
 import live_rbn
 from views import inputs, test_link
 from views.compare_view import compare_view
@@ -118,7 +118,6 @@ def _result(ss, skimmers, where, view):
     if not (loaded and ss.get("setup_ok")):  # once the setup is confirmed the strip has done its job; the result gets the room
         _steps(loaded, comparing_rbn=where.kind == "RBN")
     if ss.raw is None:
-        preview("compare", "What you get: a real test, a 40m loop against a 20m dipole on 20m, with a plain statement of which was stronger and by how much.")
         _example_cards()
         _how_to_test()
         return
