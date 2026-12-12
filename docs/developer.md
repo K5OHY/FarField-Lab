@@ -53,4 +53,4 @@ Space weather comes from [NOAA's Space Weather Prediction Center](https://www.sw
 
 ## License
 
-MIT License.
+[PolyForm Noncommercial 1.0.0](../LICENSE): free for personal, hobby, club and other non-profit use; no commercial use.

@@ -62,4 +62,4 @@ Your uploaded log is processed for your session and is not saved as a log file b
 
 ## Credits
 
-The long-test method behind the Compare page follows the work of **Dale, N3HXZ** ([n3hxz.net](https://www.n3hxz.net/)). The full list of data sources and thanks is in the [Developer guide](docs/developer.md#data-sources-and-thanks). MIT License. Made by K5OHY.
+The long-test method behind the Compare page follows the work of **Dale, N3HXZ** ([n3hxz.net](https://www.n3hxz.net/)). The full list of data sources and thanks is in the [Developer guide](docs/developer.md#data-sources-and-thanks). License: [PolyForm Noncommercial 1.0.0](LICENSE): free for personal, hobby, club and other non-profit use; no commercial use. Made by K5OHY.
