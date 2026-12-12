@@ -189,12 +189,13 @@ def _reference_places(pota, sota):
     return saved if saved is not None else _reference_places_live(pota, sota)
 
 
-def _p2p_block(col, log, ref, program, own, noun):
-    """Under the facts about the park: a map of the other parks (or summits) the log names for its contacts, with a line saying how many and what it cannot show. Only a
-    contact whose record carries the other station's park is found: the log is the only thing that says a contact was park to park."""
+def _p2p_block(col, p2p, ref, program, own, noun, heading=True):
+    """The map of the other parks (or summits) the log names for its contacts (`p2p` is log_check.park_to_park's table), with a line saying how many and what it
+    cannot show; only the line when there is no map. Only a contact whose record carries the other station's park is found: the log is the only thing that says a
+    contact was park to park. Without `heading` the title goes in front of the line under the map, so the map sits level with one beside it."""
     title = "Summit to summit" if program == "SOTA" else "Park to park"
-    p2p = lc.park_to_park(log, ref, log.attrs.get("ref_places") or {}, program)
-    col.markdown(f"##### {title}")
+    if heading:
+        col.markdown(f"##### {title}")
     n = p2p.attrs
     if p2p.empty:
         col.caption(f"No {title.lower()} contacts are recorded in this log. A contact shows here when your logging program writes the other station's {noun} into the log "
@@ -204,13 +205,22 @@ def _p2p_block(col, log, ref, program, own, noun):
     if placed.empty:
         col.caption(f"{len(p2p)} {noun}s are named in the log, but none could be placed on a map just now.")
         return
-    col.iframe(p2p_map(own, p2p, noun=noun).get_root().render(), height=320)
+    col.iframe(p2p_map(own, p2p, noun=noun).get_root().render(), height=P2P_MAP_H)
     stations = int(p2p["calls"].explode().nunique())
-    col.caption(f"{n['with_ref']} contact{'s' if n['with_ref'] != 1 else ''} · {stations} station{'s' if stations != 1 else ''} · {len(placed)} {noun}{'s' if len(placed) != 1 else ''}"
+    col.caption(("" if heading else f"**{title}** · ") + f"{n['with_ref']} contact{'s' if n['with_ref'] != 1 else ''} · {stations} station{'s' if stations != 1 else ''} · "
+                f"{len(placed)} {noun}{'s' if len(placed) != 1 else ''}"
                 + (f" · {n['same']} more named {ref} itself (left off)" if n.get("same") else "") + (f" · {n['unplaced']} not placed" if n["unplaced"] else ""))
-    from maps import distance_km
-    p2p = p2p.assign(km=[distance_km(own[:2], (la, lo)) if pd.notna(la) else float("nan") for la, lo in zip(p2p["lat"], p2p["lon"])])
-    col.html(lh.CSS + lh.p2p_list_html(p2p, st.session_state.get("units_in", "mi"), BAND_COLORS, noun))
+
+
+PARK_MAP_H, P2P_MAP_H = 443, 275      # the maps' heights, so each sits level with the cards beside it
+
+
+def _park_trend_block(col, trend):
+    """The chart of the place's activations (lh.park_trend) in a card of its own in `col`; nothing when there is none."""
+    if trend:
+        with col.container(border=True):
+            st.html(lh.CSS + lh.park_trend_head_html(trend))
+            st.altair_chart(_park_trend_chart(trend["frame"]), width="stretch")
 
 
 def _park_trend_chart(frame):
@@ -251,23 +261,49 @@ def _pota_cards(log, call):
             ids = tuple(int(u) for u in acts.loc[acts["call"].map(lc._who) == card["me"], "user_id"]) if "user_id" in acts else ()
             card["sota_total"] = _sota_total(card["me"], ids)
         cards.append(card)
-        if park and park.get("latitude") is not None and park.get("longitude") is not None:
-            left, right = st.columns([2, 3])
+        placed = bool(park and park.get("latitude") is not None and park.get("longitude") is not None)
+        trend = lh.park_trend(card)                     # your activations here over time
+        acts_html = lh.activators_html(card)            # the place's activators by mode
+        head = lh.CSS + lh.pota_html(card, rankings=False)
+        if not placed:
+            st.html(head)
+            _park_trend_block(st, trend)
+            if acts_html:
+                st.html(lh.CSS + acts_html)
+        else:                                           # laid out so what sits side by side ends level
             title = lc.place_title(ref, park, program == "SOTA")
-            left.iframe(park_map(float(park["latitude"]), float(park["longitude"]), title).get_root().render(), height=300)
-            _p2p_block(left, log, ref, program, (float(park["latitude"]), float(park["longitude"]), title), noun)
-            right.html(lh.CSS + lh.pota_html(card, rankings=False))
-        else:
-            right = st.container()
-            right.html(lh.CSS + lh.pota_html(card, rankings=False))
-        trend = lh.park_trend(card)                     # your activations here over time, then the activators by mode
-        if trend:
-            with right.container(border=True):
-                st.html(lh.CSS + lh.park_trend_head_html(trend))
-                st.altair_chart(_park_trend_chart(trend["frame"]), width="stretch")
-        acts_html = lh.activators_html(card)
-        if acts_html:
-            right.html(lh.CSS + acts_html)
+            own = (float(park["latitude"]), float(park["longitude"]), title)
+            p2p = lc.park_to_park(log, ref, log.attrs.get("ref_places") or {}, program)
+            p2p_map_shown = bool(len(p2p) and p2p["lat"].notna().any())
+            if trend:                                   # the map beside the card and chart, then the park to park map beside the activators
+                left, right = st.columns([2, 3])
+                left.iframe(park_map(own[0], own[1], title).get_root().render(), height=PARK_MAP_H)
+                right.html(head)
+                _park_trend_block(right, trend)
+                if p2p_map_shown:
+                    left, right = st.columns([2, 3])
+                    _p2p_block(left, p2p, ref, program, own, noun)
+                    if acts_html:
+                        right.html(lh.CSS + acts_html)
+                else:                                   # no second map: the activators across the page
+                    if acts_html:
+                        st.html(lh.CSS + acts_html)
+                    _p2p_block(st, p2p, ref, program, own, noun, heading=False)
+            elif not p2p_map_shown:                     # few activations, one map: the map beside the card and the activators
+                left, right = st.columns([2, 3])
+                left.iframe(park_map(own[0], own[1], title).get_root().render(), height=P2P_MAP_H + 60 if acts_html else 200)
+                right.html(head)
+                if acts_html:
+                    right.html(lh.CSS + acts_html)
+                _p2p_block(st, p2p, ref, program, own, noun, heading=False)
+            else:                                       # few activations, two maps: the maps side by side, then the card beside the activators
+                left, right = st.columns(2)
+                left.iframe(park_map(own[0], own[1], title).get_root().render(), height=P2P_MAP_H)
+                _p2p_block(right, p2p, ref, program, own, noun, heading=False)
+                left, right = st.columns(2) if acts_html else (st.container(), None)
+                left.html(head)
+                if acts_html:
+                    right.html(lh.CSS + acts_html)
         facts = (lh.summit_facts_html(card) if program == "SOTA" else lh.park_facts_html(card)) if park else ""
         rankings = lh.pota_rankings_html(card, activators=False)
         if facts or rankings:          # what is known about the place and its leaderboards, folded so they do not push "Who followed you" down the page

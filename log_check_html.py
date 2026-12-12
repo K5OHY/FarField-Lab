@@ -1090,25 +1090,6 @@ def activators_html(card):
             + "".join(inputs) + buttons + f'<div class="lc-actps">{"".join(panels)}</div></div></div>')
 
 
-def p2p_list_html(p2p, units="mi", band_colors=None, noun="park"):
-    """The parks (or summits) of the park-to-park contacts as a list under their map, one row each in time order: the reference and name, the stations, the bands as
-    coloured dots, the time (UTC) and how far away (`km` column, in `units`). Empty when there are none."""
-    if p2p is None or not len(p2p):
-        return ""
-    colours = band_colors or {}
-    rows = []
-    for r in p2p.sort_values("first").itertuples():
-        calls = ", ".join(r.calls[:3]) + (f" +{len(r.calls) - 3}" if len(r.calls) > 3 else "")
-        bands = " ".join(f'<span class="dot" style="background:{colours.get(b, "#888888")}"></span>{escape(b)}' for b in r.bands)
-        when = f"{r.first:%H:%M}" + (f"–{r.last:%H:%M}" if r.last != r.first else "")
-        km = getattr(r, "km", float("nan"))
-        far = "" if pd.isna(km) else f"{km / lf.KM_PER_MILE:,.0f}" if units == "mi" else f"{km:,.0f}"
-        rows.append(f'<tr><td><b style="white-space:nowrap">{escape(r.ref)}</b><br><small>{escape(r.name or "")}</small></td><td>{escape(calls)}</td>'
-                    f'<td style="white-space:nowrap">{bands}</td><td style="white-space:nowrap">{when}</td><td style="text-align:right;white-space:nowrap">{far}</td></tr>')
-    return (f'<div class="lc"><div class="lc-cgw"><table class="lc-reg"><tr><th>{noun.capitalize()}</th><th>Stations</th><th>Bands</th><th>UTC</th>'
-            f'<th style="text-align:right">{units}</th></tr>{"".join(rows)}</table></div></div>')
-
-
 def signal_example(table):
     """One real match from the table of receiving stations (log_check.match_table) to work the arithmetic through: a station matched once, so that the
     numbers add up exactly, and of those the one whose result is nearest the middle of all the results, so the example is a typical one and not the most extreme.

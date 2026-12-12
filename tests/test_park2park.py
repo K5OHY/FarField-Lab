@@ -114,12 +114,12 @@ class TheMap(unittest.TestCase):
 
 
 class TheCardBlock(unittest.TestCase):
-    def block(self, log):
+    def block(self, log, heading=True):
         import views.log_view as view
         col = mock.MagicMock()
         log.attrs["ref_places"] = PLACES
         with mock.patch.object(view, "p2p_map", wraps=maps.p2p_map):
-            view._p2p_block(col, log, OWN, "POTA", (31.4556, -100.497, "US-3053 San Angelo"), "park")
+            view._p2p_block(col, lc.park_to_park(log, OWN, PLACES), OWN, "POTA", (31.4556, -100.497, "US-3053 San Angelo"), "park", heading=heading)
         return col
 
     def test_with_park_contacts_there_is_a_map_and_a_line_that_says_what_it_cannot_show(self):
@@ -133,6 +133,11 @@ class TheCardBlock(unittest.TestCase):
         col.iframe.assert_not_called()
         self.assertIn("No park to park contacts are recorded", col.caption.call_args[0][0])
         self.assertIn("POTA_REF", col.caption.call_args[0][0])
+
+    def test_without_a_heading_the_title_goes_in_the_line(self):
+        col = self.block(log_of(mine("K1AAA", pota_ref="US-1111")), heading=False)
+        col.markdown.assert_not_called()
+        self.assertEqual("**Park to park** · 1 contact · 1 station · 1 park", col.caption.call_args[0][0])
 
 
 if __name__ == "__main__":

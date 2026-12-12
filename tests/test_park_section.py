@@ -1,4 +1,4 @@
-"""The park section beside its maps: the activators ranked by mode, the chart of the place's activations, and the list of park to park contacts."""
+"""The park section beside its maps: the activators ranked by mode and the chart of the place's activations."""
 import re
 import unittest
 
@@ -101,21 +101,6 @@ class TheTrend(unittest.TestCase):
 
     def test_too_few_activations_draw_no_chart(self):
         self.assertIsNone(lh.park_trend(card_of(ACTS.head(lh.TREND_MIN - 1))))
-
-
-class TheParkToParkList(unittest.TestCase):
-    def test_one_row_a_park_in_time_order_with_distance_in_the_units_chosen(self):
-        p2p = pd.DataFrame([{"ref": "US-2", "name": "Late Park", "calls": ["K1B"], "bands": ["40m"], "first": T("2026-01-01 21:00"), "last": T("2026-01-01 21:00"), "km": 160.9344},
-                            {"ref": "US-1", "name": "Early Park", "calls": ["K1A", "K1C", "K1D", "K1E"], "bands": ["20m", "40m"], "first": T("2026-01-01 20:00"),
-                             "last": T("2026-01-01 20:30"), "km": float("nan")}])
-        html = lh.p2p_list_html(p2p, "mi", {"20m": "#123456"})
-        self.assertLess(html.index("US-1"), html.index("US-2"))
-        self.assertIn("K1A, K1C, K1D +1", html)
-        self.assertIn("20:00–20:30", html)
-        self.assertIn(">100</td>", html)
-        self.assertIn("#123456", html)
-        self.assertIn(">161</td>", lh.p2p_list_html(p2p, "km"))
-        self.assertEqual(lh.p2p_list_html(p2p.iloc[0:0]), "")
 
 
 if __name__ == "__main__":
