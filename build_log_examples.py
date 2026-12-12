@@ -6,6 +6,7 @@ need, so no name, address or comment of anyone worked is kept and the grid of a 
     python build_log_examples.py yagi-10m     (just this one)
 
 Run it again to refresh an example. The text of a card (title, antenna, power, video) is edited in `manifest.json`, with no need to run anything."""
+import gzip
 import json
 import re
 import sys
@@ -140,7 +141,44 @@ def _retry(fn, *args, tries=4):
             time.sleep(3 * (i + 1))
 
 
-def contest_lookups(log, days):
+def contest_years_lookups(log, list_page, home, radius_km):
+    """The contest band and field in other years (log_view._contest_years): the WSPR receiver counts of each earlier session and their 3830 scores."""
+    import log_contest as kc
+    from data_sources import load_3830, load_nearby_band
+    plan = kc.band_plan(log, kc.parse_3830_list(list_page))
+    if plan is None:
+        return {}
+    counts = kc.count_editions(plan, home, radius_km, load_nearby_band, kc.receiver_continent)
+    scores = []
+    for e in plan["chosen"]:
+        url = f"https://www.3830scores.com/editionscores.php?arg={e['arg']}"
+        scores.append(((url,), load_3830(url)))
+    return {"band_years": [(kc.band_key(plan, home, radius_km), counts)], "3830_scores": scores}
+
+
+def add_contest_years(key):
+    """Adds contest_years_lookups to an example already built, without building it again: its log, place and radius as saved."""
+    meta = json.loads((OUT / f"{key}.frozen.json").read_text(encoding="utf-8"))
+    log = lc.parse_adif((OUT / f"{key}.adi").read_text(encoding="utf-8"))
+    import log_contest as kc
+    from data_sources import load_3830_list
+    arg = kc.LISTS_3830.get(kc.contest_name(log))
+    new = contest_years_lookups(log, load_3830_list(arg), (meta["lat"], meta["lon"]), meta["radius_km"])
+    path = OUT / f"{key}.lookups.json.gz"
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        body = json.load(f)
+    for name, entries in new.items():
+        kept = body.get(name, [])
+        for args, value in entries:
+            enc_args = frozen_data._enc(list(args))
+            kept = [e for e in kept if e["args"] != enc_args] + [{"args": enc_args, "value": frozen_data._enc(value)}]
+        body[name] = kept
+    with gzip.open(path, "wt", encoding="utf-8") as f:
+        json.dump(body, f)
+    print(f"{key}: {len(new.get('band_years', [[None, []]])[0][1])} band counts, {len(new.get('3830_scores', []))} 3830 pages added", flush=True)
+
+
+def contest_lookups(log, days, home=None, radius_km=None):
     """A contest log's reads of 3830scores.com and of RBN for the other stations, as the page makes them (see log_view._contest_compare and _contest_history): the contest's
     list of sessions, this session's claimed scores, the other stations' CQ spots in the classes beside yours, your 3830 history and your place in each of its sessions."""
     import log_contest as kc
@@ -163,6 +201,8 @@ def contest_lookups(log, days):
             calls = tuple(sorted({s for n in kc.sibling_classes(classes, mine) for s in classes[n]["station"]} - {call}))
             start, end = log["time"].min().floor("min"), log["time"].max().ceil("min") + pd.Timedelta(minutes=1)
             out["field_spots"] = [((calls,), rbn_field_spots(tuple(days), calls, start, end))]
+        if home is not None:
+            out.update(contest_years_lookups(log, page, home, radius_km))
     station = max(call.upper().split("/"), key=len)
     page = load_3830_call(station)
     out["3830_call"] = [((station,), page)]
@@ -174,7 +214,7 @@ def contest_lookups(log, days):
     return out
 
 
-def build_lookups(log, spots, days=()):
+def build_lookups(log, spots, days=(), home=None, radius_km=None):
     """What the page looks up about this log, done once live and saved (see frozen_data.lookup): where every station worked was, the home park or summit and the other parks named, the
     space weather and, when a storm is in the days around it, NASA's cause. Run as the page runs them, so the arguments match what the page will ask with."""
     from views import log_view
@@ -208,7 +248,7 @@ def build_lookups(log, spots, days=()):
     out["space_history"] = [((str(a), str(b)), history)]
     if log_story.needs_donki(history, log):
         out["donki_events"] = [((str(a), str(b)), donki.events(a, b))]
-    out.update(contest_lookups(log, days))
+    out.update(contest_lookups(log, days, home, radius_km))
     frozen_data.save_lookups(KEY_BEING_BUILT[0], out, OUT)
     return out
 
@@ -257,7 +297,7 @@ def build(key):
             "nearby_covered": [[str(a), str(b)] for a, b in covered], "built": str(date.today()), "grid": grid}
     (OUT / f"{key}.frozen.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     frozen_data.save_results(key, results, OUT)
-    lookups = build_lookups(log, spots, days)
+    lookups = build_lookups(log, spots, days, (lat, lon), radius)
     print(f"   lookups saved: {len(lookups['places'][0][1])} stations placed, {len(lookups.get('pota_park', [])) + len(lookups.get('sota_summit', []))} park or summit records, "
           f"space weather {'with' if lookups.get('donki_events') else 'without'} a storm to explain"
           + (f"; contest: {len(lookups['field_spots'][0][1]) if lookups.get('field_spots') else 0} CQ spots of others, {len(lookups.get('3830_place', []))} 3830 places"
@@ -266,5 +306,9 @@ def build(key):
 
 
 if __name__ == "__main__":
-    for name in (sys.argv[1:] or list(SOURCES)):
-        build(name)
+    if sys.argv[1:2] == ["--contest-years"]:            # only add the contest band and field in other years to contest examples already built
+        for name in sys.argv[2:]:
+            add_contest_years(name)
+    else:
+        for name in (sys.argv[1:] or list(SOURCES)):
+            build(name)

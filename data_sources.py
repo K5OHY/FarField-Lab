@@ -333,6 +333,21 @@ def load_nearby(lat, lon, radius_km, start, end):
     return spots
 
 
+def load_nearby_band(lat, lon, radius_km, start, end, band):
+    """WSPR spots on one band from every transmitter within `radius_km` of a point, for the contest band in other years. A stretch that has ended
+    is kept on disk, as it will not change."""
+    key = f"{lat:.3f}|{lon:.3f}|{radius_km:.0f}|{band}|{pd.Timestamp(start):%Y-%m-%d %H:%M:%S}|{pd.Timestamp(end):%Y-%m-%d %H:%M:%S}"
+    settled = _settled(end)
+    if settled:
+        hit = disk_cache.get_frame("nearby_band", key)
+        if hit:
+            return hit[0]
+    spots, _ = fetch_nearby(lat, lon, radius_km, pd.Timestamp(start).to_pydatetime(), pd.Timestamp(end).to_pydatetime(), bands=(band,))
+    if settled and len(spots.columns):
+        disk_cache.put_frame("nearby_band", key, spots)
+    return spots
+
+
 @st.cache_data(show_spinner=False, ttl=3600)
 def load_rbn_listening(days, start, end):
     """The skimmers that spotted anyone between two times: (band, slot of 15 minutes, callsign). `days` are the YYYYMMDD files to read."""

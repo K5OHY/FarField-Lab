@@ -99,13 +99,15 @@ def fetch_station(call, start, end, timeout=90):
     return df[_COLUMNS], len(rows) >= MAX_ROWS
 
 
-def fetch_nearby(lat, lon, radius_km, start, end, timeout=90):
-    """WSPR spots, from every transmitter within `radius_km` of a point, between two naive UTC datetimes.
+def fetch_nearby(lat, lon, radius_km, start, end, timeout=90, bands=None):
+    """WSPR spots, from every transmitter within `radius_km` of a point, between two naive UTC datetimes (only `bands`, such as ("10m",), when given).
     Returns (DataFrame(time, tx, tx_lat, tx_lon, rx, rx_lat, rx_lon, band, power, snr), truncated)."""
     lat, lon, radius_km = float(lat), float(lon), float(radius_km)  # these go into the SQL, so they must be numbers
     dlat = radius_km / 111.0
     dlon = min(180.0, radius_km / (111.0 * max(math.cos(math.radians(lat)), 0.05)))
-    codes = ", ".join(str(c) for c in sorted(CODE_TO_BAND))
+    codes = ", ".join(str(c) for c in sorted(CODE_TO_BAND) if bands is None or CODE_TO_BAND[c] in bands)
+    if not codes:
+        return pd.DataFrame(columns=["time", "tx", "tx_lat", "tx_lon", "rx", "rx_lat", "rx_lon", "band", "power", "snr"]), False
     query = (
         "SELECT time, tx_sign, tx_lat, tx_lon, rx_sign, rx_lat, rx_lon, band, power, snr FROM wspr.rx "
         f"WHERE time BETWEEN '{start:%Y-%m-%d %H:%M:%S}' AND '{end:%Y-%m-%d %H:%M:%S}' "

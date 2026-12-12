@@ -417,3 +417,214 @@ def biggest_gap(rows):
         if mid - yours >= GAP_MIN and mid >= 2 * max(yours, 1) and (best is None or mid - yours > best[2] - best[1]):
             best = (c, yours, mid)
     return best
+
+
+# ---------------------------------------------------------------- the band and the field in other years
+
+YEARS_BACK = 5           # a weekend contest is set beside this many earlier years; a weekly one (CWT) beside this many earlier sessions at the same hour
+MIN_TX = 3               # an edition with fewer WSPR transmitters near you on the band than this is left out: too few to count
+SESSION_BIN_MIN = 15     # a one-hour session's band is counted in 15-minute steps; a weekend day's in hours
+DOWN, UP = 0.75, 1.33    # receivers this share of the last edition or less = down, this or more = up
+
+
+def _year(edition):
+    return int(edition["label"].split()[-1])
+
+
+def _hourly(edition):
+    return bool(re.match(r"\d{4}Z [A-Z]", edition["label"]))
+
+
+def comparable_editions(editions, this, n=YEARS_BACK):
+    """`this` 3830 session and the earlier ones like it, newest first: for a weekend contest one session in each earlier year (its weekend that year),
+    for a one-hour session (CWT, MST, SST) the earlier sessions at the same hour. At most n + 1 in all. Empty for a contest whose sessions 3830 gives
+    only as hours of a year (CW Open), as they cannot be placed on a day."""
+    if not this or this["window"][0] == "hours":
+        return []
+    start = this["window"][0]
+    earlier = [e for e in editions if e["window"][0] != "hours" and e["window"][0] < start]
+    out = [this]
+    if _hourly(this):
+        hour = this["label"][:5]
+        out += [e for e in earlier if e["label"].startswith(hour)][:n]
+    else:
+        years = {_year(this)}
+        for e in earlier:
+            if _year(e) not in years and not _hourly(e):
+                out.append(e)
+                years.add(_year(e))
+            if len(out) > n:
+                break
+    return out
+
+
+def edition_base(edition):
+    """Where an edition's clock starts: a weekend's first day at 0000Z, a one-hour session's start."""
+    start = edition["window"][0]
+    return start + pd.Timedelta(minutes=EARLY_MIN) if _hourly(edition) else start.normalize()
+
+
+def band_span(log, this):
+    """The stretch of a contest to set beside the same stretch of other years, as (from, to) after edition_base, and the minutes in a step. A one-hour
+    session: an hour before its start to an hour after its end, in 15 minutes. A weekend: the day of the log with the most contacts, from the hour
+    before its first contact to two hours after its last."""
+    if _hourly(this):
+        return pd.Timedelta(hours=-1), pd.Timedelta(hours=2), SESSION_BIN_MIN
+    t = pd.to_datetime(log["time"])
+    day = t.dt.normalize().value_counts().idxmax()
+    on = t[t.dt.normalize() == day]
+    first = max(day, on.min().floor("h") - pd.Timedelta(hours=1))
+    last = min(day + pd.Timedelta(days=1), on.max().floor("h") + pd.Timedelta(hours=2))
+    base = edition_base(this)
+    return first - base, last - base, 60
+
+
+def on_air(log, this, gap_min=30):
+    """The log's stretches on the air within band_span's day, as (from, to) after edition_base: a pause of gap_min or more (ARRL's off time) ends one."""
+    t = pd.to_datetime(log["time"]).sort_values()
+    base = edition_base(this)
+    out, start, prev = [], None, None
+    for x in t:
+        if start is None:
+            start = prev = x
+        elif x - prev >= pd.Timedelta(minutes=gap_min):
+            out.append((start - base, prev - base))
+            start = x
+        prev = x
+    if start is not None:
+        out.append((start - base, prev - base))
+    return out
+
+
+def band_count(spots, band, start, end, step_min, cont_of):
+    """The WSPR receivers that heard the transmitters near you on `band` between two times: how many transmitters, the receivers on each continent
+    over the stretch ({continent: n}), and in each step of step_min minutes ([{continent: n}], one per step). `cont_of` gives a receiver's continent
+    from its callsign ('' when it cannot be told: counted in no continent)."""
+    n = max(1, int((end - start) / pd.Timedelta(minutes=step_min)))
+    d = spots[(spots["band"] == band) & (spots["time"] >= start) & (spots["time"] < end)] if len(spots) else spots
+    steps = [{} for _ in range(n)]
+    if d is None or not len(d):
+        return {"tx": 0, "total": {}, "steps": steps}
+    d = d.assign(cont=d["rx"].map(cont_of), step=((d["time"] - start) // pd.Timedelta(minutes=step_min)).astype(int).clip(0, n - 1))
+    d = d[d["cont"] != ""]
+    for (i, c), g in d.groupby(["step", "cont"]):
+        steps[i][c] = int(g["rx"].nunique())
+    return {"tx": int(spots.loc[(spots["band"] == band) & (spots["time"] >= start) & (spots["time"] < end), "tx"].nunique()),
+            "total": {c: int(g["rx"].nunique()) for c, g in d.groupby("cont")}, "steps": steps}
+
+
+def band_years(counts, home):
+    """The editions' band counts made ready to show: [{label, year, tx, home, dx: {continent: n}, steps, left_out}], newest first, and the DX continent
+    to show (the one other than `home` with the most receivers over the editions kept). An edition with fewer than MIN_TX transmitters is left out
+    (left_out=True, kept so the page can say so)."""
+    rows = []
+    for c in counts:
+        total = c["count"]["total"]
+        rows.append({"label": c["label"], "year": c["year"], "tx": c["count"]["tx"], "home": total.get(home, 0),
+                     "dx": {k: v for k, v in total.items() if k != home}, "steps": c["count"]["steps"], "left_out": c["count"]["tx"] < MIN_TX})
+    kept = [r for r in rows if not r["left_out"]]
+    sums = {}
+    for r in kept:
+        for k, v in r["dx"].items():
+            sums[k] = sums.get(k, 0) + v
+    dx = max(sums, key=sums.get) if sums else None
+    return rows, dx
+
+
+def band_verdict(rows, dx):
+    """This edition's band against the last one kept: {'word': 'down' / 'up' / 'about the same', 'home': (now, then), 'dx': (now, then) or None,
+    'lowest' / 'highest': True when this edition has the fewest / most home receivers of all kept, 'n': editions kept}. None when this edition or no
+    earlier one is kept."""
+    kept = [r for r in rows if not r["left_out"]]
+    if len(kept) < 2 or kept[0] is not rows[0]:
+        return None
+    now, then = kept[0], kept[1]
+    ratio = now["home"] / then["home"] if then["home"] else None
+    word = "about the same" if ratio is None else "down" if ratio <= DOWN else "up" if ratio >= UP else "about the same"
+    homes = [r["home"] for r in kept]
+    return {"word": word, "home": (now["home"], then["home"]), "then": then["label"], "dx_cont": dx,
+            "dx": (now["dx"].get(dx, 0), then["dx"].get(dx, 0)) if dx else None, "lowest": now["home"] == min(homes) and len(kept) > 2,
+            "highest": now["home"] == max(homes) and len(kept) > 2, "n": len(kept)}
+
+
+def field_class(classes, mine=None, history_cls=None, power=None):
+    """The class to follow over the years: yours on this list, else the one you posted last time in this contest, else the single-op class at your
+    power (LP for 6–150 W) with the most entries, else the class with the most entries. None when the list has no classes."""
+    for name in (mine, history_cls):
+        if name and name in classes:
+            return name
+    want = None if power is None else "QRP" if power <= 5 else "LP" if power <= 150 else "HP"
+    single = [n for n in classes if power_of(n) == want and re.search(r"\bSO\b|SINGLE", n.upper())] if want else []
+    pool = single or list(classes)
+    return max(pool, key=lambda n: len(classes[n])) if pool else None
+
+
+def field_row(classes, cls, station):
+    """One edition of a class on 3830: entries, the middle score and QSOs, the middle of the top 10, and your rank and score when you are on it. None
+    when the edition has no such class."""
+    t = classes.get(cls)
+    if t is None or not len(t):
+        return None
+    me = t[t["station"] == station]
+    row = {"n": len(t), "median": float(t["score"].median()), "median_qsos": float(t["qsos"].median()) if t["qsos"].notna().any() else None,
+           "top10": float(t["score"].head(10).median()), "rank": None, "score": None}
+    if len(me):
+        row.update(rank=int(me.iloc[0]["rank"]), score=float(me.iloc[0]["score"]))
+    return row
+
+
+def band_plan(log, editions, now=None):
+    """What the band card needs, from a contest log and its contest's 3830 sessions: {'chosen' (comparable_editions), 'band' (the log's busiest),
+    'rel' (band_span, cut at `now` for a contest still going on, the same for every edition), 'step', 'weekly'}, or None when there is nothing to
+    compare (no session found, or none earlier)."""
+    this = find_edition(editions, log)
+    chosen = comparable_editions(editions, this)
+    if len(chosen) < 2:
+        return None
+    rel0, rel1, step = band_span(log, this)
+    base = edition_base(this)
+    if now is not None and base + rel1 > now:
+        rel1 = max(rel0 + pd.Timedelta(minutes=step), (now - base).floor(f"{step}min"))
+    return {"this": this, "chosen": chosen, "band": log["band"].value_counts().idxmax(), "rel": (rel0, rel1), "step": step, "weekly": _hourly(this)}
+
+
+def band_key(plan, home, radius_km):
+    """The arguments an example keeps the band counts under."""
+    rel = plan["rel"]
+    return (tuple(e["label"] for e in plan["chosen"]), plan["band"], round(home[0], 3), round(home[1], 3), float(radius_km),
+            int(rel[0] / pd.Timedelta(minutes=1)), int(rel[1] / pd.Timedelta(minutes=1)), plan["step"])
+
+
+def edition_name(e):
+    """A 3830 session as the band and field cards name it: its year for a weekend contest, its date for a weekly one."""
+    return e["label"].split()[-1] if not _hourly(e) else pd.Timestamp(edition_base(e)).strftime("%d %b %Y")
+
+
+def count_editions(plan, home, radius_km, fetch, cont_of, progress=None):
+    """Each chosen edition's band_count over the same stretch after its start: [{label, year, count}], newest first. `fetch(lat, lon, radius_km,
+    start, end, band)` reads the WSPR spots; an edition it cannot read is left out. `progress(i, n)` is told after each."""
+    out, rel = [], plan["rel"]
+    for i, e in enumerate(plan["chosen"]):
+        base = pd.Timestamp(edition_base(e))
+        start, end = base + rel[0], base + rel[1]
+        try:
+            spots = fetch(home[0], home[1], radius_km, start, end - pd.Timedelta(seconds=1), plan["band"])
+        except Exception:
+            spots = None
+        if spots is not None:
+            out.append({"label": edition_name(e), "year": int(e["label"].split()[-1]), "count": band_count(spots, plan["band"], start, end, plan["step"], cont_of)})
+        if progress:
+            progress(i + 1, len(plan["chosen"]))
+    return out
+
+
+def receiver_continent(call, _seen={}):
+    """A WSPR receiver's continent from its callsign ('' when it cannot be told), remembered for the run."""
+    if call not in _seen:
+        from rbn_data import country_continent, country_location
+        try:
+            guess = country_location(call)
+            _seen[call] = (country_continent(guess[2]) if guess else "") or ""
+        except Exception:
+            _seen[call] = ""
+    return _seen[call]
