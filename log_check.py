@@ -602,7 +602,43 @@ def pota_compare(log, ref, park, acts, call, stats=None, program="POTA"):
             "first": (str(first["call"]), first["date"]) if first is not None else None, "rows": rows, "me": me,
             "my_totals": {d: int(t) for d, t in mine_listed["total"].items()}, "park": park or {}, "stats": stats, "standing": standing,
             "top_activators": by_who.sort_values(["qsos", "activations"], ascending=False).head(5),
+            "by_mode": activators_by_mode(acts, me, metrics), "my_mode": _main_mode(rows, metrics),
+            "all_acts": [(d, int(t), w == me) for d, t, w in zip(acts["date"], acts["total"], acts["who"])],
             "top": acts.sort_values(["total", "date"], ascending=[False, True]).head(5)[["date", "call", "total", "cw", "phone", "data", "who"]]}
+
+
+TOP_ACTIVATORS = 5
+
+
+def activators_by_mode(acts, me, metrics=POTA_METRICS, n=TOP_ACTIVATORS):
+    """The place's activators ranked by their QSOs in each mode (all, CW, phone, data; SOTA lists the total only), for the table with a button for each mode:
+    {mode: {"n": stations with that mode, "rows": [{rank, who, activations, qsos, best}], "me": your row or None}}. Activations and best day count only the
+    activations with that mode. The first `n` stations, and your row added at the end when you are not among them; a tie shares a rank. A mode no one used is left out."""
+    out = {}
+    if acts is None or not len(acts):
+        return out
+    for key, _ in metrics:
+        d = acts[acts[key] > 0]
+        if d.empty:
+            continue
+        g = d.groupby("who").agg(activations=(key, "size"), qsos=(key, "sum"), best=(key, "max")).sort_values(["qsos", "activations"], ascending=False)
+        rank = {w: 1 + int((g["qsos"] > q).sum()) for w, q in g["qsos"].items()}
+        row = lambda w: {"rank": rank[w], "who": w, "activations": int(g.at[w, "activations"]), "qsos": int(g.at[w, "qsos"]), "best": int(g.at[w, "best"])}
+        rows = [row(w) for w in g.index[:n]]
+        mine = row(me) if me in g.index else None
+        if mine and me not in g.index[:n]:
+            rows.append(mine)
+        out[key] = {"n": len(g), "rows": rows, "me": mine}
+    return out
+
+
+def _main_mode(rows, metrics=POTA_METRICS):
+    """The mode most of the log's contacts at the place were made in ('cw', 'phone' or 'data'), the one the activators table opens on; 'total' for SOTA or no contacts."""
+    if len(metrics) == 1:
+        return "total"
+    sums = {k: sum(r["ours"][k] for r in rows) for k, _ in metrics[1:]}
+    best = max(sums, key=sums.get) if sums else None
+    return best if best and sums[best] > 0 else "total"
 
 
 def place_name(park, sota=False):

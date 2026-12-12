@@ -994,10 +994,11 @@ def jump_html(items):
     return f'<div class="lc"><nav class="lc-jump">{links}</nav></div>' if links else ""
 
 
-def _pota_tables(card):
-    """The park's or summit's top activators and its biggest activations listed, as two short tables (no mode columns for SOTA, which lists QSOs only)."""
+def _pota_tables(card, activators=True):
+    """The park's or summit's top activators and its biggest activations listed, as two short tables (no mode columns for SOTA, which lists QSOs only). Without
+    `activators` only the biggest activations: the Log page shows the activators beside the map, by mode (activators_html)."""
     noun, modes = card.get("noun", "park"), card.get("program", "POTA") == "POTA"
-    act = card["top_activators"]
+    act = card["top_activators"] if activators else card["top_activators"].iloc[0:0]
     rows_a = "".join(f"<tr><td>{escape(str(who))}" + (" <small>(you)</small>" if who == card["me"] else "")
                      + f"</td><td>{int(r.activations):,}</td><td>{int(r.qsos):,}</td>" + (f"<td>{int(r.cw):,}</td>" if modes else "") + "</tr>" for who, r in act.iterrows())
     table_a = (f'<p class="sub" style="margin-top:12px"><b>The {noun}\'s top activators</b> (by QSOs listed)</p><div class="lc-cgw"><table class="lc-reg"><tr><th>Station</th>'
@@ -1010,10 +1011,102 @@ def _pota_tables(card):
     return table_a + table
 
 
-def pota_rankings_html(card):
-    """The two tables pota_html leaves out when asked, in a card of their own. Empty when there are neither."""
-    tables = _pota_tables(card)
+def pota_rankings_html(card, activators=True):
+    """The two tables pota_html leaves out when asked, in a card of their own (without the activators when they are shown elsewhere). Empty when there are neither."""
+    tables = _pota_tables(card, activators)
     return f'<div class="lc"><div class="lc-card">{tables}</div></div>' if tables else ""
+
+
+def _uid(text):
+    """An id for one card's buttons and panels, from its reference ('US-10272' → 'US_10272')."""
+    return "".join(c if c.isalnum() else "_" for c in str(text))
+
+
+TREND_MIN = 5
+
+
+def park_trend(card):
+    """Every activation the program lists for the park or summit, for the chart beside its map: a table of date, qsos and who ('you', 'others', or 'this log' for
+    the log's own day, with its count from the log when it is not listed yet), the heading, and the line under it (the key, and the median of your activations each
+    year: the last three years with 3 or more). None when there are fewer than TREND_MIN activations: a few dots say little."""
+    noun = card.get("noun", "park")
+    this = {pd.Timestamp(r["date"]): int(r["use"]["total"]) for r in card.get("rows") or []}
+    pts = [(pd.Timestamp(d), int(t), "you" if m else "others") for d, t, m in card.get("all_acts") or [] if not (m and pd.Timestamp(d) in this)]
+    if len(pts) + len(this) < TREND_MIN:
+        return None
+    frame = pd.DataFrame(pts + [(d, v, "this log") for d, v in this.items()], columns=["date", "qsos", "who"])
+    mine = frame[frame["who"] != "others"]
+    years = mine.groupby(mine["date"].dt.year)["qsos"].agg(["size", "median"])
+    med = [f"{int(r['median']):,} ({yr})" for yr, r in years.iterrows() if r["size"] >= 3][-3:]
+    head = f"Your {len(mine):,} activations here" if len(mine) >= 3 else f"Every activation listed for this {noun}"
+    sub = ('QSOs each, as listed · <span style="color:#5B8CFF">●</span> you · <span style="color:#8c8c8c">●</span> others · '
+           '<span style="color:#F26B2A">●</span> this log' + (f" · your median {' → '.join(med)}" if len(med) >= 2 else ""))
+    return {"frame": frame, "head": head, "sub_html": sub}
+
+
+def park_trend_head_html(trend):
+    """The heading and key over the chart of a park's activations (park_trend)."""
+    return f'<div class="lc"><h4 style="margin:0 0 2px;font-size:17px">{escape(trend["head"])}</h4><p style="font-size:13px;opacity:.68;margin:0">{trend["sub_html"]}</p></div>'
+
+
+ACT_LABELS = {"total": "All", "cw": "CW", "phone": "Phone", "data": "Data"}
+
+
+def activators_html(card):
+    """The park's (or summit's) activators ranked by QSOs, with a button for each mode (All · CW · Phone · Data, each with its number of stations) that shows that
+    mode's ranking; it opens on the mode of most of the log. Your row is marked, and added at the end when you are not in the first five; a line under says your
+    place. Plain HTML: the buttons are radio inputs and CSS, so choosing one does not run the page again. SOTA lists QSOs only, so it has one table and no buttons."""
+    modes = card.get("by_mode") or {}
+    if not modes:
+        return ""
+    noun = card.get("noun", "park")
+    gid = "act_" + _uid(card["ref"])
+    keys = [k for k in ("total", "cw", "phone", "data") if k in modes]
+    start = card.get("my_mode") if card.get("my_mode") in modes else keys[0]
+    first = card.get("first")
+    since = f" since {pd.Timestamp(first[1]):%b %Y}" if first else ""
+    sub = f"{card.get('n_acts', 0):,} activations by {card.get('n_activators', 0):,} stations{since} · ranked by QSOs" + (" in the mode chosen" if len(keys) > 1 else "")
+    css, inputs, labels, panels = [], [], [], []
+    for k in keys:
+        m = modes[k]
+        inputs.append(f'<input type="radio" name="{gid}" id="{gid}_{k}"' + (" checked" if k == start else "") + ">")
+        labels.append(f'<label for="{gid}_{k}">{ACT_LABELS[k]} · {m["n"]:,}</label>')
+        rows = "".join(f'<tr{" class=me" if r["who"] == card["me"] else ""}><td>{r["rank"]:,}</td><td>{escape(r["who"])}'
+                       + (" <small>(you)</small>" if r["who"] == card["me"] else "") + f'</td><td>{r["activations"]:,}</td><td>{r["qsos"]:,}</td><td>{r["best"]:,}</td></tr>'
+                       for r in m["rows"])
+        what = "" if len(keys) == 1 else " in all modes" if k == "total" else f" in {ACT_LABELS[k]}"
+        note = (f"You: #{m['me']['rank']:,} of {m['n']:,}{what}" if m["me"] else
+                f"You have no {ACT_LABELS[k].lower()} activations here" if k != "total" else f"You are not listed here yet")
+        panels.append(f'<div class="lc-actp" id="{gid}_p_{k}"><div class="lc-cgw"><table class="lc-reg lc-actt"><tr><th>#</th><th>Station</th><th>Activations</th>'
+                      f'<th>QSOs</th><th>Best day</th></tr>{rows}</table></div><p class="sub" style="margin:8px 0 0">{escape(note)}</p></div>')
+        css.append(f"#{gid}_{k}:checked~.lc-actb label[for={gid}_{k}]{{background:rgba(47,191,138,.18);color:var(--g);border-color:rgba(47,191,138,.6)}}"
+                   f"#{gid}_{k}:checked~.lc-actps #{gid}_p_{k}{{display:block}}")
+    style = ("<style>.lc-act input{display:none}.lc-actb{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 6px}"
+             ".lc-actb label{font-size:12.5px;padding:3px 12px;border-radius:999px;border:1px solid var(--line);cursor:pointer;opacity:.9}"
+             ".lc-actp{display:none}.lc-actt td:nth-child(n+3),.lc-actt th:nth-child(n+3){text-align:right}.lc-actt tr.me td{font-weight:700;background:var(--soft)}"
+             + "".join(css) + "</style>")
+    buttons = f'<div class="lc-actb">{"".join(labels)}</div>' if len(keys) > 1 else ""
+    return (f'<div class="lc">{style}<div class="lc-card lc-act"><h4>The {noun}\'s activators</h4><p class="sub">{escape(sub)}</p>'
+            + "".join(inputs) + buttons + f'<div class="lc-actps">{"".join(panels)}</div></div></div>')
+
+
+def p2p_list_html(p2p, units="mi", band_colors=None, noun="park"):
+    """The parks (or summits) of the park-to-park contacts as a list under their map, one row each in time order: the reference and name, the stations, the bands as
+    coloured dots, the time (UTC) and how far away (`km` column, in `units`). Empty when there are none."""
+    if p2p is None or not len(p2p):
+        return ""
+    colours = band_colors or {}
+    rows = []
+    for r in p2p.sort_values("first").itertuples():
+        calls = ", ".join(r.calls[:3]) + (f" +{len(r.calls) - 3}" if len(r.calls) > 3 else "")
+        bands = " ".join(f'<span class="dot" style="background:{colours.get(b, "#888888")}"></span>{escape(b)}' for b in r.bands)
+        when = f"{r.first:%H:%M}" + (f"–{r.last:%H:%M}" if r.last != r.first else "")
+        km = getattr(r, "km", float("nan"))
+        far = "" if pd.isna(km) else f"{km / lf.KM_PER_MILE:,.0f}" if units == "mi" else f"{km:,.0f}"
+        rows.append(f'<tr><td><b style="white-space:nowrap">{escape(r.ref)}</b><br><small>{escape(r.name or "")}</small></td><td>{escape(calls)}</td>'
+                    f'<td style="white-space:nowrap">{bands}</td><td style="white-space:nowrap">{when}</td><td style="text-align:right;white-space:nowrap">{far}</td></tr>')
+    return (f'<div class="lc"><div class="lc-cgw"><table class="lc-reg"><tr><th>{noun.capitalize()}</th><th>Stations</th><th>Bands</th><th>UTC</th>'
+            f'<th style="text-align:right">{units}</th></tr>{"".join(rows)}</table></div></div>')
 
 
 def signal_example(table):

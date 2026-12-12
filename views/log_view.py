@@ -208,6 +208,26 @@ def _p2p_block(col, log, ref, program, own, noun):
     stations = int(p2p["calls"].explode().nunique())
     col.caption(f"{n['with_ref']} contact{'s' if n['with_ref'] != 1 else ''} · {stations} station{'s' if stations != 1 else ''} · {len(placed)} {noun}{'s' if len(placed) != 1 else ''}"
                 + (f" · {n['same']} more named {ref} itself (left off)" if n.get("same") else "") + (f" · {n['unplaced']} not placed" if n["unplaced"] else ""))
+    from maps import distance_km
+    p2p = p2p.assign(km=[distance_km(own[:2], (la, lo)) if pd.notna(la) else float("nan") for la, lo in zip(p2p["lat"], p2p["lon"])])
+    col.html(lh.CSS + lh.p2p_list_html(p2p, st.session_state.get("units_in", "mi"), BAND_COLORS, noun))
+
+
+def _park_trend_chart(frame):
+    """The dots of a park's activations by date and QSOs: yours blue over everyone else's grey, and the log's own day large and orange on top; a tip on each."""
+    import altair as alt
+    tip = [alt.Tooltip("date:T", title="Date", format="%d %b %Y"), alt.Tooltip("qsos:Q", title="QSOs"), alt.Tooltip("who:N", title="")]
+    x = alt.X("date:T", title=None, axis=alt.Axis(format="%Y", tickCount="year", grid=False))
+    y = alt.Y("qsos:Q", title="QSOs", axis=alt.Axis(tickCount=4))
+    layers = []
+    for who, colour, size, alpha in (("others", "#8c8c8c", 14, 0.45), ("you", "#5B8CFF", 22, 0.85)):
+        part = frame[frame["who"] == who]
+        if len(part):
+            layers.append(alt.Chart(part).mark_circle(size=size, color=colour, opacity=alpha).encode(x=x, y=y, tooltip=tip))
+    this = frame[frame["who"] == "this log"]
+    if len(this):
+        layers.append(alt.Chart(this).mark_circle(size=170, color="#F26B2A", opacity=1, stroke="#ffffff", strokeWidth=2).encode(x=x, y=y, tooltip=tip))
+    return alt.layer(*layers).properties(height=170)
 
 
 def _pota_cards(log, call):
@@ -238,9 +258,18 @@ def _pota_cards(log, call):
             _p2p_block(left, log, ref, program, (float(park["latitude"]), float(park["longitude"]), title), noun)
             right.html(lh.CSS + lh.pota_html(card, rankings=False))
         else:
-            st.html(lh.CSS + lh.pota_html(card, rankings=False))
+            right = st.container()
+            right.html(lh.CSS + lh.pota_html(card, rankings=False))
+        trend = lh.park_trend(card)                     # your activations here over time, then the activators by mode
+        if trend:
+            with right.container(border=True):
+                st.html(lh.CSS + lh.park_trend_head_html(trend))
+                st.altair_chart(_park_trend_chart(trend["frame"]), width="stretch")
+        acts_html = lh.activators_html(card)
+        if acts_html:
+            right.html(lh.CSS + acts_html)
         facts = (lh.summit_facts_html(card) if program == "SOTA" else lh.park_facts_html(card)) if park else ""
-        rankings = lh.pota_rankings_html(card)
+        rankings = lh.pota_rankings_html(card, activators=False)
         if facts or rankings:          # what is known about the place and its leaderboards, folded so they do not push "Who followed you" down the page
             with st.expander(f"{noun.capitalize()} details and rankings"):
                 f_col, r_col = st.columns([2, 3])
