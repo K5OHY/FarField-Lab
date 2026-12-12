@@ -71,6 +71,21 @@ class TheLog(unittest.TestCase):
         from views import log_view
         self.assertIn("no run / S&amp;P marks in this log", inspect.getsource(log_view._contest_chart))
 
+    def test_a_qrz_copy_keeps_only_the_run_marks_so_a_blank_is_sp(self):
+        log = log_of(rec("W1AAA", "190010", True, contest="ARRL-10", band="10M"), rec("W2AAA", "190130", True, contest="ARRL-10", band="10M"),
+                     rec("W3AAA", "191200", contest="ARRL-10", band="10M"), rec("W4AAA", "191400", contest="ARRL-10", band="10M"))
+        self.assertEqual(kc.contest_name(log), "ARRL 10")                   # 3830's own name, so the history and the session list match
+        self.assertIn("ARRL 10", kc.LISTS_3830)
+        self.assertTrue(kc.has_run_marks(log))
+        s = kc.run_summary(log)
+        self.assertEqual((s["run"], s["share"]), (2, 0.5))
+        t = kc.run_table(log)
+        self.assertEqual((int(t["run"].sum()), int(t["sp"].sum())), (2, 2))
+        mixed = log_of(rec("W1AAA", "190010", True), rec("W2AAA", "190130", False), rec("W3AAA", "191200"), rec("W4AAA", "191400"))
+        self.assertFalse(kc.has_run_marks(mixed))                           # some say S&P and half are blank: not a QRZ copy, no split
+        none_run = log_of(rec("W1AAA", "190010"), rec("W2AAA", "190130"))
+        self.assertFalse(kc.has_run_marks(none_run))
+
     def test_the_summary_and_where_you_called(self):
         s = kc.run_summary(self.log())
         self.assertEqual((s["run"], s["best"]), (5, 4))

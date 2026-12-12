@@ -3,7 +3,7 @@ skimmers that heard you while you called, and, from the claimed scores posted on
 power class with what RBN heard from them in the same hours. Nothing here draws a page or asks the network: the functions take tables (and the
 3830 page as text) and return tables, so they can be tested with made-up data.
 
-Run or S&P comes from the logging program: N1MM writes APP_N1MM_ISRUNQSO on every contact. A log without it has no run/S&P split, and says so.
+Run or S&P comes from the logging program: N1MM writes APP_N1MM_ISRUNQSO on every contact. A log without it has no run/S&P split, and says so; a QRZ copy keeps only the 1s, so a blank there is S&P.
 RBN only hears you while you call CQ, so the skimmer line drops when you hunt; that is the point of drawing it beside the bars.
 
 "Louder than you" compares two stations at the same skimmer, on the same band, in the same 5 minutes (each one's strongest report there), and
@@ -30,7 +30,7 @@ CONTINENTS = {"EU": "Europe", "NA": "North America", "AS": "Asia", "SA": "South 
 # ---------------------------------------------------------------- the log
 
 NAMES = {"CW-OPS": "CWT", "CWOPS-CWT": "CWT", "CW-OPEN": "CW Open", "ICWC-MST": "MST", "K1USNSST": "SST", "CQ-WW-CW": "CQ WW CW", "CQ-WPX-CW": "CQ WPX CW",
-         "ARRL-DX-CW": "ARRL DX CW", "ARRL-SS-CW": "Sweepstakes CW", "NAQP-CW": "NAQP CW", "ARRL-FD": "Field Day", "IARU-HF": "IARU HF"}
+         "ARRL-DX-CW": "ARRL DX CW", "ARRL-10": "ARRL 10", "ARRL-SS-CW": "Sweepstakes CW", "NAQP-CW": "NAQP CW", "ARRL-FD": "Field Day", "IARU-HF": "IARU HF"}
 
 
 def contest_name(log):
@@ -43,8 +43,12 @@ def contest_name(log):
 
 
 def has_run_marks(log):
-    """True when the log marks each contact as run or S&P (N1MM does)."""
-    return "run" in log and log["run"].notna().mean() >= 0.9
+    """True when the log marks each contact as run or S&P (N1MM does), or marks the run contacts and leaves the rest blank: a QRZ copy of an
+    N1MM log keeps APP_N1MM_ISRUNQSO only where it is 1, so there a blank is S&P (no contact says S&P, at least one says run)."""
+    if "run" not in log or not len(log):
+        return False
+    run = log["run"]
+    return bool(run.notna().mean() >= 0.9 or ((run == True).any() and not (run == False).any()))      # noqa: E712
 
 
 def run_table(log, spots=None, bin_min=BIN_MIN, half_min=SKIMMER_HALF_MIN):
@@ -121,7 +125,7 @@ def _number(text):
 
 # Each contest's list of sessions on 3830scores.com (listeditions.php?arg=…), by the name contest_name gives it.
 LISTS_3830 = {"CWT": "Rvne7izVYU", "MST": "RvJeeizVYU", "SST": "RvJ0xizVYU", "CW Open": "RvnDDizVYU", "CQ WW CW": "Rv7nLizVYU",
-              "CQ WPX CW": "Rv0eizVYU", "ARRL DX CW": "Rv7eDizVYU", "Sweepstakes CW": "Rv77xizVYU", "NAQP CW": "Rv7JLizVYU",
+              "CQ WPX CW": "Rv0eizVYU", "ARRL DX CW": "Rv7eDizVYU", "ARRL 10": "Rv7JnizV7770YU", "Sweepstakes CW": "Rv77xizVYU", "NAQP CW": "Rv7JLizVYU",
               "Field Day": "Rv7xYizVYU", "IARU HF": "RveJizVYU"}
 _EDITION = re.compile(r'<tr><td>([^<]*)</td><td>([^<]*)</td><td><a href="editionscores\.php\?(?:c=1&(?:amp;)?)?arg=([A-Za-z0-9]+)"', re.I)
 _MONTHS = {m: i for i, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), 1)}
