@@ -53,6 +53,8 @@ CALL_RE = re.compile(r"^[A-Z0-9]{1,4}(/[A-Z0-9]{1,4})?[A-Z0-9]*(/[A-Z0-9]{1,4})?
 CACHE_SECONDS = 20
 RECENT_CACHE_SECONDS = 60
 RECENT_MAX_MINUTES = 120
+WINDOW_MAX_HOURS = 24     # a /recent?start=&end= window: at most this long, inside the KEEP_HOURS held; longer than RECENT_MAX_MINUTES needs band and slot
+SLOTS = (15, 30, 60)      # the slot lengths (minutes) a window's spots can be grouped by
 US_CALL_RE = re.compile(r"^(A[A-L]|[KNW][A-Z]?)[0-9][A-Z]{1,3}$")
 
 
@@ -243,23 +245,62 @@ def _base(call):
     return max(call.split("/"), key=len)
 
 
-def recent_answer(store, minutes, now=None):
+def recent_answer(store, minutes, now=None, start=None, end=None, band=None, slot=None):
     """Every US station's CW CQ spots in the last `minutes`, one row per station, band and skimmer (the best SNR and the latest time):
-    what the app's RBN clues are worked out from (which stations near you are being heard where)."""
+    what the app's RBN clues are worked out from (which stations near you are being heard where). With `start` and `end` (epoch seconds), that
+    window instead, such as a contest's hours earlier today; `band` keeps one band; `slot` (minutes) gives a row per station, band, skimmer and
+    slot, its time the latest spot in that slot."""
     now = now or utc_now()
-    start = now - minutes * 60
+    if start is None:
+        start, end = now - minutes * 60, now
+    else:
+        minutes = (end - start) // 60
+    where, args = "ts >= ? and ts < ? and kind = 'CQ' and mode = 'CW'", [start, end if end < now else now + 1]
+    if band:
+        where += " and band = ?"
+        args.append(band)
+    group = "dx, band, spotter" + (f", ts / {int(slot) * 60}" if slot else "")
     db = store.reader()
     try:
-        rows = db.execute("select dx, band, spotter, max(snr), max(ts) from spots where ts >= ? and kind = 'CQ' and mode = 'CW' "
-                          "group by dx, band, spotter", (start,)).fetchall()
+        rows = db.execute(f"select dx, band, spotter, max(snr), max(ts) from spots where {where} group by {group}", args).fetchall()
         newest = db.execute("select max(ts) from spots").fetchone()[0]
-        any_collected, began, gaps = coverage(db, start, now, now)
+        any_collected, began, gaps = coverage(db, start, min(end, now), now)
     finally:
         db.close()
     rows = [[spotter, band, dx, snr, stamp(ts)] for dx, band, spotter, snr, ts in rows if US_CALL_RE.match(_base(dx))]
-    return {"minutes": minutes, "columns": ["spotter", "band", "dx", "snr", "time"], "rows": rows,
+    return {"minutes": minutes, "window": [stamp(start), stamp(end)], "columns": ["spotter", "band", "dx", "snr", "time"], "rows": rows,
             "collected_from": stamp(began) if began else None, "gaps": [[stamp(a), stamp(b)] for a, b in gaps], "covered": any_collected,
             "newest_spot": stamp(newest) if newest else None, "now": stamp(now)}
+
+
+def window_of(q, now=None):
+    """A /recent window from the query (start, end as 2026-12-12T13:00 UTC; band; slot in minutes): {} when none is asked for, a dict of
+    recent_answer's arguments, or the reason it cannot be answered."""
+    if "start" not in q and "end" not in q:
+        return {}
+    now = now or utc_now()
+    try:
+        start, end = (int(datetime.fromisoformat(q[k][0].replace(" ", "T")).replace(tzinfo=timezone.utc).timestamp()) for k in ("start", "end"))
+    except (KeyError, ValueError):
+        return "start and end must both look like 2026-12-12T13:00 (UTC)"
+    band = q.get("band", [""])[0] or None
+    if band is not None and band not in {b for b, _, _ in BANDS}:
+        return "band must look like 10m"
+    try:
+        slot = int(q["slot"][0]) if "slot" in q else None
+    except ValueError:
+        slot = -1
+    if slot is not None and slot not in SLOTS:
+        return f"slot must be one of {', '.join(map(str, SLOTS))} (minutes)"
+    if end <= start:
+        return "end must be after start"
+    if end - start > WINDOW_MAX_HOURS * 3600:
+        return f"a window is at most {WINDOW_MAX_HOURS} hours"
+    if start < now - KEEP_HOURS * 3600 or start > now:
+        return f"only the last {KEEP_HOURS} hours are held; use RBN's daily file for older times"
+    if end - start > RECENT_MAX_MINUTES * 60 and not (band and slot):
+        return f"a window longer than {RECENT_MAX_MINUTES} minutes needs a band and a slot"
+    return {"start": start, "end": end, "band": band, "slot": slot}
 
 
 class RateLimit:
@@ -347,19 +388,26 @@ def make_handler(store, collector, key, limiter, archive=None, archiver=None):
             self.send(200, body)
 
         def recent(self, q):
-            """Every US station's CW CQ spots in the last hour or so, kept for a minute: the same answer serves every visitor."""
-            try:
-                minutes = int(q.get("minutes", ["60"])[0])
-            except ValueError:
-                return self.send(400, {"error": "minutes must be a whole number, for example minutes=60"})
-            if not 1 <= minutes <= RECENT_MAX_MINUTES:
-                return self.send(400, {"error": f"minutes must be 1 to {RECENT_MAX_MINUTES}"})
-            ckey, now = ("recent", minutes), time.time()
+            """Every US station's CW CQ spots in the last hour or so, or in a window of the hours held (start and end, UTC), kept for a minute:
+            the same answer serves every visitor."""
+            window = window_of(q)
+            if isinstance(window, str):
+                return self.send(400, {"error": window})
+            if window:
+                minutes = 0
+            else:
+                try:
+                    minutes = int(q.get("minutes", ["60"])[0])
+                except ValueError:
+                    return self.send(400, {"error": "minutes must be a whole number, for example minutes=60"})
+                if not 1 <= minutes <= RECENT_MAX_MINUTES:
+                    return self.send(400, {"error": f"minutes must be 1 to {RECENT_MAX_MINUTES}"})
+            ckey, now = ("recent", minutes, tuple(sorted((window or {}).items()))), time.time()
             with cache_lock:
                 hit = cache.get(ckey)
             if hit and now - hit[0] < RECENT_CACHE_SECONDS:
                 return self.send(200, hit[1])
-            body = json.dumps(recent_answer(store, minutes), separators=(",", ":")).encode()
+            body = json.dumps(recent_answer(store, minutes, **(window or {})), separators=(",", ":")).encode()
             with cache_lock:
                 if len(cache) > 500:
                     cache.clear()

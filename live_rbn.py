@@ -307,6 +307,54 @@ def recent(minutes=60):
     return df
 
 
+def window(start, end, band, slot=60):
+    """Every US station's CW CQ spots on `band` between two naive UTC times inside the collector's last two days, one row per station, skimmer
+    and `slot` minutes (spotter, band, dx, snr, time): the contest band near you today, before RBN posts the day's file. None when there is no
+    collector, or an older one that cannot answer this. Raises RuntimeError when the collector does not answer.
+    attrs['missing_minutes'] says how much of the window the collector has no data for."""
+    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    params = {"start": f"{start:%Y-%m-%dT%H:%M:%S}", "end": f"{end:%Y-%m-%dT%H:%M:%S}", "band": band, "slot": int(slot)}
+    url = base_url()
+    if url:
+        try:
+            r = requests.get(f"{url}/recent", params=params, headers=_headers(), timeout=TIMEOUT * 4)
+        except requests.RequestException as exc:
+            raise RuntimeError(f"The live collector did not answer ({type(exc).__name__}).") from exc
+        if r.status_code == 404:
+            return None
+        if not r.ok:
+            raise RuntimeError(f"The live collector said no ({r.status_code}).")
+        body = r.json()
+        if "window" not in body:                                   # a collector from before windows were added: it answered the last hour instead
+            return None
+    elif _local_enabled() and _inside().store is not None:
+        svc = _service()
+        q = {k: [str(v)] for k, v in params.items()}
+        win = svc.window_of(q)
+        if isinstance(win, str):
+            raise RuntimeError(win)
+        body = svc.recent_answer(_inside().store, 0, **win)
+    else:
+        return None
+    df = pd.DataFrame(body["rows"], columns=body["columns"])
+    minutes = (end - start).total_seconds() / 60
+    df.attrs["missing_minutes"] = _missing_in(body, start, min(end, pd.Timestamp(body["now"])) if "now" in body else end, minutes)
+    return df
+
+
+def _missing_in(body, start, end, minutes):
+    """How many minutes of [start, end] a window answer has no data for (before the collector began, and in its gaps)."""
+    if not body.get("covered", True):
+        return float(minutes)
+    lost = pd.Timedelta(0)
+    if body.get("collected_from"):
+        lost += max(pd.Timestamp(body["collected_from"]) - start, pd.Timedelta(0))
+    for a, b in body.get("gaps") or []:
+        a, b = max(pd.Timestamp(a), start), min(pd.Timestamp(b), end)
+        lost += max(b - a, pd.Timedelta(0))
+    return min(lost.total_seconds() / 60, float(minutes))
+
+
 def archived(kind, day, call=None):
     """CSV text from the collector's archive of finished days, or None when there is no collector, it does not keep that day, or it cannot be
     reached (the app then reads RBN's own daily file, as it always did). `kind` is 'spots' (one callsign's spots, with the daily file's columns) or
