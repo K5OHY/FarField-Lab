@@ -993,6 +993,31 @@ def _class_rows_html(rows):
     return f'<table style="width:100%;border-collapse:collapse;font-size:.92rem"><tr>{head}</tr>{"".join(body)}</table>'
 
 
+# The contest parts' reads of 3830scores.com and of RBN for the other stations, asked of frozen_data first like the lookups above, so a contest
+# example opens with what those pages said when it was made (and the same every time). A real log, or another 3830 link pasted into an example, reads them live.
+def _3830_list(arg):
+    saved = frozen_data.lookup("3830_list", arg)
+    return saved if saved is not None else load_3830_list(arg)
+
+
+def _3830_scores(url):
+    saved = frozen_data.lookup("3830_scores", url)
+    return saved if saved is not None else load_3830(url)
+
+
+def _3830_call(station):
+    saved = frozen_data.lookup("3830_call", station)
+    return saved if saved is not None else load_3830_call(station)
+
+
+def _field_spots(days, calls, start, end):
+    """The other stations' CQ spots (rbn_field_spots); an example keeps them for its stations, cut here to the stretch asked for."""
+    saved = frozen_data.lookup("field_spots", calls)
+    if saved is not None:
+        return saved[(saved["time"] >= pd.Timestamp(start)) & (saved["time"] <= pd.Timestamp(end))].reset_index(drop=True)
+    return rbn_field_spots(days, calls, start, end)
+
+
 def _html_escape(s):
     import html
     return html.escape(str(s))
@@ -1022,7 +1047,13 @@ def _history_places(rows):
     as columns rank, entries and class beside the rows. A page that cannot be read leaves that session's place empty."""
     from concurrent.futures import ThreadPoolExecutor
     jobs = [(i, r["arg"], kc.history_station(r["call_used"]), kc.settled(r)) for i, r in rows.iterrows() if r["arg"]]
-    found, bar = {}, (st.progress(0.0, text="Reading your place in each session on 3830…") if len(jobs) > 3 else None)
+    found = {}
+    for i, arg, station, _ in jobs:                                     # an example keeps its places: read here, as worker threads cannot see which example is open
+        saved = frozen_data.lookup("3830_place", arg, station)
+        if saved is not None:
+            found[i] = saved or None
+    jobs = [j for j in jobs if j[0] not in found]
+    bar = st.progress(0.0, text="Reading your place in each session on 3830…") if len(jobs) > 3 else None
 
     def one(job):
         i, arg, station, final = job
@@ -1054,7 +1085,7 @@ def _contest_history(log, call, contest):
     station = max(str(call or "").upper().split("/"), key=len)          # K5OHY/P → K5OHY: 3830 lists the call itself
     try:
         with st.spinner("Reading your scores on 3830…"):
-            hist = kc.parse_3830_call(load_3830_call(station))
+            hist = kc.parse_3830_call(_3830_call(station))
     except Exception as exc:
         st.caption(f"3830scores.com could not be read just now ({exc.__class__.__name__}) → no history")
         return
@@ -1131,7 +1162,7 @@ def _find_3830(log):
         return None, f"3830 lookup not set up for {name}"
     try:
         with st.spinner("Finding your session on 3830…"):
-            found = kc.find_edition(kc.parse_3830_list(load_3830_list(arg)), log)
+            found = kc.find_edition(kc.parse_3830_list(_3830_list(arg)), log)
     except Exception as exc:                      # no connection, a timeout, the site down
         return None, f"3830scores.com could not be read just now ({exc.__class__.__name__})"
     return (found, None) if found else (None, f"No {name} session on 3830 for {log['time'].min():%d %b %Y %H:%M}Z")
@@ -1158,7 +1189,7 @@ def _contest_compare(log, call, heard, days, digest):
         url = f"https://www.3830scores.com/editionscores.php?arg={found['arg']}"
     try:
         with st.spinner("Reading the 3830 scores…"):
-            parsed = kc.parse_3830(load_3830(url))
+            parsed = kc.parse_3830(_3830_scores(url))
     except Exception as exc:                      # no connection, a timeout, the site down
         st.warning(f"3830scores.com could not be read just now ({exc.__class__.__name__}). Try again in a few minutes.")
         return
@@ -1177,7 +1208,7 @@ def _contest_compare(log, call, heard, days, digest):
     start, end = log["time"].min().floor("min"), log["time"].max().ceil("min") + pd.Timedelta(minutes=1)
     try:
         with st.spinner("Reading RBN for the top stations (the first time a day can take a minute)…"):
-            field = rbn_field_spots(tuple(days), tuple(calls), start, end)
+            field = _field_spots(tuple(days), tuple(calls), start, end)
     except Exception as exc:
         st.warning(f"RBN's file could not be read just now ({exc.__class__.__name__}), so the top stations' RBN numbers are left out.")
         field = None

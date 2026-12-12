@@ -34,11 +34,14 @@ SOURCES = {
     "efhw-black-friday": (DOWNLOADS / "2025-11-28 K5OHY at US-2989.adi", (None, None)),
     "bush-house-ocf": (DOWNLOADS / "2026-11-21 K5OHY at US-10272.adi", (None, None)),
     "storm-kp9": (DOWNLOADS / "204730_K5OHY_51497_qyhRUmK.adif", (None, None)),
+    "cwt-0923": (DOWNLOADS / "K5OHY_CWT_2026-09-23_1900.adi", (None, None)),          # N1MM's log of that hour
+    "arrl10-2025": (DOWNLOADS / "K5OHY_ARRL10_2025.adi", (None, None)),             # cut from a QRZ logbook download of the N1MM upload
 }
 # what a logging program leaves out or writes its own way: the station callsign when the log has none, and a park written in the SIG fields (N3FJP) rather than POTA_REF
-OPTIONS = {"storm-kp9": {"own_call": "K5OHY"}}
+OPTIONS = {"storm-kp9": {"own_call": "K5OHY"}, "cwt-0923": {"own_grid": "DM81wx"}}
 KEEP = ("CALL", "QSO_DATE", "TIME_ON", "BAND", "FREQ", "MODE", "RST_SENT", "RST_RCVD", "STATION_CALLSIGN", "OPERATOR", "MY_GRIDSQUARE", "GRIDSQUARE", "STATE", "COUNTRY",
-        "DXCC", "CQZ", "ITUZ", "CONT", "MY_POTA_REF", "POTA_REF", "MY_SOTA_REF", "SOTA_REF", "MY_STATE", "MY_COUNTRY", "MY_DXCC", "MY_CONT")
+        "DXCC", "CQZ", "ITUZ", "CONT", "MY_POTA_REF", "POTA_REF", "MY_SOTA_REF", "SOTA_REF", "MY_STATE", "MY_COUNTRY", "MY_DXCC", "MY_CONT",
+        "CONTEST_ID", "APP_N1MM_ISRUNQSO")        # a contest log: its contest, and whether each contact was made calling CQ (N1MM)
 TAG = re.compile(r"<(\w+):(\d+)(?::\w+)?>", re.I)
 CALL = r"[A-Z0-9]{1,4}(?:/[A-Z0-9]{1,4})?[A-Z0-9/]*"
 GRID = r"[A-Ra-r]{2}\d{2}(?:[A-Xa-x]{2})?"
@@ -48,6 +51,7 @@ PATTERNS = {                       # what each kept field may look like; anythin
     "COUNTRY": r"[A-Za-z .,'()-]{2,40}", "MY_COUNTRY": r"[A-Za-z .,'()-]{2,40}", "DXCC": r"\d{1,3}", "MY_DXCC": r"\d{1,3}", "CQZ": r"\d{1,2}", "ITUZ": r"\d{1,2}", "CONT": r"[A-Z]{2}", "MY_CONT": r"[A-Z]{2}",
     "MY_POTA_REF": r"[A-Z]{1,3}-\d{3,6}(?:,\s*[A-Z]{1,3}-\d{3,6})*", "POTA_REF": r"[A-Z]{1,3}-\d{3,6}(?:,\s*[A-Z]{1,3}-\d{3,6})*",
     "MY_SOTA_REF": r"[A-Z0-9]{1,3}/[A-Z]{2}-[A-Z0-9]{3}", "SOTA_REF": r"[A-Z0-9]{1,3}/[A-Z]{2}-[A-Z0-9]{3}",
+    "CONTEST_ID": r"[A-Z0-9-]{2,30}", "APP_N1MM_ISRUNQSO": r"[01]",
 }
 
 
@@ -76,9 +80,9 @@ def when(rec):
 POTA_REF = re.compile(r"[A-Z]{1,3}-\d{3,6}(?:,\s*[A-Z]{1,3}-\d{3,6})*", re.I)
 
 
-def sanitized(records, first=None, last=None, own_call=None):
+def sanitized(records, first=None, last=None, own_call=None, own_grid=None):
     """ADIF text of the contacts between `first` and `last` with only the fields the page reads, a station worked kept to the four character grid square. `own_call` is written as the
-    station callsign when a log has none; a park a logging program wrote as MY_SIG_INFO or SIG_INFO is written as MY_POTA_REF or POTA_REF when it is a POTA reference."""
+    station callsign when a log has none, and `own_grid` as your grid square (N1MM's contest logs have none); a park a logging program wrote as MY_SIG_INFO or SIG_INFO is written as MY_POTA_REF or POTA_REF when it is a POTA reference."""
     lines = ["FarField Lab example log: only what the page reads is kept.", "<ADIF_VER:5>3.1.5", "<EOH>", ""]
     kept = 0
     for rec in records:
@@ -89,6 +93,8 @@ def sanitized(records, first=None, last=None, own_call=None):
         rec = dict(rec)
         if own_call and not rec.get("STATION_CALLSIGN"):
             rec["STATION_CALLSIGN"] = own_call
+        if own_grid and not rec.get("MY_GRIDSQUARE"):
+            rec["MY_GRIDSQUARE"] = own_grid
         for sig, pota in (("MY_SIG_INFO", "MY_POTA_REF"), ("SIG_INFO", "POTA_REF")):
             if not rec.get(pota) and POTA_REF.fullmatch(rec.get(sig, "")):
                 rec[pota] = rec[sig]
@@ -134,7 +140,41 @@ def _retry(fn, *args, tries=4):
             time.sleep(3 * (i + 1))
 
 
-def build_lookups(log, spots):
+def contest_lookups(log, days):
+    """A contest log's reads of 3830scores.com and of RBN for the other stations, as the page makes them (see log_view._contest_compare and _contest_history): the contest's
+    list of sessions, this session's claimed scores, the other stations' CQ spots in the classes beside yours, your 3830 history and your place in each of its sessions."""
+    import log_contest as kc
+    from data_sources import load_3830, load_3830_call, load_3830_list, place_3830, rbn_field_spots
+    name, out = kc.contest_name(log), {}
+    if not name:
+        return out
+    call = lc.log_origin(log)[0]
+    arg = kc.LISTS_3830.get(name)
+    if arg:
+        page = load_3830_list(arg)
+        out["3830_list"] = [((arg,), page)]
+        found = kc.find_edition(kc.parse_3830_list(page), log)
+        if found:
+            url = f"https://www.3830scores.com/editionscores.php?arg={found['arg']}"
+            scores = load_3830(url)
+            out["3830_scores"] = [((url,), scores)]
+            classes = kc.parse_3830(scores)["classes"]
+            mine, _ = kc.find_entry(classes, call)
+            calls = tuple(sorted({s for n in kc.sibling_classes(classes, mine) for s in classes[n]["station"]} - {call}))
+            start, end = log["time"].min().floor("min"), log["time"].max().ceil("min") + pd.Timedelta(minutes=1)
+            out["field_spots"] = [((calls,), rbn_field_spots(tuple(days), calls, start, end))]
+    station = max(call.upper().split("/"), key=len)
+    page = load_3830_call(station)
+    out["3830_call"] = [((station,), page)]
+    hist = kc.parse_3830_call(page)
+    for _, r in hist[hist["contest"] == name].iterrows():
+        if r["arg"]:
+            who = kc.history_station(r["call_used"])
+            out.setdefault("3830_place", []).append(((r["arg"], who), place_3830(r["arg"], who, kc.settled(r)) or {}))
+    return out
+
+
+def build_lookups(log, spots, days=()):
     """What the page looks up about this log, done once live and saved (see frozen_data.lookup): where every station worked was, the home park or summit and the other parks named, the
     space weather and, when a storm is in the days around it, NASA's cause. Run as the page runs them, so the arguments match what the page will ask with."""
     from views import log_view
@@ -168,6 +208,7 @@ def build_lookups(log, spots):
     out["space_history"] = [((str(a), str(b)), history)]
     if log_story.needs_donki(history, log):
         out["donki_events"] = [((str(a), str(b)), donki.events(a, b))]
+    out.update(contest_lookups(log, days))
     frozen_data.save_lookups(KEY_BEING_BUILT[0], out, OUT)
     return out
 
@@ -216,9 +257,11 @@ def build(key):
             "nearby_covered": [[str(a), str(b)] for a, b in covered], "built": str(date.today()), "grid": grid}
     (OUT / f"{key}.frozen.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     frozen_data.save_results(key, results, OUT)
-    lookups = build_lookups(log, spots)
+    lookups = build_lookups(log, spots, days)
     print(f"   lookups saved: {len(lookups['places'][0][1])} stations placed, {len(lookups.get('pota_park', [])) + len(lookups.get('sota_summit', []))} park or summit records, "
-          f"space weather {'with' if lookups.get('donki_events') else 'without'} a storm to explain")
+          f"space weather {'with' if lookups.get('donki_events') else 'without'} a storm to explain"
+          + (f"; contest: {len(lookups['field_spots'][0][1]) if lookups.get('field_spots') else 0} CQ spots of others, {len(lookups.get('3830_place', []))} 3830 places"
+             if lookups.get("3830_call") else ""))
     print(f"   saved: {len(spots)} spots of you, {len(listening)} skimmer slots, {len(nearby)} WSPR spots over {len(covered)} stretch(es); a grid of {len(grid_of)} boxes", flush=True)
 
 

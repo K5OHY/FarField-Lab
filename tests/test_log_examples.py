@@ -15,6 +15,7 @@ import log_story as lstory
 from rbn_data import maidenhead_to_latlon
 
 KEYS = ("yagi-doublet", "sota-efhw", "efhw-black-friday", "bush-house-ocf", "storm-kp9")
+CONTESTS = ("cwt-0923", "arrl10-2025")
 
 
 def log_of(key):
@@ -24,7 +25,7 @@ def log_of(key):
 class TheCards(unittest.TestCase):
     def test_each_example_has_what_its_card_needs(self):
         found = {e["key"]: e for e in ex.manifest()}
-        for key in KEYS:
+        for key in KEYS + CONTESTS:
             self.assertIn(key, found)
             card = found[key]
             for field in ("title", "when", "antenna", "power_w", "blurb", "video"):
@@ -62,19 +63,41 @@ class TheLogs(unittest.TestCase):
         self.assertEqual(lc.log_origin(storm)[0], "K5OHY")
 
     def test_nothing_about_a_person_worked_is_kept(self):
-        for key in KEYS:
-            text = (fz.DIR / f"{key}.adi").read_text(encoding="utf-8")
-            for tag in ("NAME", "QTH", "COMMENT", "NOTES", "ADDRESS", "EMAIL", "LAT", "LON", "APP_"):
+        for key in KEYS + CONTESTS:
+            text = (fz.DIR / f"{key}.adi").read_text(encoding="utf-8").replace("<APP_N1MM_ISRUNQSO:", "<RUN_MARK:")    # N1MM's run mark is the one APP_ field kept
+            for tag in ("NAME", "QTH", "COMMENT", "NOTES", "ADDRESS", "EMAIL", "LAT", "LON", "APP_", "SRX", "STX", "CNTY", "QSL"):
                 self.assertIsNone(re.search(rf"<{tag}\w*:", text, re.I), f"{key} still has {tag}")
             for m in re.finditer(r"<GRIDSQUARE:(\d+)>", text):
                 self.assertLessEqual(int(m.group(1)), 4)                                  # a station worked is only as exact as its four character square
             self.assertRegex(text, r"<MY_GRIDSQUARE:6>")                                   # the operator's own place is kept: the page places the session from it
 
     def test_each_log_says_where_and_who(self):
-        for key in KEYS:
+        for key in KEYS + CONTESTS:
             call, grid = lc.log_origin(log_of(key))
             self.assertEqual(call, "K5OHY")
             self.assertEqual(len(grid), 6)
+
+
+class TheContests(unittest.TestCase):
+    def test_each_contest_log_keeps_its_contest_and_its_run_marks(self):
+        import log_contest as kc
+        cwt, arrl = (log_of(k) for k in CONTESTS)
+        self.assertEqual((kc.contest_name(cwt), len(cwt), int((cwt["run"] == True).sum())), ("CWT", 91, 78))
+        self.assertEqual((kc.contest_name(arrl), len(arrl), int((arrl["run"] == True).sum()), arrl["time"].dt.date.nunique()), ("ARRL 10", 592, 382, 2))
+        self.assertTrue(kc.has_run_marks(cwt) and kc.has_run_marks(arrl))           # the QRZ copy keeps only the 1s: a blank is S&P
+
+    def test_each_contest_example_opens_with_its_3830_pages_and_the_others_rbn_spots(self):
+        import log_contest as kc
+        for key in CONTESTS:
+            saved = fz._lookups(key)
+            for name in ("3830_list", "3830_scores", "3830_call", "3830_place", "field_spots"):
+                self.assertIn(name, saved, f"{key}: {name}")
+            page = fz._dec(saved["3830_scores"][0][1])
+            mine, me = kc.find_entry(kc.parse_3830(page)["classes"], "K5OHY")
+            self.assertIsNotNone(me, key)
+            self.assertGreater(len(fz._dec(saved["field_spots"][0][1])), 100, key)
+        hist = kc.parse_3830_call(fz._dec(fz._lookups("cwt-0923")["3830_call"][0][1]))
+        self.assertGreaterEqual(int((hist["contest"] == "CWT").sum()), 62)                # the history the CWT example is there to show
 
 
 class TheLookups(unittest.TestCase):

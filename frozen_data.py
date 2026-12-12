@@ -82,14 +82,15 @@ def nearby(lat, lon, radius_km, start, end):
 
 # ------------------------------------------------------------------------------------------------------------------------------------------------------------ lookups
 # The slow part of opening an example was not the RBN or WSPR data but the lookups the page makes about it: where each station worked was (FCC, HamDB and HamQTH, a request for
-# each), the park or summit record (POTA, SOTA), the space weather (GFZ, NOAA, the HEK) and, for a storm, NASA. What the page derives from each is saved here, in
+# each), the park or summit record (POTA, SOTA), the space weather (GFZ, NOAA, the HEK), for a storm, NASA, and, for a contest, its 3830 pages and the other stations' RBN spots. What the page derives from each is saved here, in
 # `<key>.lookups.json.gz`, as {name: [{"args": [...], "value": ...}]}, and handed back only for the same arguments while that example is open, so a real log never gets one.
 # What is saved is what the page keeps from a lookup (a station's place as the centre of its 4 character grid square, a park's public record, public space weather), not
 # what the services answered: a HamQTH, FCC or HamDB reply is a person's record and none of it is kept.
 import gzip
 from io import StringIO
 
-LOOKUP_NAMES = ("places", "dx_places", "reference_places", "pota_park", "sota_summit", "space_history", "donki_events")
+LOOKUP_NAMES = ("places", "dx_places", "reference_places", "pota_park", "sota_summit", "space_history", "donki_events", "3830_list", "3830_scores", "3830_call",
+                "3830_place", "field_spots")
 
 
 def _enc(obj):

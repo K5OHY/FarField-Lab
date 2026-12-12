@@ -53,5 +53,23 @@
     "power_w": 100,
     "blurb": "A quarter-wave vertical in the middle of the G5 geomagnetic storm of May 2024: 24 contacts on 30m and 20m, seven in the morning and seventeen in the afternoon. Open the space weather card to see the storm, the ejections NASA links to it and where the session fell.",
     "video": ""
+  },
+  {
+    "key": "cwt-0923",
+    "title": "A CWT hour: run, class and history",
+    "when": "23 Sep 2026 · CWops Test (CWT), 1900Z · home station",
+    "antenna": "20m dipole, CW, 100 W (Low Power)",
+    "power_w": 100,
+    "blurb": "91 contacts in the hour, 78 of them calling CQ. 11th of 173 in Single Op Low Power on 3830. Open the contest part to see run vs S&P, the top 5 of my class beside me on RBN, and my 62 CWT sessions on 3830 since 2024.",
+    "video": ""
+  },
+  {
+    "key": "arrl10-2025",
+    "title": "The ARRL 10m Contest, two days",
+    "when": "13–14 Dec 2025 · ARRL 10-Meter Contest · home station",
+    "antenna": "3-element Yagi on 10m, CW, 100 W (Low Power)",
+    "power_w": 100,
+    "blurb": "592 CW contacts over two days, 382 of them calling CQ. 28th of 197 in Single Op CW Low Power on 3830. See how my signal compared with the top 5 of my class, and where RBN heard them but not me.",
+    "video": ""
   }
 ]
