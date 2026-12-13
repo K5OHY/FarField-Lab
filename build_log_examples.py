@@ -154,8 +154,8 @@ def contest_years_lookups(log, list_page, home, radius_km):
         scores.append(((url,), load_3830(url)))
     station = max(lc.log_origin(log)[0].upper().split("/"), key=len)
     band_years, rbn_years = [], []
-    for band in plan["bands"]:                    # every band the page offers; the RBN counts over the Openings card's whole day
-        p = dict(plan, band=band)
+    plans = [kc.band_plan(log, kc.parse_3830_list(list_page), day=d) for d in plan["days"]] or [plan]
+    for p in [dict(q, band=band) for q in plans for band in q["bands"]]:   # every day and band the page offers; RBN over the Openings card's stretch
         band_years.append((kc.band_key(p, home, radius_km), kc.count_editions(p, home, radius_km, load_nearby_band, kc.receiver_continent)))
         whole = kc.openings_plan(p)
         rbn_years.append((kc.rbn_key(whole, home, radius_km, station),

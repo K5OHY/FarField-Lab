@@ -197,12 +197,14 @@ def rbn_field_spots(days, calls, start, end):
 US_CALL = re.compile(r"^(A[A-L]|[KNW][A-Z]?)[0-9][A-Z]{1,3}$")       # the collector's own test (collector/rbn_service.US_CALL_RE)
 
 
-def rbn_band_cq(day, band, start, end, slot_min=60):
-    """Every US station's CW CQ spots on `band` between `start` and `end` (UTC) from RBN's daily file for `day` (YYYYMMDD), one row per skimmer,
-    station and slot of slot_min minutes (spotter, cont: the skimmer's continent, dx, time: the slot's start): what the collector's window gives
-    for the last two days, for older ones. Kept on disk, as a day's file does not change. Raises RuntimeError when RBN has no file for the day yet."""
-    key = f"{day}|{band}|{pd.Timestamp(start):%Y-%m-%d %H:%M}|{pd.Timestamp(end):%Y-%m-%d %H:%M}|{slot_min}"
-    hit = disk_cache.get_frame("rbn_band_cq2", key)
+CQ_DAY_SLOT = "15min"      # rbn_cq_day keeps each skimmer's spots of a station on a band once per 15 minutes: the finest step a contest card uses
+
+
+def rbn_cq_day(day):
+    """Every US station's CW CQ spots on every band in RBN's daily file for `day` (YYYYMMDD), one row per skimmer, station, band and 15 minutes
+    (spotter, cont: the skimmer's continent, dx, band, time: the 15 minutes' start). Read from the day's file once and kept on disk (a few MB,
+    against 11 MB for the file), so another band or stretch of the day is cut from it in a moment. Raises RuntimeError when RBN has no file yet."""
+    hit = disk_cache.get_frame("rbn_cq_day", day)
     if hit:                                     # the disk copy is CSV: RBN's "NA" (North America) comes back as missing, and an unknown one was kept as "?"
         return hit[0].assign(cont=hit[0]["cont"].fillna("NA").replace("?", ""))
     parts = []
@@ -211,23 +213,32 @@ def rbn_band_cq(day, band, start, end, slot_min=60):
         if name is not None:
             with z.open(name) as f:
                 for c in pd.read_csv(f, chunksize=500_000, usecols=["callsign", "de_cont", "band", "dx", "mode", "date", "tx_mode"],
-                                     dtype={"de_cont": "str"}, keep_default_na=False):     # RBN's "NA" is North America, not missing
-                    c = c[(c["band"] == band) & (c["tx_mode"] == "CW") & (c["mode"] == "CQ")]
+                                     dtype=str, keep_default_na=False):     # RBN's "NA" is North America, not missing
+                    c = c[(c["tx_mode"] == "CW") & (c["mode"] == "CQ")]
                     if len(c):
-                        c = c.assign(time=pd.to_datetime(c["date"]))
-                        c = c[(c["time"] >= start) & (c["time"] < end)]
-                        if len(c):
-                            us = c["dx"].map(lambda x: bool(US_CALL.match(max(str(x).upper().split("/"), key=len)))).astype(bool)
-                            parts.append(c.loc[us, ["callsign", "de_cont", "dx", "time"]])
-    cols = ["spotter", "cont", "dx", "time"]
+                        us = c["dx"].map(lambda x: bool(US_CALL.match(max(str(x).upper().split("/"), key=len)))).astype(bool)
+                        parts.append(c.loc[us, ["callsign", "de_cont", "dx", "band", "date"]])
+    cols = ["spotter", "cont", "dx", "band", "time"]
     if parts:
         df = pd.concat(parts, ignore_index=True).rename(columns={"callsign": "spotter", "de_cont": "cont"})
-        df["time"] = df["time"].dt.floor(f"{slot_min}min")
+        df["time"] = pd.to_datetime(df.pop("date")).dt.floor(CQ_DAY_SLOT)
         df = df.drop_duplicates(cols).reset_index(drop=True)[cols]
     else:
         df = pd.DataFrame({c: [] for c in cols})
-    disk_cache.put_frame("rbn_band_cq2", key, df.assign(cont=df["cont"].replace("", "?")))
+    disk_cache.put_frame("rbn_cq_day", day, df.assign(cont=df["cont"].replace("", "?")))
     return df
+
+
+def rbn_band_cq(day, band, start, end, slot_min=60):
+    """Every US station's CW CQ spots on `band` between `start` and `end` (UTC, on 15-minute marks) from RBN's daily file for `day` (YYYYMMDD),
+    one row per skimmer, station and slot of slot_min minutes (spotter, cont: the skimmer's continent, dx, time: the slot's start): what the
+    collector's window gives for the last two days, for older ones. Cut from rbn_cq_day. Raises RuntimeError when RBN has no file for the day yet."""
+    d = rbn_cq_day(day)
+    cols = ["spotter", "cont", "dx", "time"]
+    d = d[(d["band"] == band) & (d["time"] >= pd.Timestamp(start)) & (d["time"] < pd.Timestamp(end))]
+    if not len(d):
+        return pd.DataFrame({c: [] for c in cols})
+    return d.assign(time=d["time"].dt.floor(f"{slot_min}min")).drop_duplicates(cols).reset_index(drop=True)[cols]
 
 
 def rbn_from_collector(start, end, band, slot_min=60):

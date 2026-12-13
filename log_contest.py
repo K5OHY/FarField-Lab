@@ -466,14 +466,20 @@ def edition_base(edition):
     return start + pd.Timedelta(minutes=EARLY_MIN) if _hourly(edition) else start.normalize()
 
 
-def band_span(log, this):
+def log_days(log):
+    """The UTC days of a log with at least BAND_MIN_QSOS contacts, in order (the days a weekend's card can show)."""
+    counts = pd.to_datetime(log["time"]).dt.normalize().value_counts()
+    return sorted(d for d, n in counts.items() if n >= BAND_MIN_QSOS) or [counts.idxmax()]
+
+
+def band_span(log, this, day=None):
     """The stretch of a contest to set beside the same stretch of other years, as (from, to) after edition_base, and the minutes in a step. A one-hour
-    session: an hour before its start to an hour after its end, in 15 minutes. A weekend: the day of the log with the most contacts, from the hour
-    before its first contact to two hours after its last."""
+    session: an hour before its start to an hour after its end, in 15 minutes. A weekend: `day` of the log (by default the day with the most
+    contacts), from the hour before its first contact to two hours after its last."""
     if _hourly(this):
         return pd.Timedelta(hours=-1), pd.Timedelta(hours=2), SESSION_BIN_MIN
     t = pd.to_datetime(log["time"])
-    day = t.dt.normalize().value_counts().idxmax()
+    day = pd.Timestamp(day).normalize() if day is not None else t.dt.normalize().value_counts().idxmax()
     on = t[t.dt.normalize() == day]
     first = max(day, on.min().floor("h") - pd.Timedelta(hours=1))
     last = min(day + pd.Timedelta(days=1), on.max().floor("h") + pd.Timedelta(hours=2))
@@ -575,21 +581,27 @@ def field_row(classes, cls, station):
     return row
 
 
-def band_plan(log, editions, now=None):
+def band_plan(log, editions, now=None, day=None):
     """What the band card needs, from a contest log and its contest's 3830 sessions: {'chosen' (comparable_editions), 'band' (the log's busiest),
-    'rel' (band_span, cut at `now` for a contest still going on, the same for every edition), 'step', 'weekly'}, or None when there is nothing to
-    compare (no session found, or none earlier)."""
+    'bands', 'rel' (band_span for `day`, cut at `now` for a contest still going on, the same for every edition), 'step', 'weekly', 'day' (the day
+    shown) and 'days' (log_days; one for a one-hour session)}, or None when there is nothing to compare (no session found, or none earlier)."""
     this = find_edition(editions, log)
     chosen = comparable_editions(editions, this)
     if len(chosen) < 2:
         return None
-    rel0, rel1, step = band_span(log, this)
+    rel0, rel1, step = band_span(log, this, day)
     base = edition_base(this)
     if now is not None and base + rel1 > now:
         rel1 = max(rel0 + pd.Timedelta(minutes=step), (now - base).floor(f"{step}min"))
-    counts = log["band"].value_counts()
-    bands = [b for b, n in counts.items() if n >= max(BAND_MIN_QSOS, BAND_MIN_SHARE * len(log))] or [counts.idxmax()]
-    return {"this": this, "chosen": chosen, "band": counts.idxmax(), "bands": bands, "rel": (rel0, rel1), "step": step, "weekly": _hourly(this)}
+    days = [] if _hourly(this) else log_days(log)
+    shown = (pd.Timestamp(edition_base(this)) + rel0).normalize()
+    t = pd.to_datetime(log["time"])
+    on_day = log[(t >= shown) & (t < shown + pd.Timedelta(days=1))] if len(days) > 1 else log      # the bands of the day shown
+    on_day = on_day if len(on_day) else log
+    counts = on_day["band"].value_counts()
+    bands = [b for b, n in counts.items() if n >= max(BAND_MIN_QSOS, BAND_MIN_SHARE * len(on_day))] or [counts.idxmax()]
+    return {"this": this, "chosen": chosen, "band": counts.idxmax(), "bands": bands, "rel": (rel0, rel1), "step": step, "weekly": _hourly(this),
+            "day": shown, "days": days}
 
 
 def openings_plan(plan, now=None):
@@ -733,12 +745,14 @@ def count_rbn_editions(plan, station, from_day, from_collector, near, progress=N
 AREA_NAMES = {"EU": "Europe", "AS": "Japan · Asia", "OC": "Oceania", "SA": "South America", "AF": "Africa", "NA": "North America"}
 THIN = 10                # an area whose best step over the editions had this many receivers or fewer → few receivers there, small numbers
 WEAKER, STRONGER = 0.6, 1.4      # this edition's receivers over the stretch against the middle of the earlier ones: this share or less = weaker, more = stronger
+JUDGE_MIN = 4            # an area is judged only when its best step had this many receivers this time or in the middle earlier edition; else 'too few to say'
 
 
 def openings(rows, home):
     """The Openings card, from rbn_years rows: for each part of the world whose skimmers heard someone near you in any edition kept, {'cont', 'name',
-    'series' ([receivers there per step] for each edition kept, newest first), 'word' ('weaker' / 'stronger' / 'about the same' / 'closed', this edition
-    against the middle of the earlier ones; closed = one receiver at most where the middle earlier one had more), 'span' ((first, last) step with at least a tenth of the area's best, this edition; None = none), 'peak'
+    'series' ([receivers there per step] for each edition kept, newest first), 'word' ('weaker' / 'stronger' / 'about the same' / 'closed' / 'too few to say',
+    this edition against the middle of the earlier ones; too few to say = under JUDGE_MIN receivers at best both now and in the middle earlier
+    edition; closed = one receiver at most where the middle earlier edition had JUDGE_MIN or more), 'span' ((first, last) step with at least a tenth of the area's best, this edition; None = none), 'peak'
     (this edition's best step), 'past' ((lowest, highest) best step of the earlier ones), 'thin'}. Your own continent last, the rest by receivers.
     None when this edition or no earlier one is kept."""
     kept = [r for r in rows if not r["left_out"]]
@@ -756,7 +770,10 @@ def openings(rows, home):
         open_at = [i for i, n in enumerate(now) if n >= floor]
         peaks = [max(v) for v in past]
         tot_now, tot_past = sum(now), float(np.median([sum(v) for v in past]))
-        if max(now) <= 1 < float(np.median(peaks)):
+        middle = float(np.median(peaks))
+        if max(now) < JUDGE_MIN and middle < JUDGE_MIN:
+            word = "too few to say"
+        elif max(now) <= 1:
             word = "closed"
         elif not tot_past:
             word = "stronger" if tot_now else "about the same"
@@ -770,9 +787,11 @@ def openings(rows, home):
     return out
 
 
-def openings_summary(areas):
-    """The top line's words: the areas that changed, those with few receivers only when closed. [] when nothing changed."""
-    return [f"{a['name']} {a['word']}" for a in areas or [] if a["word"] != "about the same" and (not a["thin"] or a["word"] == "closed")]
+def openings_summary(areas, home=None):
+    """The top line's words: the DX areas that changed (not `home`, your own continent), those with few receivers only when closed. [] when
+    nothing changed."""
+    return [f"{a['name']} {a['word']}" for a in areas or [] if a["word"] not in ("about the same", "too few to say") and a.get("cont") != home
+            and (not a["thin"] or a["word"] == "closed")]
 
 
 def rbn_key(plan, home, radius_km, station):

@@ -40,6 +40,13 @@ class Openings(unittest.TestCase):
         a = kc.openings(rows, "NA")[0]
         self.assertEqual((a["word"], a["thin"]), ("closed", True))         # a year at the sunspot low with none does not stop it
 
+    def test_too_few_to_say_where_only_two_or_three_receivers_ever_listen(self):
+        sa = lambda *ns: [{"SA": n} for n in ns]
+        rows = [row("2024", sa(0, 0, 0)), row("2023", sa(2, 2, 1)), row("2022", sa(2, 1, 2)), row("2021", sa(3, 3, 2))]
+        self.assertEqual(kc.openings(rows, "NA")[0]["word"], "too few to say")        # CQ WW 20m: not "closed"
+        rows = [row("2025", sa(0, 6, 4)), row("2024", sa(0, 3, 2)), row("2023", sa(0, 1, 2))]
+        self.assertEqual(kc.openings(rows, "NA")[0]["word"], "stronger")              # judged: this time reached JUDGE_MIN
+
     def test_stronger_and_about_the_same(self):
         rows = [row("now", EU(30, 30)), row("then", EU(10, 10)), row("before", EU(12, 12))]
         self.assertEqual(kc.openings(rows, "NA")[0]["word"], "stronger")
@@ -56,9 +63,10 @@ class Openings(unittest.TestCase):
         self.assertEqual((len(eu["series"]), eu["past"], eu["word"]), (2, (5, 5), "about the same"))
 
     def test_summary_names_changes_and_few_receiver_areas_only_when_closed(self):
-        areas = [{"name": "Europe", "word": "weaker", "thin": False}, {"name": "Japan · Asia", "word": "closed", "thin": True},
-                 {"name": "Oceania", "word": "weaker", "thin": True}, {"name": "North America", "word": "about the same", "thin": False}]
-        self.assertEqual(kc.openings_summary(areas), ["Europe weaker", "Japan · Asia closed"])
+        areas = [{"cont": "EU", "name": "Europe", "word": "weaker", "thin": False}, {"cont": "AS", "name": "Japan · Asia", "word": "closed", "thin": True},
+                 {"cont": "OC", "name": "Oceania", "word": "weaker", "thin": True}, {"cont": "SA", "name": "South America", "word": "too few to say", "thin": True},
+                 {"cont": "NA", "name": "North America", "word": "weaker", "thin": False}]
+        self.assertEqual(kc.openings_summary(areas, "NA"), ["Europe weaker", "Japan · Asia closed"])     # your own continent is not DX
         self.assertEqual(kc.openings_summary(None), [])
 
 
@@ -81,6 +89,18 @@ class BandChoice(unittest.TestCase):
         self.assertEqual(kc.openings_plan(plan, now=T("2026-12-12 18:20"))["rel"], (pd.Timedelta(hours=13), pd.Timedelta(hours=18)))
         log = log_bands(*[(f"2026-12-13 15:{m:02d}", "10M") for m in range(10)])     # the Sunday: its own day
         self.assertEqual(kc.openings_plan(kc.band_plan(log, ARRL))["rel"], (pd.Timedelta(hours=38), pd.Timedelta(days=2)))
+
+    def test_a_weekend_offers_each_logged_day_busiest_first_shown(self):
+        sat = [(f"2026-12-12 15:{m:02d}", "10M") for m in range(20)]
+        sun = [(f"2026-12-13 14:{m:02d}", "10M") for m in range(8)]
+        stray = [("2026-12-14 00:10", "10M")]
+        log = log_bands(*(sat + sun + stray))
+        plan = kc.band_plan(log, ARRL)
+        self.assertEqual(plan["days"], [T("2026-12-12"), T("2026-12-13")])     # one contact on Monday UTC: not offered
+        self.assertEqual((plan["day"], plan["rel"][0]), (T("2026-12-12"), pd.Timedelta(hours=14)))
+        sunday = kc.band_plan(log, ARRL, day=T("2026-12-13"))
+        self.assertEqual((sunday["day"], sunday["rel"]), (T("2026-12-13"), (pd.Timedelta(hours=37), pd.Timedelta(hours=40))))
+        self.assertEqual(kc.openings_plan(sunday)["rel"], (pd.Timedelta(hours=37), pd.Timedelta(days=2)))
 
     def test_a_one_hour_session_keeps_its_own_stretch(self):
         plan = {"weekly": True, "rel": (pd.Timedelta(hours=-1), pd.Timedelta(hours=2))}

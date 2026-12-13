@@ -1315,16 +1315,36 @@ def _contest_compare(log, call, heard, days, digest):
 YEAR_COLOURS = ["#F26B2A", "#5B8CFF", "#2FBF8A", "#B07CFF", "#E8C547", "#3FC1C9", "#FF6FA8"]      # this edition orange, the last blue, then a colour of its own each
 
 
+COUNTS_FRESH_S = 600     # counts that reach into the last two days (the collector, or RBN's file just posted) are counted again after this long
+
+
+def _remembered(kind, key, plan, make):
+    """Counts already made in this visit for these arguments (switching band or day and back is instant), else make() and keep them. Counts of
+    a contest whose stretch ended more than two days ago never change; newer ones are kept COUNTS_FRESH_S."""
+    mem = st.session_state.setdefault("_contest_counts", {})
+    hit = mem.get((kind, key))
+    if hit and (hit[1] or time.time() - hit[2] < COUNTS_FRESH_S):
+        return hit[0]
+    out = make()
+    end = pd.Timestamp(kc.edition_base(plan["this"])) + plan["rel"][1]
+    mem[(kind, key)] = (out, end < pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timedelta(hours=48), time.time())
+    return out
+
+
 def _band_counts(plan, home, radius_km):
     """kc.count_editions for the page: an example keeps them; else WSPR is read for each edition, with a bar."""
-    saved = frozen_data.lookup("band_years", *kc.band_key(plan, home, radius_km))
+    key = kc.band_key(plan, home, radius_km)
+    saved = frozen_data.lookup("band_years", *key)
     if saved is not None:
         return saved
-    bar = st.progress(0.0, text=f"Reading WSPR near you on {plan['band']} for each year…")
-    out = kc.count_editions(plan, home, radius_km, load_nearby_band, kc.receiver_continent,
-                            lambda i, n: bar.progress(i / n, text=f"Reading WSPR near you on {plan['band']} for each year… {i} of {n}"))
-    bar.empty()
-    return out
+
+    def make():
+        bar = st.progress(0.0, text=f"Reading WSPR near you on {plan['band']} for each year…")
+        out = kc.count_editions(plan, home, radius_km, load_nearby_band, kc.receiver_continent,
+                                lambda i, n: bar.progress(i / n, text=f"Reading WSPR near you on {plan['band']} for each year… {i} of {n}"))
+        bar.empty()
+        return out
+    return _remembered("band_years", key, plan, make)
 
 
 def _band_chart(rows, home, rel, step, base, stretches):
@@ -1414,7 +1434,7 @@ def _field_html(rows, cls, station):
     return f'<table class="fld">{head}{"".join(body)}</table>'
 
 
-OPEN_WORD_COLOURS = {"weaker": "#FF6B6B", "closed": "#FF6B6B", "stronger": "#2FBF8A", "about the same": "#9aa3ad"}
+OPEN_WORD_COLOURS = {"weaker": "#FF6B6B", "closed": "#FF6B6B", "stronger": "#2FBF8A", "about the same": "#9aa3ad", "too few to say": "#9aa3ad"}
 
 
 def _opening_chart(series, names, colours, times, step, stretches, base):
@@ -1494,17 +1514,25 @@ def _contest_years(log, call, contest, home, radius_km, power, home_cont, standi
     plan = kc.band_plan(log, editions, pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timedelta(minutes=5))
     if plan is None:
         return None, None, None
-    if len(plan["bands"]) > 1:
-        picked = st.pills("Band", plan["bands"], default=plan["band"], key=f"contest_years_band_{digest}", label_visibility="collapsed")
-        if picked:
-            plan = dict(plan, band=picked)
+    if len(plan["days"]) > 1 or len(plan["bands"]) > 1:
+        day_col, band_col = st.columns([1, 2])
+        if len(plan["days"]) > 1:                  # a weekend logged on more than one day: each day set beside the same day of other years
+            names = {f"{d:%a %d %b}": d for d in plan["days"]}
+            picked_day = day_col.pills("Day", list(names), default=f"{plan['day']:%a %d %b}", key=f"contest_years_day_{digest}", label_visibility="collapsed")
+            if picked_day and names[picked_day] != plan["day"]:
+                plan = kc.band_plan(log, editions, pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timedelta(minutes=5), names[picked_day]) or plan
+        if len(plan["bands"]) > 1:
+            picked = band_col.pills("Band", plan["bands"], default=plan["band"], key=f"contest_years_band_{digest}_{plan['day']:%Y%m%d}", label_visibility="collapsed")
+            if picked:
+                plan = dict(plan, band=picked)
     this, chosen, band, (rel0, rel1), step, weekly = plan["this"], plan["chosen"], plan["band"], plan["rel"], plan["step"], plan["weekly"]
     base = pd.Timestamp(kc.edition_base(this))
     on_band = kc.on_air(log[log["band"] == band], this)
     stretches = [(a, b) for a, b in on_band if b >= rel0 and a <= rel1]
     station = max(str(call or "").upper().split("/"), key=len)
-    st.markdown(f"##### Openings · {band} · this contest {'each year' if not weekly else 'each week at this hour'}")
-    counts, areas = None, None
+    day_part = f" · {plan['day']:%a}" if len(plan["days"]) > 1 else ""
+    st.markdown(f"##### Openings · {band}{day_part} · this contest {'each year' if not weekly else 'each week at this hour'}")
+    counts, areas, others = None, None, []
     whole = kc.openings_plan(plan, pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timedelta(minutes=5))      # to 24Z: openings after you stopped show too
     if home_cont == "NA":
         counts = _rbn_counts(whole, home, radius_km, station)
@@ -1512,43 +1540,58 @@ def _contest_years(log, call, contest, home, radius_km, power, home_cont, standi
                                home_cont, radius_km)
         if areas is None:
             st.caption(f"Too few RBN spots of CW stations near you calling CQ on {band} in these hours to compare")
+        others = []                                 # the top line speaks for every band of the log, not only the one on the charts
+        for b in plan["bands"]:
+            if b != band:
+                wb = dict(whole, band=b)
+                got = kc.openings(kc.rbn_years(_rbn_counts(wb, home, radius_km, station), "EU"), home_cont)
+                if got:
+                    others.append((b, got))
     else:
         st.caption("Openings come from RBN near you → US stations only for now (their places come from the US licence list)")
-    verdict = None
-    with (st.expander("WSPR and RBN by year · the numbers") if areas else st.container()):
-        st.markdown(f"##### {band} near you · WSPR")
-        rows, dx = kc.band_years(_band_counts(plan, home, radius_km), home_cont)
-        kept = [r for r in rows if not r["left_out"]]
-        if not (len(kept) >= 2 and kept[0] is rows[0]):
-            dx = None
-        if len(kept) >= 2 and kept[0] is rows[0]:
-            verdict = kc.band_verdict(rows, dx)
-            st.caption(f"Receivers that heard the WSPR transmitters ≤ {radius_km:.0f} km of you on {band} · same hours of each "
-                       f"{'year' if not weekly else 'session'} · shaded = your time on the air")
-            left, right = st.columns([3, 2])
-            left.altair_chart(_band_chart(rows, home_cont, (rel0, rel1), step, base, stretches), width="stretch")
-            table, strip = _band_tables_html(rows, home_cont, dx, step, base, (rel0, rel1))
-            right.html(BAND_CSS + table)
-            if strip:
-                st.html(BAND_CSS + strip)
-            gone = [r["label"] for r in rows if r["left_out"]]
-            if gone:
-                st.caption(f"Left out: {', '.join(gone)} · < {kc.MIN_TX} WSPR transmitters near you on {band} → too few")
-        else:
-            st.caption(f"Too few WSPR transmitters near you on {band} in these hours to compare years")
-        rbn = _rbn_section(log, call, whole, home, radius_km, home_cont, dx, base, counts)
+    verdict, rbn = None, None
+    show = not areas or st.toggle("Show the WSPR and RBN numbers by year", key=f"contest_years_numbers_{digest}",
+                                  help="The WSPR receivers near you and the RBN table behind the charts. WSPR is read for each year when you turn this on.")
+    if show:
+        with (st.container(border=True) if areas else st.container()):
+            st.markdown(f"##### {band} near you · WSPR")
+            rows, dx = kc.band_years(_band_counts(plan, home, radius_km), home_cont)
+            kept = [r for r in rows if not r["left_out"]]
+            if not (len(kept) >= 2 and kept[0] is rows[0]):
+                dx = None
+            if len(kept) >= 2 and kept[0] is rows[0]:
+                verdict = kc.band_verdict(rows, dx)
+                st.caption(f"Receivers that heard the WSPR transmitters ≤ {radius_km:.0f} km of you on {band} · same hours of each "
+                           f"{'year' if not weekly else 'session'} · shaded = your time on the air")
+                left, right = st.columns([3, 2])
+                left.altair_chart(_band_chart(rows, home_cont, (rel0, rel1), step, base, stretches), width="stretch")
+                table, strip = _band_tables_html(rows, home_cont, dx, step, base, (rel0, rel1))
+                right.html(BAND_CSS + table)
+                if strip:
+                    st.html(BAND_CSS + strip)
+                gone = [r["label"] for r in rows if r["left_out"]]
+                if gone:
+                    st.caption(f"Left out: {', '.join(gone)} · < {kc.MIN_TX} WSPR transmitters near you on {band} → too few")
+            else:
+                st.caption(f"Too few WSPR transmitters near you on {band} in these hours to compare years")
+            rbn = _rbn_section(log, call, whole, home, radius_km, home_cont, dx, base, counts)
     _field_section(log, call, contest, chosen, power, standing, weekly)
-    return verdict, rbn, (dict(band=band, areas=areas) if areas else None)
+    day_word = day_part.replace(" · ", " ")
+    metres = lambda b: float("".join(ch for ch in b if ch.isdigit() or ch == ".") or 0) * (0.01 if b.endswith("cm") else 1)
+    opened = sorted(([(band, areas)] if areas else []) + others, key=lambda x: metres(x[0]))     # 10m, 15m, 20m, 40m
+    return verdict, rbn, ([dict(band=f"{b}{day_word}", areas=a, home=home_cont) for b, a in opened] or None)
 
 
 def _verdict_lines(log, verdict, rbn, home_cont, openings=None):
     """The top of the contest section: what the openings near you did against the other editions, else what WSPR and RBN near you say the band did
     against the last edition, when either says up or down."""
     if openings:
-        words = kc.openings_summary(openings["areas"])
-        if not words:
-            return [f'<b>{openings["band"]} openings about the same as other years</b> · RBN near you']
-        return [f'<b>{openings["band"]} vs other years</b> · ' + " · ".join(_html_escape(w) for w in words) + " · RBN near you"]
+        lines = []
+        for o in openings:
+            words = kc.openings_summary(o["areas"], o["home"])
+            lines.append(f'<b>{o["band"]} vs other years</b> · ' + (" · ".join(_html_escape(w) for w in words) if words else "openings about the same"))
+        lines[-1] += ' <span style="opacity:.6">· RBN near you</span>'
+        return lines
     band = log["band"].value_counts().idxmax()
     lines = []
     if verdict and verdict["word"] != "about the same":
@@ -1567,14 +1610,18 @@ def _verdict_lines(log, verdict, rbn, home_cont, openings=None):
 
 def _rbn_counts(plan, home, radius_km, station):
     """kc.count_rbn_editions for the page: an example keeps them; else RBN's daily files (kept on disk), or the live collector for the last two days."""
-    saved = frozen_data.lookup("rbn_years", *kc.rbn_key(plan, home, radius_km, station))
+    key = kc.rbn_key(plan, home, radius_km, station)
+    saved = frozen_data.lookup("rbn_years", *key)
     if saved is not None:
         return saved
-    bar = st.progress(0.0, text=f"Reading RBN on {plan['band']} for each year (the first time a day can take a minute)…")
-    out = kc.count_rbn_editions(plan, station, rbn_band_cq, rbn_from_collector, near_us(home, radius_km),
-                                lambda i, n: bar.progress(i / n, text=f"Reading RBN on {plan['band']} for each year… {i} of {n}"))
-    bar.empty()
-    return out
+
+    def make():
+        bar = st.progress(0.0, text=f"Reading RBN on {plan['band']} for each year (a day not read before takes a few seconds)…")
+        out = kc.count_rbn_editions(plan, station, rbn_band_cq, rbn_from_collector, near_us(home, radius_km),
+                                    lambda i, n: bar.progress(i / n, text=f"Reading RBN on {plan['band']} for each year… {i} of {n}"))
+        bar.empty()
+        return out
+    return _remembered("rbn_years", key, plan, make)
 
 
 def _rbn_section(log, call, plan, home, radius_km, home_cont, dx, base, counts=None):
