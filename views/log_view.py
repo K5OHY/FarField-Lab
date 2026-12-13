@@ -5,6 +5,7 @@ import threading
 import time
 import zipfile
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -1413,51 +1414,141 @@ def _field_html(rows, cls, station):
     return f'<table class="fld">{head}{"".join(body)}</table>'
 
 
+OPEN_WORD_COLOURS = {"weaker": "#FF6B6B", "closed": "#FF6B6B", "stronger": "#2FBF8A", "about the same": "#9aa3ad"}
+
+
+def _opening_chart(series, names, colours, times, step, stretches, base):
+    """One area of the Openings card: receivers there per step, a line for each edition (this one orange and thick), your time on the air shaded.
+    Time runs in hours of the day (past 24 after midnight), labelled every other hour (every half hour for a one-hour session)."""
+    import altair as alt
+    day = times[0].normalize()
+    hours = lambda t: (t - day) / pd.Timedelta(hours=1)
+    data = [{"h": hours(times[j]) + step / 120, "n": n, "edition": names[i], "z": len(names) - i}
+            for i, v in enumerate(series) for j, n in enumerate(v)]
+    top = max(4, max(max(v) for v in series))
+    lo, hi = hours(times[0]), hours(times[-1]) + step / 60
+    every = (2 if hi - lo <= 12 else 3) if step == 60 else 0.5
+    ticks = [x for x in np.arange(np.ceil(lo / every) * every, hi + 1e-9, every)]
+    label = ("(floor(datum.value) % 24 < 10 ? '0' : '') + (floor(datum.value) % 24) + 'Z'" if step == 60 else
+             "(floor(datum.value) % 24 < 10 ? '0' : '') + (floor(datum.value) % 24) + ':' + (round((datum.value % 1) * 60) < 10 ? '0' : '') + round((datum.value % 1) * 60)")
+    x = alt.X("h:Q", title=None, scale=alt.Scale(domain=[lo, hi], nice=False, zero=False),
+              axis=alt.Axis(values=ticks, labelExpr=label, grid=False, labelFlush=False))
+    lines = alt.Chart(pd.DataFrame(data)).mark_line(point=alt.OverlayMarkDef(size=16), strokeCap="round").encode(
+        x=x, y=alt.Y("n:Q", title=None, scale=alt.Scale(domain=[0, top * 1.12], nice=False), axis=alt.Axis(tickCount=4, tickMinStep=1, domain=False, ticks=False)),
+        color=alt.Color("edition:N", scale=alt.Scale(domain=names, range=colours), legend=None),
+        strokeWidth=alt.condition(alt.datum.edition == names[0], alt.value(3.4), alt.value(1.5)), order=alt.Order("z:Q"),
+        tooltip=[alt.Tooltip("edition:N", title=""), alt.Tooltip("n:Q", title="Receivers")])
+    layers = []
+    if stretches:
+        shade = pd.DataFrame([{"a": max(lo, hours(base + a)), "b": min(hi, hours(base + b))} for a, b in stretches])
+        layers.append(alt.Chart(shade).mark_rect(color="#F26B2A", opacity=0.06).encode(x="a:Q", x2="b:Q"))
+    return alt.layer(*layers, lines).properties(height=165)
+
+
+def _openings_card(rows, plan, base, stretches, home_cont, radius_km):
+    """RBN near you on the contest band, one small chart per part of the world: the skimmers there that heard CW stations near you calling CQ, per
+    step, this edition against the earlier ones, with a word for each. Returns the areas (kc.openings), or None when there is nothing to set side by side."""
+    areas = kc.openings(rows, home_cont)
+    if not areas:
+        return None
+    step, rel, weekly = plan["step"], plan["rel"], plan["weekly"]
+    kept = [r for r in rows if not r["left_out"]]
+    names = [r["label"] for r in kept]
+    colours = YEAR_COLOURS[:len(names)] + ["#555c68"] * max(0, len(names) - len(YEAR_COLOURS))
+    times = [base + rel[0] + pd.Timedelta(minutes=step * j) for j in range(len(kept[0]["steps"]))]
+    day0 = times[0].normalize()
+    at = (lambda t: "24Z" if t == day0 + pd.Timedelta(days=1) else f"{t:%H}Z") if step == 60 else (lambda t: f"{t:%H:%M}")
+    swatches = " ".join(f'<span style="white-space:nowrap;margin-right:14px;{"font-weight:700" if i == 0 else "opacity:.75"}">'
+                        f'<span style="display:inline-block;width:16px;height:{4 if i == 0 else 3}px;border-radius:2px;background:{colours[i]};'
+                        f'vertical-align:middle;margin-right:6px"></span>{_html_escape(n)}</span>' for i, n in enumerate(names))
+    st.caption(f"Receivers in each part of the world that heard CW stations ≤ {radius_km:.0f} km of you calling CQ on {plan['band']} · per "
+               f"{'hour' if step == 60 else f'{step} min'} · {'from your start to 24Z' if not weekly else 'the same hours'} of each "
+               f"{'year' if not weekly else 'session'} · shaded = you on the air · RBN")
+    st.html(f'<div style="font-size:13.5px;margin:2px 0 6px">{swatches}</div>')
+    for i in range(0, len(areas), 3):
+        cols = st.columns(3)
+        for col, a in zip(cols, areas[i:i + 3]):
+            span = f"{at(times[a['span'][0]])}–{at(times[a['span'][1]] + pd.Timedelta(minutes=step))}" if a["span"] else "no opening"
+            lo, hi = a["past"]
+            other = f"{lo}" if lo == hi else f"{lo}–{hi}"
+            thin = '<div style="font-size:12px;opacity:.6;font-style:italic">few receivers there → small numbers</div>' if a["thin"] else ""
+            with col.container(border=True):
+                st.html(f'<div style="display:flex;justify-content:space-between;align-items:baseline"><b style="font-size:16px">{_html_escape(a["name"])}</b>'
+                        f'<b style="color:{OPEN_WORD_COLOURS[a["word"]]};font-size:14px">{a["word"]}</b></div>'
+                        f'<div style="font-size:12.5px;opacity:.72">{_html_escape(names[0])} {span} · peak {a["peak"]} · others peak {other}</div>{thin}')
+                st.altair_chart(_opening_chart(a["series"], names, colours, times, step, stretches, base), width="stretch")
+    return areas
+
+
 def _contest_years(log, call, contest, home, radius_km, power, home_cont, standing, digest):
-    """The contest band near you in other years (the receivers that heard the WSPR transmitters near you, in the same hours of each year's contest)
-    and the whole field (your class on 3830 each year): was it the band or you? Returns the line for the top of the contest section, or None."""
+    """The contest band near you in other years: the openings to each part of the world (RBN), the WSPR and RBN tables behind them, and the whole
+    field (your class on 3830 each year): was it the band or you? Returns (WSPR verdict, RBN verdict, openings) for the top of the contest section."""
     name = kc.contest_name(log)
     arg = kc.LISTS_3830.get(name)
     if not arg:
-        return None, None
+        return None, None, None
     try:
         editions = kc.parse_3830_list(_3830_list(arg))
     except Exception:
-        return None, None
+        return None, None, None
     plan = kc.band_plan(log, editions, pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timedelta(minutes=5))
     if plan is None:
-        return None, None
+        return None, None, None
+    if len(plan["bands"]) > 1:
+        picked = st.pills("Band", plan["bands"], default=plan["band"], key=f"contest_years_band_{digest}", label_visibility="collapsed")
+        if picked:
+            plan = dict(plan, band=picked)
     this, chosen, band, (rel0, rel1), step, weekly = plan["this"], plan["chosen"], plan["band"], plan["rel"], plan["step"], plan["weekly"]
     base = pd.Timestamp(kc.edition_base(this))
-    verdict = None
-    st.markdown(f"##### {band} near you · this contest {'each year' if not weekly else 'each week at this hour'}")
-    rows, dx = kc.band_years(_band_counts(plan, home, radius_km), home_cont)
-    kept = [r for r in rows if not r["left_out"]]
-    if not (len(kept) >= 2 and kept[0] is rows[0]):
-        dx = None
-    if len(kept) >= 2 and kept[0] is rows[0]:
-        verdict = kc.band_verdict(rows, dx)
-        st.caption(f"Receivers that heard the WSPR transmitters ≤ {radius_km:.0f} km of you on {band} · same hours of each "
-                   f"{'year' if not weekly else 'session'} · shaded = your time on the air")
-        left, right = st.columns([3, 2])
-        stretches = [(a, b) for a, b in kc.on_air(log, this) if b >= rel0 and a <= rel1]
-        left.altair_chart(_band_chart(rows, home_cont, (rel0, rel1), step, base, stretches), width="stretch")
-        table, strip = _band_tables_html(rows, home_cont, dx, step, base, (rel0, rel1))
-        right.html(BAND_CSS + table)
-        if strip:
-            st.html(BAND_CSS + strip)
-        gone = [r["label"] for r in rows if r["left_out"]]
-        if gone:
-            st.caption(f"Left out: {', '.join(gone)} · < {kc.MIN_TX} WSPR transmitters near you on {band} → too few")
+    on_band = kc.on_air(log[log["band"] == band], this)
+    stretches = [(a, b) for a, b in on_band if b >= rel0 and a <= rel1]
+    station = max(str(call or "").upper().split("/"), key=len)
+    st.markdown(f"##### Openings · {band} · this contest {'each year' if not weekly else 'each week at this hour'}")
+    counts, areas = None, None
+    whole = kc.openings_plan(plan, pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timedelta(minutes=5))      # to 24Z: openings after you stopped show too
+    if home_cont == "NA":
+        counts = _rbn_counts(whole, home, radius_km, station)
+        areas = _openings_card(kc.rbn_years(counts, "EU"), whole, base, [(a, b) for a, b in on_band if b >= whole["rel"][0] and a <= whole["rel"][1]],
+                               home_cont, radius_km)
+        if areas is None:
+            st.caption(f"Too few RBN spots of CW stations near you calling CQ on {band} in these hours to compare")
     else:
-        st.caption(f"Too few WSPR transmitters near you on {band} in these hours to compare years")
-    rbn = _rbn_section(log, call, plan, home, radius_km, home_cont, dx, base)
+        st.caption("Openings come from RBN near you → US stations only for now (their places come from the US licence list)")
+    verdict = None
+    with (st.expander("WSPR and RBN by year · the numbers") if areas else st.container()):
+        st.markdown(f"##### {band} near you · WSPR")
+        rows, dx = kc.band_years(_band_counts(plan, home, radius_km), home_cont)
+        kept = [r for r in rows if not r["left_out"]]
+        if not (len(kept) >= 2 and kept[0] is rows[0]):
+            dx = None
+        if len(kept) >= 2 and kept[0] is rows[0]:
+            verdict = kc.band_verdict(rows, dx)
+            st.caption(f"Receivers that heard the WSPR transmitters ≤ {radius_km:.0f} km of you on {band} · same hours of each "
+                       f"{'year' if not weekly else 'session'} · shaded = your time on the air")
+            left, right = st.columns([3, 2])
+            left.altair_chart(_band_chart(rows, home_cont, (rel0, rel1), step, base, stretches), width="stretch")
+            table, strip = _band_tables_html(rows, home_cont, dx, step, base, (rel0, rel1))
+            right.html(BAND_CSS + table)
+            if strip:
+                st.html(BAND_CSS + strip)
+            gone = [r["label"] for r in rows if r["left_out"]]
+            if gone:
+                st.caption(f"Left out: {', '.join(gone)} · < {kc.MIN_TX} WSPR transmitters near you on {band} → too few")
+        else:
+            st.caption(f"Too few WSPR transmitters near you on {band} in these hours to compare years")
+        rbn = _rbn_section(log, call, whole, home, radius_km, home_cont, dx, base, counts)
     _field_section(log, call, contest, chosen, power, standing, weekly)
-    return verdict, rbn
+    return verdict, rbn, (dict(band=band, areas=areas) if areas else None)
 
 
-def _verdict_lines(log, verdict, rbn, home_cont):
-    """The top of the contest section: what WSPR and RBN near you say the band did against the last edition, when either says up or down."""
+def _verdict_lines(log, verdict, rbn, home_cont, openings=None):
+    """The top of the contest section: what the openings near you did against the other editions, else what WSPR and RBN near you say the band did
+    against the last edition, when either says up or down."""
+    if openings:
+        words = kc.openings_summary(openings["areas"])
+        if not words:
+            return [f'<b>{openings["band"]} openings about the same as other years</b> · RBN near you']
+        return [f'<b>{openings["band"]} vs other years</b> · ' + " · ".join(_html_escape(w) for w in words) + " · RBN near you"]
     band = log["band"].value_counts().idxmax()
     lines = []
     if verdict and verdict["word"] != "about the same":
@@ -1486,7 +1577,7 @@ def _rbn_counts(plan, home, radius_km, station):
     return out
 
 
-def _rbn_section(log, call, plan, home, radius_km, home_cont, dx, base):
+def _rbn_section(log, call, plan, home, radius_km, home_cont, dx, base, counts=None):
     """RBN near you on the contest band in each edition: the US CW stations near you calling CQ, how many were heard at the DX continent, the
     skimmers there, and you. Returns the verdict for the top line, or None. US stations only (where they are comes from the US licence list)."""
     band, step, weekly = plan["band"], plan["step"], plan["weekly"]
@@ -1495,7 +1586,7 @@ def _rbn_section(log, call, plan, home, radius_km, home_cont, dx, base):
         st.caption("RBN near you → US stations only for now (their places come from the US licence list)")
         return None
     station = max(str(call or "").upper().split("/"), key=len)
-    rows = kc.rbn_years(_rbn_counts(plan, home, radius_km, station), dx or "EU")
+    rows = kc.rbn_years(counts if counts is not None else _rbn_counts(plan, home, radius_km, station), dx or "EU")
     kept = [r for r in rows if not r["left_out"]]
     if not kept:
         st.caption(f"Too few RBN spots of CW stations near you calling CQ on {band} in these hours to compare")
@@ -2233,8 +2324,8 @@ def log_page():
         with contest_history:
             _contest_history(log, call, contest)
         with contest_years:
-            verdict, rbn = _contest_years(log, call, contest, home, radius_km, power, home_cont, standing, digest)
-        top = _verdict_lines(log, verdict, rbn, home_cont)
+            verdict, rbn, opened = _contest_years(log, call, contest, home, radius_km, power, home_cont, standing, digest)
+        top = _verdict_lines(log, verdict, rbn, home_cont, opened)
         if top:
             contest_verdict.html('<div style="border-left:4px solid #F26B2A;background:rgba(242,107,42,.08);padding:8px 12px;border-radius:6px;font-size:.95rem;'
                                  f'margin:2px 0 10px;line-height:1.55">{"<br>".join(top)}</div>')

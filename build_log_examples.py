@@ -148,15 +148,19 @@ def contest_years_lookups(log, list_page, home, radius_km):
     plan = kc.band_plan(log, kc.parse_3830_list(list_page))
     if plan is None:
         return {}
-    counts = kc.count_editions(plan, home, radius_km, load_nearby_band, kc.receiver_continent)
     scores = []
     for e in plan["chosen"]:
         url = f"https://www.3830scores.com/editionscores.php?arg={e['arg']}"
         scores.append(((url,), load_3830(url)))
     station = max(lc.log_origin(log)[0].upper().split("/"), key=len)
-    rbn = kc.count_rbn_editions(plan, station, rbn_band_cq, rbn_from_collector, near_us(home, radius_km))
-    return {"band_years": [(kc.band_key(plan, home, radius_km), counts)], "3830_scores": scores,
-            "rbn_years": [(kc.rbn_key(plan, home, radius_km, station), rbn)]}
+    band_years, rbn_years = [], []
+    for band in plan["bands"]:                    # every band the page offers; the RBN counts over the Openings card's whole day
+        p = dict(plan, band=band)
+        band_years.append((kc.band_key(p, home, radius_km), kc.count_editions(p, home, radius_km, load_nearby_band, kc.receiver_continent)))
+        whole = kc.openings_plan(p)
+        rbn_years.append((kc.rbn_key(whole, home, radius_km, station),
+                          kc.count_rbn_editions(whole, station, rbn_band_cq, rbn_from_collector, near_us(home, radius_km))))
+    return {"band_years": band_years, "3830_scores": scores, "rbn_years": rbn_years}
 
 
 def add_contest_years(key):
@@ -178,7 +182,7 @@ def add_contest_years(key):
         body[name] = kept
     with gzip.open(path, "wt", encoding="utf-8") as f:
         json.dump(body, f)
-    print(f"{key}: {len(new.get('band_years', [[None, []]])[0][1])} band counts, {len(new.get('rbn_years', [[None, []]])[0][1])} RBN counts, "
+    print(f"{key}: {sum(len(v) for _, v in new.get('band_years', []))} band counts, {sum(len(v) for _, v in new.get('rbn_years', []))} RBN counts, "
           f"{len(new.get('3830_scores', []))} 3830 pages added", flush=True)
 
 

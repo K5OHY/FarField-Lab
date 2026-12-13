@@ -13,6 +13,7 @@ is: most skimmers are in the eastern US and Europe, so a station nearer them rea
 import html as _html
 import re
 
+import numpy as np
 import pandas as pd
 
 import log_check as lc
@@ -425,6 +426,7 @@ YEARS_BACK = 5           # a weekend contest is set beside this many earlier yea
 MIN_TX = 3               # an edition with fewer WSPR transmitters near you on the band than this is left out: too few to count
 SESSION_BIN_MIN = 15     # a one-hour session's band is counted in 15-minute steps; a weekend day's in hours
 DOWN, UP = 0.75, 1.33    # receivers this share of the last edition or less = down, this or more = up
+BAND_MIN_QSOS, BAND_MIN_SHARE = 5, 0.05     # a band of the log with fewer contacts than both of these is not offered in the band choice
 
 
 def _year(edition):
@@ -585,7 +587,23 @@ def band_plan(log, editions, now=None):
     base = edition_base(this)
     if now is not None and base + rel1 > now:
         rel1 = max(rel0 + pd.Timedelta(minutes=step), (now - base).floor(f"{step}min"))
-    return {"this": this, "chosen": chosen, "band": log["band"].value_counts().idxmax(), "rel": (rel0, rel1), "step": step, "weekly": _hourly(this)}
+    counts = log["band"].value_counts()
+    bands = [b for b, n in counts.items() if n >= max(BAND_MIN_QSOS, BAND_MIN_SHARE * len(log))] or [counts.idxmax()]
+    return {"this": this, "chosen": chosen, "band": counts.idxmax(), "bands": bands, "rel": (rel0, rel1), "step": step, "weekly": _hourly(this)}
+
+
+def openings_plan(plan, now=None):
+    """band_plan for the Openings card: a weekend contest's stretch from band_span's start (an hour before your first contact of the busiest day) to
+    the end of that UTC day (cut at `now` while it is still going on), so an opening after your time on the air shows too; a one-hour session keeps
+    its own stretch."""
+    if plan["weekly"]:
+        return plan
+    rel0 = plan["rel"][0]
+    rel1 = rel0.floor("D") + pd.Timedelta(days=1)
+    base = edition_base(plan["this"])
+    if now is not None and base + rel1 > now:
+        rel1 = max(rel0 + pd.Timedelta(minutes=plan["step"]), (now - base).floor(f"{plan['step']}min"))
+    return dict(plan, rel=(rel0, rel1))
 
 
 def band_key(plan, home, radius_km):
@@ -710,6 +728,51 @@ def count_rbn_editions(plan, station, from_day, from_collector, near, progress=N
         if progress:
             progress(i + 1, len(plan["chosen"]))
     return out
+
+
+AREA_NAMES = {"EU": "Europe", "AS": "Japan · Asia", "OC": "Oceania", "SA": "South America", "AF": "Africa", "NA": "North America"}
+THIN = 10                # an area whose best step over the editions had this many receivers or fewer → few receivers there, small numbers
+WEAKER, STRONGER = 0.6, 1.4      # this edition's receivers over the stretch against the middle of the earlier ones: this share or less = weaker, more = stronger
+
+
+def openings(rows, home):
+    """The Openings card, from rbn_years rows: for each part of the world whose skimmers heard someone near you in any edition kept, {'cont', 'name',
+    'series' ([receivers there per step] for each edition kept, newest first), 'word' ('weaker' / 'stronger' / 'about the same' / 'closed', this edition
+    against the middle of the earlier ones; closed = one receiver at most where the middle earlier one had more), 'span' ((first, last) step with at least a tenth of the area's best, this edition; None = none), 'peak'
+    (this edition's best step), 'past' ((lowest, highest) best step of the earlier ones), 'thin'}. Your own continent last, the rest by receivers.
+    None when this edition or no earlier one is kept."""
+    kept = [r for r in rows if not r["left_out"]]
+    if len(kept) < 2 or kept[0] is not rows[0]:
+        return None
+    conts = {c for r in kept for s in r["steps"] for c in s.get("skimmers", {})}
+    out = []
+    for c in conts:
+        series = [[s.get("skimmers", {}).get(c, 0) for s in r["steps"]] for r in kept]
+        now, past = series[0], series[1:]
+        best = max(max(v) for v in series)
+        if not best:
+            continue
+        floor = max(1, round(best * 0.1))
+        open_at = [i for i, n in enumerate(now) if n >= floor]
+        peaks = [max(v) for v in past]
+        tot_now, tot_past = sum(now), float(np.median([sum(v) for v in past]))
+        if max(now) <= 1 < float(np.median(peaks)):
+            word = "closed"
+        elif not tot_past:
+            word = "stronger" if tot_now else "about the same"
+        else:
+            ratio = tot_now / tot_past
+            word = "weaker" if ratio <= WEAKER else "stronger" if ratio >= STRONGER else "about the same"
+        out.append({"cont": c, "name": AREA_NAMES.get(c, CONTINENTS.get(c, c)), "series": series, "word": word,
+                    "span": (open_at[0], open_at[-1]) if open_at else None, "peak": max(now), "past": (min(peaks), max(peaks)),
+                    "thin": best <= THIN, "total": sum(map(sum, series))})
+    out.sort(key=lambda a: (a["cont"] == home, -a["total"]))
+    return out
+
+
+def openings_summary(areas):
+    """The top line's words: the areas that changed, those with few receivers only when closed. [] when nothing changed."""
+    return [f"{a['name']} {a['word']}" for a in areas or [] if a["word"] != "about the same" and (not a["thin"] or a["word"] == "closed")]
 
 
 def rbn_key(plan, home, radius_km, station):
