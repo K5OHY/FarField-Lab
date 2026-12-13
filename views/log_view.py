@@ -1340,9 +1340,9 @@ def _band_counts(plan, home, radius_km):
         return saved
 
     def make():
-        bar = st.progress(0.0, text=f"Reading WSPR near you on {plan['band']} for each year…")
+        bar = st.progress(0.0, text=f"Reading WSPR near you on {plan['band']} for each {'week' if plan['weekly'] else 'year'}…")
         out = kc.count_editions(plan, home, radius_km, load_nearby_band, kc.receiver_continent,
-                                lambda i, n: bar.progress(i / n, text=f"Reading WSPR near you on {plan['band']} for each year… {i} of {n}"))
+                                lambda i, n: bar.progress(i / n, text=f"Reading WSPR near you on {plan['band']} for each {'week' if plan['weekly'] else 'year'}… {i} of {n}"))
         bar.empty()
         return out
     return _remembered("band_years", key, plan, make)
@@ -1553,8 +1553,8 @@ def _contest_years(log, call, contest, home, radius_km, power, home_cont, standi
     else:
         st.caption("Openings come from RBN near you → US stations only for now (their places come from the US licence list)")
     verdict, rbn = None, None
-    show = not areas or st.toggle("Show the WSPR and RBN numbers by year", key=f"contest_years_numbers_{digest}",
-                                  help="The WSPR receivers near you and the RBN table behind the charts. WSPR is read for each year when you turn this on.")
+    show = not areas or st.toggle(f"Show the WSPR and RBN numbers by {'week' if weekly else 'year'}", key=f"contest_years_numbers_{digest}",
+                                  help="The WSPR receivers near you and the RBN table behind the charts. WSPR is read for each session when you turn this on.")
     if show:
         with (st.container(border=True) if areas else st.container()):
             st.markdown(f"##### {band} near you · WSPR")
@@ -1582,7 +1582,9 @@ def _contest_years(log, call, contest, home, radius_km, power, home_cont, standi
     day_word = day_part.replace(" · ", " ")
     metres = lambda b: float("".join(ch for ch in b if ch.isdigit() or ch == ".") or 0) * (0.01 if b.endswith("cm") else 1)
     opened = sorted(([(band, areas, names)] if areas else []) + [(b, a, None) for b, a in others], key=lambda x: metres(x[0]))     # 10m, 15m, 20m, 40m
-    return verdict, rbn, ([dict(band=f"{b}{day_word}", areas=a, home=home_cont, names=n, on=b, day=plan["day"]) for b, a, n in opened] or None)
+    against = f"last {len(plan['chosen']) - 1} weeks" if weekly else "other years"      # a weekly session is set beside the weeks before it
+    return verdict, rbn, ([dict(band=f"{b}{day_word}", areas=a, home=home_cont, names=n, on=b, day=plan["day"], against=against)
+                           for b, a, n in opened] or None)
 
 
 VERSUS_THIS, VERSUS_OTHER = YEAR_COLOURS[0], YEAR_COLOURS[1]       # the newer log orange, the older blue, as on the Openings charts
@@ -1806,7 +1808,7 @@ def _contest_versus(log, contest, heard, opened, home_cont):
                        f'<td>{a["worked"].get(c, 0)} vs {b["worked"].get(c, 0)}</td></tr>' for c, nm, pa, pb, w in peaks)
         st.html(f'<table class="versus" style="width:100%;border-collapse:collapse;font-size:.86rem;margin-top:6px"><tr><th>Openings · {main["on"]} · {main["day"]:%a}</th>'
                 f'<th style="color:{VERSUS_THIS if newer else VERSUS_OTHER}">peak {_html_escape(la)}</th><th style="color:{VERSUS_OTHER if newer else VERSUS_THIS}">peak {_html_escape(lb)}</th>'
-                '<th>vs other years</th><th>your QSOs there</th></tr>' + rows + "</table>"
+                f'<th>vs {main.get("against", "other years")}</th><th>your QSOs there</th></tr>' + rows + "</table>"
                 "<style>table.versus td,table.versus th{text-align:left;padding:4px 8px;border-bottom:1px solid rgba(128,128,128,.18)}</style>")
         st.caption("peak = most RBN receivers there in one hour hearing CW stations near you calling CQ · from the Openings card above")
     same = lv.same_skimmers(this_heard, other_heard)
@@ -1832,7 +1834,7 @@ def _verdict_lines(log, verdict, rbn, home_cont, openings=None):
         lines = []
         for o in openings:
             words = kc.openings_summary(o["areas"], o["home"])
-            lines.append(f'<b>{o["band"]} vs other years</b> · ' + (" · ".join(_html_escape(w) for w in words) if words else "openings about the same"))
+            lines.append(f'<b>{o["band"]} vs {o.get("against", "other years")}</b> · ' + (" · ".join(_html_escape(w) for w in words) if words else "openings about the same"))
         lines[-1] += ' <span style="opacity:.6">· RBN near you</span>'
         return lines
     band = log["band"].value_counts().idxmax()
@@ -1859,9 +1861,9 @@ def _rbn_counts(plan, home, radius_km, station):
         return saved
 
     def make():
-        bar = st.progress(0.0, text=f"Reading RBN on {plan['band']} for each year (a day not read before takes a few seconds)…")
+        bar = st.progress(0.0, text=f"Reading RBN on {plan['band']} for each {'week' if plan['weekly'] else 'year'} (a day not read before takes a few seconds)…")
         out = kc.count_rbn_editions(plan, station, rbn_band_cq, rbn_from_collector, near_us(home, radius_km),
-                                    lambda i, n: bar.progress(i / n, text=f"Reading RBN on {plan['band']} for each year… {i} of {n}"))
+                                    lambda i, n: bar.progress(i / n, text=f"Reading RBN on {plan['band']} for each {'week' if plan['weekly'] else 'year'}… {i} of {n}"))
         bar.empty()
         return out
     return _remembered("rbn_years", key, plan, make)

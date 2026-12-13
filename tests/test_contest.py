@@ -223,8 +223,21 @@ WEEKEND = '<tr><td>2026 &nbsp;</td><td>Nov 28 &nbsp;</td><td><a href="editionsco
 OPEN = ('<tr><td>2026 &nbsp;</td><td>2000Z-2359Z &nbsp;</td><td><a href="editionscores.php?arg=OPEN3">Scores</a></td></tr>'
         '<tr><td> &nbsp;</td><td>1200Z-1559Z &nbsp;</td><td><a href="editionscores.php?arg=OPEN2">Scores</a></td></tr>')
 
+SST = ('<a href="x">K1USN Slow Speed Test - Dec 11</a><table>'
+       '<tr><td>2026 &nbsp;</td><td>Dec 14 &nbsp;</td><td><a href="editionscores.php?arg=SSTMON">Scores</a></td></tr>'
+       '<tr><td> &nbsp;</td><td>Dec 11 &nbsp;</td><td><a href="editionscores.php?arg=SSTFRI">Scores</a></td></tr>'
+       '<tr><td> &nbsp;</td><td>Dec 7 &nbsp;</td><td><a href="editionscores.php?arg=SSTMON2">Scores</a></td></tr>'
+       '<tr><td> &nbsp;</td><td>Dec 4 &nbsp;</td><td><a href="editionscores.php?arg=SSTFRI2">Scores</a></td></tr></table>')
+
 
 class FindingTheSession(unittest.TestCase):
+    def test_sst_dated_sessions_get_their_hour_and_are_set_beside_earlier_weeks(self):
+        e = kc.parse_3830_list(SST)
+        self.assertEqual([x["label"] for x in e], ["0000Z Dec 14 2026", "2000Z Dec 11 2026", "0000Z Dec 7 2026", "2000Z Dec 4 2026"])
+        self.assertEqual(e[1]["window"], (T("2026-12-11 19:50"), T("2026-12-11 21:10")))
+        self.assertEqual([x["arg"] for x in kc.comparable_editions(e, e[1])], ["SSTFRI", "SSTFRI2"])     # Friday beside the Friday before
+        self.assertEqual(kc.parse_3830_list(WEEKEND)[0]["label"], "Nov 28 2026")                       # a weekend contest keeps its date
+
     def test_the_list_carries_the_year_down_and_reads_each_kind_of_label(self):
         e = kc.parse_3830_list(LIST)
         self.assertEqual([(x["arg"], x["label"]) for x in e], [("AAA1900", "1900Z Sep 23 2026"), ("AAA1300", "1300Z Sep 23 2026"), ("OLD", "1900Z Dec 31 2025")])

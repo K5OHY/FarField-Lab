@@ -150,14 +150,24 @@ def _edition_window(year, label):
     return None
 
 
+# Weekly contests whose 3830 list gives each session as a date only: the hour of each weekday's session (UTC), from the contest's own schedule
+DATED_WEEKLY = {"K1USN Slow Speed Test": {4: "2000Z", 0: "0000Z"}}     # SST: Friday 2000Z and Monday 0000Z
+
+
 def parse_3830_list(page):
     """A 3830scores.com contest's list of sessions (listeditions.php), newest first: [{'arg', 'label' ('1900Z Sep 23 2026'), 'window'}], the
-    window as _edition_window gives it. The year is written only on each year's first row, so it is carried down."""
+    window as _edition_window gives it. The year is written only on each year's first row, so it is carried down. A weekly contest listed by date
+    only (DATED_WEEKLY) gets each session's hour, so it is set beside the weeks before it like CWT and MST, not beside other years."""
+    hours = next((h for name, h in DATED_WEEKLY.items() if name in (page or "")), None)
     out, year = [], None
     for y, label, arg in _EDITION.findall(page or ""):
         y, label = _text(y), _text(label)
         if y.isdigit():
             year = int(y)
+        m = re.fullmatch(r"(\w{3}) (\d{1,2})", label)
+        if hours and year and m and m.group(1) in _MONTHS:
+            hour = hours.get(pd.Timestamp(year, _MONTHS[m.group(1)], int(m.group(2))).weekday())
+            label = f"{hour} {label}" if hour else label
         window = _edition_window(year, label) if year else None
         if window:
             out.append({"arg": arg, "label": f"{label} {year}", "window": window})
