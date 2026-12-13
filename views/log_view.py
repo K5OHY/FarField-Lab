@@ -30,7 +30,7 @@ import share_card as sc
 import share_video as sv
 import space_weather as sw
 from compare_stats import locate as skimmer_location
-from data_sources import (load_3830, load_3830_call, load_3830_list, place_3830, rbn_field_spots, scores_3830_url, _settled, download_rbn_day, load_contact_places, load_nearby, load_nearby_band, load_pota_park, near_us, rbn_band_cq, rbn_from_collector, load_rbn_listening, load_reference_places, load_sota_roll,
+from data_sources import (edition_saturday, load_3830, load_3830_call, load_3830_list, place_3830, rbn_field_spots, scores_3830_url, _settled, download_rbn_day, load_contact_places, load_nearby, load_nearby_band, load_pota_park, near_us, rbn_band_cq, rbn_from_collector, load_rbn_listening, load_reference_places, load_sota_roll,
                           load_sota_summit, place_old_skimmers, sota_activator,
                           skimmer_data)
 from maps import build_map, great_circle, p2p_map, park_map, reach_map
@@ -1483,7 +1483,7 @@ def _openings_card(rows, plan, base, stretches, home_cont, radius_km):
                         f'<span style="display:inline-block;width:16px;height:{4 if i == 0 else 3}px;border-radius:2px;background:{colours[i]};'
                         f'vertical-align:middle;margin-right:6px"></span>{_html_escape(n)}</span>' for i, n in enumerate(names))
     st.caption(f"Receivers in each part of the world that heard CW stations ≤ {radius_km:.0f} km of you calling CQ on {plan['band']} · per "
-               f"{'hour' if step == 60 else f'{step} min'} · {'from your start to 24Z' if not weekly else 'the same hours'} of each "
+               f"{'hour' if step == 60 else f'{step} min'} · {'the same hours' if weekly else (f"the contest hours {ev[0]:02d}Z–{ev[1] % 24:02d}Z" if (ev := plan['this'].get('evening')) else 'from your start to 24Z')} of each "
                f"{'year' if not weekly else 'session'} · shaded = you on the air · RBN")
     st.html(f'<div style="font-size:13.5px;margin:2px 0 6px">{swatches}</div>')
     for i in range(0, len(areas), 3):
@@ -1512,7 +1512,7 @@ def _contest_years(log, call, contest, home, radius_km, power, home_cont, standi
         editions = kc.parse_3830_list(_3830_list(arg))
     except Exception:
         return None, None, None
-    plan = kc.band_plan(log, editions, pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timedelta(minutes=5))
+    plan = kc.band_plan(log, editions, pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timedelta(minutes=5), saturday_of=edition_saturday)
     if plan is None:
         return None, None, None
     if len(plan["days"]) > 1 or len(plan["bands"]) > 1:
@@ -1521,7 +1521,8 @@ def _contest_years(log, call, contest, home, radius_km, power, home_cont, standi
             names = {f"{d:%a %d %b}": d for d in plan["days"]}
             picked_day = day_col.pills("Day", list(names), default=f"{plan['day']:%a %d %b}", key=f"contest_years_day_{digest}", label_visibility="collapsed")
             if picked_day and names[picked_day] != plan["day"]:
-                plan = kc.band_plan(log, editions, pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timedelta(minutes=5), names[picked_day]) or plan
+                plan = kc.band_plan(log, editions, pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timedelta(minutes=5), names[picked_day],
+                                    saturday_of=edition_saturday) or plan
         if len(plan["bands"]) > 1:
             picked = band_col.pills("Band", plan["bands"], default=plan["band"], key=f"contest_years_band_{digest}_{plan['day']:%Y%m%d}", label_visibility="collapsed")
             if picked:

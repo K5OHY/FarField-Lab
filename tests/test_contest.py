@@ -229,6 +229,43 @@ SST = ('<a href="x">K1USN Slow Speed Test - Dec 11</a><table>'
        '<tr><td> &nbsp;</td><td>Dec 7 &nbsp;</td><td><a href="editionscores.php?arg=SSTMON2">Scores</a></td></tr>'
        '<tr><td> &nbsp;</td><td>Dec 4 &nbsp;</td><td><a href="editionscores.php?arg=SSTFRI2">Scores</a></td></tr></table>')
 
+NAQP = ('<td>North American QSO Party, CW</td><table>'
+        '<tr><td>2026 &nbsp;</td><td>January &nbsp;</td><td><a href="editionscores.php?arg=JAN26">Scores</a></td></tr>'
+        '<tr><td>2025 &nbsp;</td><td>August &nbsp;</td><td><a href="editionscores.php?arg=AUG25">Scores</a></td></tr>'
+        '<tr><td> &nbsp;</td><td>January &nbsp;</td><td><a href="editionscores.php?arg=JAN25">Scores</a></td></tr>'
+        '<tr><td>2024 &nbsp;</td><td>August &nbsp;</td><td><a href="editionscores.php?arg=AUG24">Scores</a></td></tr>'
+        '<tr><td> &nbsp;</td><td>January &nbsp;</td><td><a href="editionscores.php?arg=JAN24">Scores</a></td></tr></table>')
+
+
+class Naqp(unittest.TestCase):
+    """NAQP: 3830 lists it by month only, twice a year, and it runs one evening (Saturday 1800Z to Sunday 0600Z)."""
+
+    def log(self):
+        recs = [rec("W1AAA", f"{h:02d}1000", contest="NAQP-CW").replace("<QSO_DATE:8>20260923", f"<QSO_DATE:8>{date}")
+                for date, hours in (("20260110", range(18, 24)), ("20260111", range(0, 6))) for h in hours]
+        return log_of(*recs)
+
+    def test_months_are_read_and_january_is_set_beside_januarys_on_their_own_weekends(self):
+        e = kc.parse_3830_list(NAQP)
+        self.assertEqual([x["label"] for x in e], ["January 2026", "August 2025", "January 2025", "August 2024", "January 2024"])
+        self.assertTrue(e[0]["undated"])
+        saturdays = {"JAN25": T("2025-01-11"), "JAN24": T("2024-01-13")}
+        plan = kc.band_plan(self.log(), e, saturday_of=saturdays.get)
+        self.assertEqual([(x["arg"], x["window"][0]) for x in plan["chosen"]],
+                         [("JAN26", T("2026-01-10")), ("JAN25", T("2025-01-11")), ("JAN24", T("2024-01-13"))])
+        self.assertEqual(plan["rel"], (pd.Timedelta(hours=17), pd.Timedelta(hours=30)))     # one evening, not two UTC days
+        self.assertEqual(plan["days"], [])
+        self.assertEqual(kc.openings_plan(plan)["rel"], plan["rel"])
+
+    def test_a_year_that_cannot_be_placed_is_left_out(self):
+        plan = kc.band_plan(self.log(), kc.parse_3830_list(NAQP), saturday_of={"JAN25": T("2025-01-11")}.get)
+        self.assertEqual([x["arg"] for x in plan["chosen"]], ["JAN26", "JAN25"])
+
+    def test_the_saturday_from_the_comment_dates(self):
+        page = "Posted 2022-01-16 ... 2022-01-16 ... 2022-01-17 ... 2022-01-16"           # NAQP January 2022 ran on the 3rd Saturday
+        self.assertEqual(kc.saturday_from_comments(page), T("2022-01-15"))
+        self.assertIsNone(kc.saturday_from_comments("no dates"))
+
 
 class FindingTheSession(unittest.TestCase):
     def test_sst_dated_sessions_get_their_hour_and_are_set_beside_earlier_weeks(self):

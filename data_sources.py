@@ -159,6 +159,23 @@ def load_3830_list(arg):
     return resp.text
 
 
+def edition_saturday(arg):
+    """The Saturday of a past 3830 session listed by month only (NAQP), from the dates of the comments posted on it (log_contest.
+    saturday_from_comments). Kept on disk: a past contest's date never changes. None when the page has no dates."""
+    if not re.fullmatch(r"[A-Za-z0-9]+", str(arg or "")):
+        raise ValueError("not a 3830 session")
+    kept = disk_cache.get_bytes("3830saturday", arg)
+    if kept:
+        return pd.Timestamp(kept.decode())
+    import log_contest
+    resp = requests.get(f"https://www.3830scores.com/editioncomments.php?arg={arg}", headers=HEADERS, timeout=30)
+    resp.raise_for_status()
+    sat = log_contest.saturday_from_comments(resp.text)
+    if sat is not None and sat < pd.Timestamp.now() - pd.Timedelta(days=14):     # comments still coming in for two weeks: keep only settled ones
+        disk_cache.put_bytes("3830saturday", arg, f"{sat:%Y-%m-%d}".encode())
+    return sat
+
+
 @st.cache_data(show_spinner=False, ttl=6 * 3600)
 def load_3830(url):
     """The text of a 3830scores.com score list, fetched once when the user gives its link (claimed scores change little after a contest)."""

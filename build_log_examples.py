@@ -144,8 +144,8 @@ def _retry(fn, *args, tries=4):
 def contest_years_lookups(log, list_page, home, radius_km):
     """The contest band and field in other years (log_view._contest_years): the WSPR receiver counts of each earlier session and their 3830 scores."""
     import log_contest as kc
-    from data_sources import load_3830, load_nearby_band, near_us, rbn_band_cq, rbn_from_collector
-    plan = kc.band_plan(log, kc.parse_3830_list(list_page))
+    from data_sources import edition_saturday, load_3830, load_nearby_band, near_us, rbn_band_cq, rbn_from_collector
+    plan = kc.band_plan(log, kc.parse_3830_list(list_page), saturday_of=edition_saturday)
     if plan is None:
         return {}
     scores = []
@@ -154,7 +154,7 @@ def contest_years_lookups(log, list_page, home, radius_km):
         scores.append(((url,), load_3830(url)))
     station = max(lc.log_origin(log)[0].upper().split("/"), key=len)
     band_years, rbn_years = [], []
-    plans = [kc.band_plan(log, kc.parse_3830_list(list_page), day=d) for d in plan["days"]] or [plan]
+    plans = [kc.band_plan(log, kc.parse_3830_list(list_page), day=d, saturday_of=edition_saturday) for d in plan["days"]] or [plan]
     for p in [dict(q, band=band) for q in plans for band in q["bands"]]:   # every day and band the page offers; RBN over the Openings card's stretch
         band_years.append((kc.band_key(p, home, radius_km), kc.count_editions(p, home, radius_km, load_nearby_band, kc.receiver_continent)))
         whole = kc.openings_plan(p)

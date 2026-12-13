@@ -134,8 +134,8 @@ EARLY_MIN = 10           # a session of one hour (CWT, MST, SST) holds the conta
 
 
 def _edition_window(year, label):
-    """When a session on a 3830 list was, from its year and its label: '1900Z Sep 23' (one hour), 'Nov 28' (a weekend: two days from 0000Z) or
-    '2000Z-2359Z' (CW Open: those hours of that year, any day). Returns (start, end) or ('hours', year, from, to), or None for a label it cannot read."""
+    """When a session on a 3830 list was, from its year and its label: '1900Z Sep 23' (one hour), 'Nov 28' (a weekend: two days from 0000Z),
+    'January' (NAQP: the whole month, until settle_edition finds its weekend) or '2000Z-2359Z' (CW Open: those hours of that year, any day). Returns (start, end) or ('hours', year, from, to), or None for a label it cannot read."""
     m = re.fullmatch(r"(\d{2})(\d{2})Z (\w{3}) (\d{1,2})", label)
     if m and m.group(3) in _MONTHS:
         start = pd.Timestamp(year, _MONTHS[m.group(3)], int(m.group(4)), int(m.group(1)), int(m.group(2)))
@@ -147,8 +147,14 @@ def _edition_window(year, label):
     m = re.fullmatch(r"(\d{2})(\d{2})Z-(\d{2})(\d{2})Z", label)
     if m:
         return ("hours", year, int(m.group(1)) * 60 + int(m.group(2)), int(m.group(3)) * 60 + int(m.group(4)) + 1)
+    if label[:3] in _MONTHS and label.isalpha() and len(label) > 3:      # 'January' (NAQP): somewhere in that month; settle_edition finds the day
+        start = pd.Timestamp(year, _MONTHS[label[:3]], 1)
+        return start, start + pd.offsets.MonthBegin(1) + pd.Timedelta(days=2)
     return None
 
+
+# Weekend contests of one evening: their hours from Saturday 0000Z, so the card shows the session whole rather than as two UTC days
+EVENING = {"North American QSO Party": (18, 30)}      # NAQP: Saturday 1800Z to Sunday 0600Z
 
 # Weekly contests whose 3830 list gives each session as a date only: the hour of each weekday's session (UTC), from the contest's own schedule
 DATED_WEEKLY = {"K1USN Slow Speed Test": {4: "2000Z", 0: "0000Z"}}     # SST: Friday 2000Z and Monday 0000Z
@@ -159,6 +165,7 @@ def parse_3830_list(page):
     window as _edition_window gives it. The year is written only on each year's first row, so it is carried down. A weekly contest listed by date
     only (DATED_WEEKLY) gets each session's hour, so it is set beside the weeks before it like CWT and MST, not beside other years."""
     hours = next((h for name, h in DATED_WEEKLY.items() if name in (page or "")), None)
+    evening = next((h for name, h in EVENING.items() if name in (page or "")), None)
     out, year = [], None
     for y, label, arg in _EDITION.findall(page or ""):
         y, label = _text(y), _text(label)
@@ -170,7 +177,8 @@ def parse_3830_list(page):
             label = f"{hour} {label}" if hour else label
         window = _edition_window(year, label) if year else None
         if window:
-            out.append({"arg": arg, "label": f"{label} {year}", "window": window})
+            out.append(dict({"arg": arg, "label": f"{label} {year}", "window": window}, **({"undated": True} if label.isalpha() else {}),
+                            **({"evening": evening} if evening and not isinstance(window[0], str) else {})))
     return out
 
 
@@ -459,15 +467,48 @@ def comparable_editions(editions, this, n=YEARS_BACK):
     if _hourly(this):
         hour = this["label"][:5]
         out += [e for e in earlier if e["label"].startswith(hour)][:n]
-    else:
-        years = {_year(this)}
+    else:                                       # one per earlier year: the one nearest this one's day of the year (NAQP: January beside Januarys)
+        near = lambda e: abs(pd.Timestamp(e["window"][0]).dayofyear - pd.Timestamp(start).dayofyear)
+        by_year = {}
         for e in earlier:
-            if _year(e) not in years and not _hourly(e):
-                out.append(e)
-                years.add(_year(e))
-            if len(out) > n:
-                break
+            if not _hourly(e) and _year(e) != _year(this) and (_year(e) not in by_year or near(e) < near(by_year[_year(e)])):
+                by_year[_year(e)] = e
+        out += [by_year[y] for y in sorted(by_year, reverse=True)][:n]
     return out
+
+
+def settle_edition(edition, log=None, saturday_of=None):
+    """A session 3830 lists by month only (NAQP: 'undated') placed on its weekend: from this log's first contact in it, else from
+    `saturday_of(arg)` (its Saturday, from 3830's comments on it). The window becomes that Saturday 0000Z and two days. None when it cannot be
+    placed; any other session comes back as it is."""
+    if not edition or not edition.get("undated"):
+        return edition
+    sat = None
+    if log is not None and len(log):
+        t = pd.to_datetime(log["time"])
+        t = t[(t >= edition["window"][0]) & (t < edition["window"][1])]
+        if len(t):
+            first = t.min().normalize()
+            sat = first - pd.Timedelta(days=(first.weekday() - 5) % 7)
+    if sat is None and saturday_of is not None:
+        try:
+            sat = saturday_of(edition["arg"])
+        except Exception:
+            sat = None
+    if sat is None:
+        return None
+    sat = pd.Timestamp(sat).normalize()
+    return {k: v for k, v in edition.items() if k != "undated"} | {"window": (sat, sat + pd.Timedelta(days=2))}
+
+
+def saturday_from_comments(page):
+    """The Saturday of a weekend contest from its 3830 comments page: most posts carry the date they were posted, and most are posted the day the
+    contest ends or the day after; the Saturday on or before the commonest date. None when the page has no dates."""
+    dates = re.findall(r"\b(20\d{2}-\d{2}-\d{2})\b", page or "")
+    if not dates:
+        return None
+    day = pd.Timestamp(max(set(dates), key=dates.count))
+    return day - pd.Timedelta(days=(day.weekday() - 5) % 7)
 
 
 def edition_base(edition):
@@ -591,19 +632,23 @@ def field_row(classes, cls, station):
     return row
 
 
-def band_plan(log, editions, now=None, day=None):
+def band_plan(log, editions, now=None, day=None, saturday_of=None):
     """What the band card needs, from a contest log and its contest's 3830 sessions: {'chosen' (comparable_editions), 'band' (the log's busiest),
     'bands', 'rel' (band_span for `day`, cut at `now` for a contest still going on, the same for every edition), 'step', 'weekly', 'day' (the day
-    shown) and 'days' (log_days; one for a one-hour session)}, or None when there is nothing to compare (no session found, or none earlier)."""
-    this = find_edition(editions, log)
+    shown) and 'days' (log_days; one for a one-hour session)}, or None when there is nothing to compare (no session found, or none earlier).
+    `saturday_of(arg)` places an earlier session 3830 lists by month only (settle_edition)."""
+    this = settle_edition(find_edition(editions, log), log)
     chosen = comparable_editions(editions, this)
+    chosen = [e for e in (settle_edition(e, saturday_of=saturday_of) for e in chosen) if e]      # NAQP: each earlier one on its weekend
     if len(chosen) < 2:
         return None
     rel0, rel1, step = band_span(log, this, day)
+    if this.get("evening"):                     # NAQP: the whole evening, an hour before the start to the end, as one session
+        rel0, rel1, step = pd.Timedelta(hours=this["evening"][0] - 1), pd.Timedelta(hours=this["evening"][1]), 60
     base = edition_base(this)
     if now is not None and base + rel1 > now:
         rel1 = max(rel0 + pd.Timedelta(minutes=step), (now - base).floor(f"{step}min"))
-    days = [] if _hourly(this) else log_days(log)
+    days = [] if _hourly(this) or this.get("evening") else log_days(log)
     shown = (pd.Timestamp(edition_base(this)) + rel0).normalize()
     t = pd.to_datetime(log["time"])
     on_day = log[(t >= shown) & (t < shown + pd.Timedelta(days=1))] if len(days) > 1 else log      # the bands of the day shown
@@ -617,8 +662,8 @@ def band_plan(log, editions, now=None, day=None):
 def openings_plan(plan, now=None):
     """band_plan for the Openings card: a weekend contest's stretch from band_span's start (an hour before your first contact of the busiest day) to
     the end of that UTC day (cut at `now` while it is still going on), so an opening after your time on the air shows too; a one-hour session keeps
-    its own stretch."""
-    if plan["weekly"]:
+    its own stretch, and so does an evening contest (NAQP), whose stretch is already the whole contest."""
+    if plan["weekly"] or plan["this"].get("evening"):
         return plan
     rel0 = plan["rel"][0]
     rel1 = rel0.floor("D") + pd.Timedelta(days=1)
