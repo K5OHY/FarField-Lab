@@ -628,3 +628,90 @@ def receiver_continent(call, _seen={}):
         except Exception:
             _seen[call] = ""
     return _seen[call]
+
+
+RBN_MIN_STATIONS = 3     # fewer stations near you calling CQ than this in an edition → too few to say what the band did
+FEW = 5                  # a step with fewer stations calling than this shows its count, not a share
+
+
+def rbn_count(spots, start, end, step_min, near, station):
+    """RBN on the contest band near you between two times, from CW CQ spots of US stations (spotter, dx, time, cont: the skimmer's continent):
+    'stations' calling CQ near you (`near`: the set of those callsigns), 'heard' {continent: how many of them a skimmer there heard}, 'skimmers'
+    {continent: skimmers that heard any of them}, 'listening' {continent: skimmers that heard any US station on the band}, 'me' {continent: skimmers
+    that heard `station`}, and the same three for each step of step_min minutes in 'steps'."""
+    n = max(1, int((end - start) / pd.Timedelta(minutes=step_min)))
+    empty = {"stations": 0, "heard": {}, "skimmers": {}, "listening": {}, "me": {}, "steps": [{"stations": 0, "heard": {}, "skimmers": {}} for _ in range(n)]}
+    if spots is None or not len(spots):
+        return empty
+    d = spots[(spots["time"] >= start) & (spots["time"] < end)]
+    d = d.assign(base=d["dx"].map(lambda c: max(str(c).upper().split("/"), key=len)))
+    d = d[d["cont"] != ""]
+    if not len(d):
+        return empty
+    by = lambda g, col: {c: int(x[col].nunique()) for c, x in g.groupby("cont")}
+    mine = d[d["base"] == station]
+    d_near = d[d["base"].isin(near)]
+    out = {"stations": int(d_near["base"].nunique()), "heard": by(d_near, "base"), "skimmers": by(d_near, "spotter"),
+           "listening": by(d, "spotter"), "me": by(mine, "spotter"), "steps": empty["steps"]}
+    step = ((d_near["time"] - start) // pd.Timedelta(minutes=step_min)).astype(int).clip(0, n - 1)
+    for i, g in d_near.groupby(step):
+        out["steps"][i] = {"stations": int(g["base"].nunique()), "heard": by(g, "base"), "skimmers": by(g, "spotter")}
+    return out
+
+
+def rbn_years(counts, dx):
+    """The editions' RBN counts made ready to show: [{label, year, stations, heard, share (of `dx`), skimmers, listening, me, steps, left_out}],
+    newest first. An edition with fewer than RBN_MIN_STATIONS stations calling near you is left out (kept, left_out=True)."""
+    rows = []
+    for c in counts:
+        r = dict(c["count"], label=c["label"], year=c["year"])
+        r["share"] = r["heard"].get(dx, 0) / r["stations"] if r["stations"] else None
+        r["left_out"] = r["stations"] < RBN_MIN_STATIONS
+        rows.append(r)
+    return rows
+
+
+def rbn_verdict(rows, dx):
+    """This edition against the last one kept: {'word': 'down' / 'up' / 'about the same' for the share heard at `dx`, 'share': (now, then), 'then',
+    'listening': (now, then) skimmers there that heard any US station, 'heard_by': skimmers there that heard someone near you now}. None when
+    this edition or no earlier one is kept."""
+    kept = [r for r in rows if not r["left_out"]]
+    if len(kept) < 2 or kept[0] is not rows[0]:
+        return None
+    now, then = kept[0], kept[1]
+    a, b = now["share"] or 0, then["share"] or 0
+    word = "about the same" if not b and not a else "up" if not b else "down" if a / b <= DOWN else "up" if a / b >= UP else "about the same"
+    return {"word": word, "share": (a, b), "then": then["label"], "listening": (now["listening"].get(dx, 0), then["listening"].get(dx, 0)),
+            "heard_by": now["skimmers"].get(dx, 0)}
+
+
+def count_rbn_editions(plan, station, from_day, from_collector, near, progress=None):
+    """Each chosen edition's rbn_count over the same stretch after its start as the band card: [{label, year, count}], newest first.
+    `from_day(day, band, start, end, step)` reads RBN's daily file for a day (YYYYMMDD; RuntimeError when RBN has not posted it yet: then
+    `from_collector(start, end, band, step)` is asked, which gives None when it cannot help); `near(calls)` gives the set of those calls within reach
+    of you. An edition neither can read is left out. `progress(i, n)` is told after each."""
+    out, rel, step, band = [], plan["rel"], plan["step"], plan["band"]
+    for i, e in enumerate(plan["chosen"]):
+        base = pd.Timestamp(edition_base(e))
+        start, end = base + rel[0], base + rel[1]
+        days = sorted({f"{d:%Y%m%d}" for d in pd.date_range(start.floor("D"), (end - pd.Timedelta(seconds=1)).floor("D"))})
+        try:
+            spots = pd.concat([from_day(d, band, start, end, step) for d in days], ignore_index=True)
+        except RuntimeError:
+            try:
+                spots = from_collector(start, end, band, step)
+            except Exception:
+                spots = None
+        except Exception:
+            spots = None
+        if spots is not None:
+            calls = {max(str(c).upper().split("/"), key=len) for c in spots["dx"]} if len(spots) else set()
+            out.append({"label": edition_name(e), "year": int(e["label"].split()[-1]), "count": rbn_count(spots, start, end, step, near(calls), station)})
+        if progress:
+            progress(i + 1, len(plan["chosen"]))
+    return out
+
+
+def rbn_key(plan, home, radius_km, station):
+    """The arguments an example keeps the RBN counts under."""
+    return ("rbn",) + band_key(plan, home, radius_km) + (station,)

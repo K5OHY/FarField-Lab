@@ -194,6 +194,75 @@ def rbn_field_spots(days, calls, start, end):
     return df[cols]
 
 
+US_CALL = re.compile(r"^(A[A-L]|[KNW][A-Z]?)[0-9][A-Z]{1,3}$")       # the collector's own test (collector/rbn_service.US_CALL_RE)
+
+
+def rbn_band_cq(day, band, start, end, slot_min=60):
+    """Every US station's CW CQ spots on `band` between `start` and `end` (UTC) from RBN's daily file for `day` (YYYYMMDD), one row per skimmer,
+    station and slot of slot_min minutes (spotter, cont: the skimmer's continent, dx, time: the slot's start): what the collector's window gives
+    for the last two days, for older ones. Kept on disk, as a day's file does not change. Raises RuntimeError when RBN has no file for the day yet."""
+    key = f"{day}|{band}|{pd.Timestamp(start):%Y-%m-%d %H:%M}|{pd.Timestamp(end):%Y-%m-%d %H:%M}|{slot_min}"
+    hit = disk_cache.get_frame("rbn_band_cq2", key)
+    if hit:                                     # the disk copy is CSV: RBN's "NA" (North America) comes back as missing, and an unknown one was kept as "?"
+        return hit[0].assign(cont=hit[0]["cont"].fillna("NA").replace("?", ""))
+    parts = []
+    with zipfile.ZipFile(BytesIO(rbn_day_zip(day))) as z:
+        name = next((n for n in z.namelist() if n.endswith(".csv")), None)
+        if name is not None:
+            with z.open(name) as f:
+                for c in pd.read_csv(f, chunksize=500_000, usecols=["callsign", "de_cont", "band", "dx", "mode", "date", "tx_mode"],
+                                     dtype={"de_cont": "str"}, keep_default_na=False):     # RBN's "NA" is North America, not missing
+                    c = c[(c["band"] == band) & (c["tx_mode"] == "CW") & (c["mode"] == "CQ")]
+                    if len(c):
+                        c = c.assign(time=pd.to_datetime(c["date"]))
+                        c = c[(c["time"] >= start) & (c["time"] < end)]
+                        if len(c):
+                            us = c["dx"].map(lambda x: bool(US_CALL.match(max(str(x).upper().split("/"), key=len)))).astype(bool)
+                            parts.append(c.loc[us, ["callsign", "de_cont", "dx", "time"]])
+    cols = ["spotter", "cont", "dx", "time"]
+    if parts:
+        df = pd.concat(parts, ignore_index=True).rename(columns={"callsign": "spotter", "de_cont": "cont"})
+        df["time"] = df["time"].dt.floor(f"{slot_min}min")
+        df = df.drop_duplicates(cols).reset_index(drop=True)[cols]
+    else:
+        df = pd.DataFrame({c: [] for c in cols})
+    disk_cache.put_frame("rbn_band_cq2", key, df.assign(cont=df["cont"].replace("", "?")))
+    return df
+
+
+def rbn_from_collector(start, end, band, slot_min=60):
+    """The same as rbn_band_cq, from the live collector's window, for a stretch in its last two days before RBN posts the day's file; None when
+    there is no collector or it cannot answer a window. The skimmer's continent is told from its callsign."""
+    import live_rbn
+    import log_contest as kc
+    df = live_rbn.window(start, end, band, slot_min)
+    if df is None:
+        return None
+    cols = ["spotter", "cont", "dx", "time"]
+    if not len(df):
+        return pd.DataFrame({c: [] for c in cols})
+    df = df.assign(time=pd.to_datetime(df["time"]).dt.floor(f"{slot_min}min"),
+                   cont=df["spotter"].map(lambda s: kc.receiver_continent(str(s).split("-")[0].upper())))
+    return df[cols].drop_duplicates().reset_index(drop=True)
+
+
+def near_us(home, radius_km):
+    """A function giving, of a set of callsigns, those of US licences within `radius_km` of `home` (at their mailing ZIP code; see rbn_clues)."""
+    import numpy as np
+    import rbn_clues
+    from conditions import _km_between
+
+    def near(calls):
+        calls = sorted(calls)
+        if not calls:
+            return set()
+        lat, lon = rbn_clues.places(calls)
+        with np.errstate(invalid="ignore"):
+            km = _km_between(home[0], home[1], lat, lon)
+        return {c for c, k in zip(calls, km) if k <= radius_km}
+    return near
+
+
 # A row copied from the RBN spots page:
 #   K1RA-4  K5OHY  DM81wx  1443 mi  14073.0  CW  CQ  7 dB  25 wpm  1908z 26 Sep  94 seconds ago
 PASTE_ROW_RE = re.compile(

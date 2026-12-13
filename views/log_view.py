@@ -28,7 +28,7 @@ import share_card as sc
 import share_video as sv
 import space_weather as sw
 from compare_stats import locate as skimmer_location
-from data_sources import (load_3830, load_3830_call, load_3830_list, place_3830, rbn_field_spots, scores_3830_url, _settled, download_rbn_day, load_contact_places, load_nearby, load_nearby_band, load_pota_park, load_rbn_listening, load_reference_places, load_sota_roll,
+from data_sources import (load_3830, load_3830_call, load_3830_list, place_3830, rbn_field_spots, scores_3830_url, _settled, download_rbn_day, load_contact_places, load_nearby, load_nearby_band, load_pota_park, near_us, rbn_band_cq, rbn_from_collector, load_rbn_listening, load_reference_places, load_sota_roll,
                           load_sota_summit, place_old_skimmers, sota_activator,
                           skimmer_data)
 from maps import build_map, great_circle, p2p_map, park_map, reach_map
@@ -1385,8 +1385,8 @@ BAND_CSS = """<style>
 .sub{font-size:13px;opacity:.68;margin:0}
 .fld{border-collapse:collapse;width:100%;font-size:13.5px}.fld th,.fld td{padding:5px 7px;border-bottom:1px solid rgba(128,128,128,.25);text-align:left}
 .fld th{font-size:12px;opacity:.7;font-weight:600}.fld tr.now td{font-weight:700;background:rgba(242,107,42,.10)}.fld .dim{opacity:.6;font-weight:400;font-size:12.5px}
-.fld .bar{display:inline-block;width:80px;height:8px;background:rgba(128,128,128,.25);border-radius:4px;vertical-align:middle;margin-left:6px}
-.fld .bar span{display:block;height:100%;background:#2FBF8A;border-radius:4px}
+.bar{display:inline-block;width:80px;height:8px;background:rgba(128,128,128,.25);border-radius:4px;vertical-align:middle;margin:0 6px}
+.bar span{display:block;height:100%;background:#2FBF8A;border-radius:4px}.by-yr .dim{opacity:.6;font-weight:400;font-size:12.5px}
 </style>"""
 
 
@@ -1419,20 +1419,22 @@ def _contest_years(log, call, contest, home, radius_km, power, home_cont, standi
     name = kc.contest_name(log)
     arg = kc.LISTS_3830.get(name)
     if not arg:
-        return None
+        return None, None
     try:
         editions = kc.parse_3830_list(_3830_list(arg))
     except Exception:
-        return None
+        return None, None
     plan = kc.band_plan(log, editions, pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timedelta(minutes=5))
     if plan is None:
-        return None
+        return None, None
     this, chosen, band, (rel0, rel1), step, weekly = plan["this"], plan["chosen"], plan["band"], plan["rel"], plan["step"], plan["weekly"]
     base = pd.Timestamp(kc.edition_base(this))
     verdict = None
     st.markdown(f"##### {band} near you · this contest {'each year' if not weekly else 'each week at this hour'}")
     rows, dx = kc.band_years(_band_counts(plan, home, radius_km), home_cont)
     kept = [r for r in rows if not r["left_out"]]
+    if not (len(kept) >= 2 and kept[0] is rows[0]):
+        dx = None
     if len(kept) >= 2 and kept[0] is rows[0]:
         verdict = kc.band_verdict(rows, dx)
         st.caption(f"Receivers that heard the WSPR transmitters ≤ {radius_km:.0f} km of you on {band} · same hours of each "
@@ -1449,8 +1451,109 @@ def _contest_years(log, call, contest, home, radius_km, power, home_cont, standi
             st.caption(f"Left out: {', '.join(gone)} · < {kc.MIN_TX} WSPR transmitters near you on {band} → too few")
     else:
         st.caption(f"Too few WSPR transmitters near you on {band} in these hours to compare years")
+    rbn = _rbn_section(log, call, plan, home, radius_km, home_cont, dx, base)
     _field_section(log, call, contest, chosen, power, standing, weekly)
-    return verdict
+    return verdict, rbn
+
+
+def _verdict_lines(log, verdict, rbn, home_cont):
+    """The top of the contest section: what WSPR and RBN near you say the band did against the last edition, when either says up or down."""
+    band = log["band"].value_counts().idxmax()
+    lines = []
+    if verdict and verdict["word"] != "about the same":
+        dx_part = f" · {kc.CONTINENTS.get(verdict['dx_cont'], '')} {verdict['dx'][0]} vs {verdict['dx'][1]}" if verdict.get("dx") and verdict.get("dx_cont") else ""
+        extreme = f" · lowest of {verdict['n']}" if verdict["lowest"] else f" · highest of {verdict['n']}" if verdict["highest"] else ""
+        lines.append(f'<b>{band} was {verdict["word"]}</b> · {kc.CONTINENTS.get(home_cont, home_cont)} receivers {verdict["home"][0]} vs {verdict["home"][1]} '
+                     f'({_html_escape(verdict["then"])}){dx_part}{extreme} · WSPR near you')
+    if rbn and (rbn["word"] != "about the same" or lines):
+        lead = ("RBN agrees" if verdict and rbn["word"] == verdict["word"] else f"RBN: {band} {rbn['word']}" if rbn["word"] != "about the same"
+                else "RBN: about the same")
+        place = kc.CONTINENTS.get(rbn["dx_cont"], rbn["dx_cont"])
+        lines.append(f'<b>{lead}</b> · nearby stations heard in {place} {rbn["share"][0]:.0%} vs {rbn["share"][1]:.0%} ({_html_escape(rbn["then"])})'
+                     + (f' · {rbn["listening"][0]} {place} skimmers heard US stations, {rbn["heard_by"]} heard anyone near you' if rbn["listening"][0] else ""))
+    return lines
+
+
+def _rbn_counts(plan, home, radius_km, station):
+    """kc.count_rbn_editions for the page: an example keeps them; else RBN's daily files (kept on disk), or the live collector for the last two days."""
+    saved = frozen_data.lookup("rbn_years", *kc.rbn_key(plan, home, radius_km, station))
+    if saved is not None:
+        return saved
+    bar = st.progress(0.0, text=f"Reading RBN on {plan['band']} for each year (the first time a day can take a minute)…")
+    out = kc.count_rbn_editions(plan, station, rbn_band_cq, rbn_from_collector, near_us(home, radius_km),
+                                lambda i, n: bar.progress(i / n, text=f"Reading RBN on {plan['band']} for each year… {i} of {n}"))
+    bar.empty()
+    return out
+
+
+def _rbn_section(log, call, plan, home, radius_km, home_cont, dx, base):
+    """RBN near you on the contest band in each edition: the US CW stations near you calling CQ, how many were heard at the DX continent, the
+    skimmers there, and you. Returns the verdict for the top line, or None. US stations only (where they are comes from the US licence list)."""
+    band, step, weekly = plan["band"], plan["step"], plan["weekly"]
+    st.markdown(f"##### RBN near you · {band}")
+    if home_cont != "NA":
+        st.caption("RBN near you → US stations only for now (their places come from the US licence list)")
+        return None
+    station = max(str(call or "").upper().split("/"), key=len)
+    rows = kc.rbn_years(_rbn_counts(plan, home, radius_km, station), dx or "EU")
+    kept = [r for r in rows if not r["left_out"]]
+    if not kept:
+        st.caption(f"Too few RBN spots of CW stations near you calling CQ on {band} in these hours to compare")
+        return None
+    if not dx:
+        sums = {}
+        for r in kept:
+            for k, v in r["heard"].items():
+                if k != home_cont:
+                    sums[k] = sums.get(k, 0) + v
+        dx = max(sums, key=sums.get) if sums else "EU"
+        rows = kc.rbn_years([{"label": r["label"], "year": r["year"], "count": r} for r in rows], dx)
+        kept = [r for r in rows if not r["left_out"]]
+    place = kc.CONTINENTS.get(dx, dx)
+    today = kept[0] is rows[0] and rows[0]["label"] == kc.edition_name(plan["this"]) and base + plan["rel"][1] > pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timedelta(hours=48)
+    st.caption(f"CW stations ≤ {radius_km:.0f} km of you calling CQ on {band} · same hours of each {'year' if not weekly else 'session'} · heard in {place} = "
+               f"spotted by ≥ 1 skimmer there · RBN's daily files" + (" · the newest = live collector until RBN posts its file" if today else ""))
+    st.html(BAND_CSS + _rbn_tables_html(rows, home_cont, dx, step, base, plan["rel"]))
+    gone = [r["label"] for r in rows if r["left_out"]]
+    if gone:
+        st.caption(f"Left out: {', '.join(gone)} · < {kc.RBN_MIN_STATIONS} stations near you calling CQ → too few")
+    v = kc.rbn_verdict(rows, dx)
+    if v:
+        v["dx_cont"] = dx
+    return v
+
+
+def _rbn_tables_html(rows, home, dx, step, base, rel):
+    """The RBN card's table (one row per edition) and its strip (the share of nearby stations heard at the DX continent, per step)."""
+    kept = [r for r in rows if not r["left_out"]]
+    colour = {r["label"]: YEAR_COLOURS[i] if i < len(YEAR_COLOURS) else "#555c68" for i, r in enumerate(kept)}
+    place, home_name = kc.CONTINENTS.get(dx, dx), kc.CONTINENTS.get(home, home)
+    head = (f'<tr><th>{"Year" if step == 60 else "Session"}</th><th>Calling CQ</th><th>Heard in {_html_escape(place)}</th>'
+            f'<th>{_html_escape(place)} skimmers that heard them <span class=dim>· of all hearing US</span></th><th>{_html_escape(home_name)} skimmers</th><th>You · skimmers</th></tr>')
+    body = []
+    for i, r in enumerate(kept):
+        share = r["share"] or 0
+        you = (f'{sum(r["me"].values())} <span class=dim>· {_html_escape(dx)} {r["me"].get(dx, 0)}</span>' if r["me"] else "<span class=dim>—</span>")
+        body.append(f'<tr{" class=now" if i == 0 else ""}><td><span class="sw" style="background:{colour[r["label"]]}"></span>{_html_escape(r["label"])}</td>'
+                    f'<td>{r["stations"]}</td><td>{r["heard"].get(dx, 0)} <span class="bar"><span style="width:{100 * share:.0f}%;background:#5B8CFF"></span></span> {share:.0%}</td>'
+                    f'<td>{r["skimmers"].get(dx, 0)} <span class=dim>of {r["listening"].get(dx, 0)}</span></td><td>{r["skimmers"].get(home, 0)}</td><td>{you}</td></tr>')
+    table = f'<table class="by-yr">{head}{"".join(body)}</table>'
+    n = len(kept[0]["steps"])
+    times = [base + rel[0] + pd.Timedelta(minutes=step * j) for j in range(n)]
+    cols = "".join(f"<th>{t:%H:%M}</th>" if step < 60 else f"<th>{t:%H}Z</th>" for t in times)
+    lines = []
+    for i, r in enumerate(kept):
+        cells = []
+        for c in r["steps"]:
+            k, h = c["stations"], c["heard"].get(dx, 0)
+            s = h / k if k else 0
+            alpha = (0.08 + 0.85 * min(1, s / 0.6)) * (0.45 if k < kc.FEW else 1)
+            text = "·" if not h else f"{h} of {k}" if k < kc.FEW else f"{s:.0%}"
+            cells.append(f'<td title="{h} of {k} heard in {_html_escape(place)} · {c["skimmers"].get(dx, 0)} skimmers there" style="background:rgba(91,140,255,{alpha:.2f})">{text}</td>')
+        lines.append(f'<tr{" class=now" if i == 0 else ""}><th>{_html_escape(r["label"])}</th>{"".join(cells)}</tr>')
+    strip = (f'<p class="sub" style="margin:14px 0 4px">Share of nearby stations heard in {_html_escape(place)}, per {"hour" if step == 60 else f"{step} min"} · '
+             f'&lt; {kc.FEW} calling → count, paler</p><table class="strip"><tr><th></th>{cols}</tr>{"".join(lines)}</table>')
+    return table + strip
 
 
 def _field_section(log, call, contest, chosen, power, standing, weekly):
@@ -2130,14 +2233,11 @@ def log_page():
         with contest_history:
             _contest_history(log, call, contest)
         with contest_years:
-            verdict = _contest_years(log, call, contest, home, radius_km, power, home_cont, standing, digest)
-        if verdict and verdict["word"] != "about the same":
-            band_now = log["band"].value_counts().idxmax()
-            dx_part = f" · {kc.CONTINENTS.get(verdict['dx_cont'], '')} {verdict['dx'][0]} vs {verdict['dx'][1]}" if verdict.get("dx") and verdict.get("dx_cont") else ""
-            extreme = f" · lowest of {verdict['n']}" if verdict["lowest"] else f" · highest of {verdict['n']}" if verdict["highest"] else ""
-            contest_verdict.html(f'<div style="border-left:4px solid #F26B2A;background:rgba(242,107,42,.08);padding:8px 12px;border-radius:6px;font-size:.95rem;margin:2px 0 10px">'
-                                 f'<b>{band_now} was {verdict["word"]}</b> · {kc.CONTINENTS.get(home_cont, home_cont)} receivers {verdict["home"][0]} vs {verdict["home"][1]} '
-                                 f'({_html_escape(verdict["then"])}){dx_part}{extreme} · WSPR near you</div>')
+            verdict, rbn = _contest_years(log, call, contest, home, radius_km, power, home_cont, standing, digest)
+        top = _verdict_lines(log, verdict, rbn, home_cont)
+        if top:
+            contest_verdict.html('<div style="border-left:4px solid #F26B2A;background:rgba(242,107,42,.08);padding:8px 12px;border-radius:6px;font-size:.95rem;'
+                                 f'margin:2px 0 10px;line-height:1.55">{"<br>".join(top)}</div>')
         mine = (standing or {}).get("standing")
         if mine:
             loading.done("contest", f"{lc._ordinal(mine['rank'])} / {mine['entries']:,} · {mine['class']}")

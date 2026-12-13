@@ -144,7 +144,7 @@ def _retry(fn, *args, tries=4):
 def contest_years_lookups(log, list_page, home, radius_km):
     """The contest band and field in other years (log_view._contest_years): the WSPR receiver counts of each earlier session and their 3830 scores."""
     import log_contest as kc
-    from data_sources import load_3830, load_nearby_band
+    from data_sources import load_3830, load_nearby_band, near_us, rbn_band_cq, rbn_from_collector
     plan = kc.band_plan(log, kc.parse_3830_list(list_page))
     if plan is None:
         return {}
@@ -153,7 +153,10 @@ def contest_years_lookups(log, list_page, home, radius_km):
     for e in plan["chosen"]:
         url = f"https://www.3830scores.com/editionscores.php?arg={e['arg']}"
         scores.append(((url,), load_3830(url)))
-    return {"band_years": [(kc.band_key(plan, home, radius_km), counts)], "3830_scores": scores}
+    station = max(lc.log_origin(log)[0].upper().split("/"), key=len)
+    rbn = kc.count_rbn_editions(plan, station, rbn_band_cq, rbn_from_collector, near_us(home, radius_km))
+    return {"band_years": [(kc.band_key(plan, home, radius_km), counts)], "3830_scores": scores,
+            "rbn_years": [(kc.rbn_key(plan, home, radius_km, station), rbn)]}
 
 
 def add_contest_years(key):
@@ -175,7 +178,8 @@ def add_contest_years(key):
         body[name] = kept
     with gzip.open(path, "wt", encoding="utf-8") as f:
         json.dump(body, f)
-    print(f"{key}: {len(new.get('band_years', [[None, []]])[0][1])} band counts, {len(new.get('3830_scores', []))} 3830 pages added", flush=True)
+    print(f"{key}: {len(new.get('band_years', [[None, []]])[0][1])} band counts, {len(new.get('rbn_years', [[None, []]])[0][1])} RBN counts, "
+          f"{len(new.get('3830_scores', []))} 3830 pages added", flush=True)
 
 
 def contest_lookups(log, days, home=None, radius_km=None):
