@@ -150,6 +150,12 @@ def _run_mark(text):
     return True if text == "1" else False if text == "0" else None
 
 
+def _mult_mark(f):
+    """N1MM's APP_N1MM_MULT1-3: True on a contact that was a new multiplier, False on one that was not, None when the log does not say."""
+    marks = [(f.get(k) or "").strip() for k in ("APP_N1MM_MULT1", "APP_N1MM_MULT2", "APP_N1MM_MULT3")]
+    return True if "1" in marks else False if any(m == "0" for m in marks) else None
+
+
 def _mhz(text):
     try:
         return float(text)
@@ -198,7 +204,8 @@ def parse_adif(text):
                      "rst_sent": f.get("RST_SENT", ""), "rst_rcvd": f.get("RST_RCVD", ""),
                      "station": (f.get("STATION_CALLSIGN") or f.get("OPERATOR") or "").upper(), "my_grid": f.get("MY_GRIDSQUARE", ""),
                      "my_lat": adif_coordinate(f.get("MY_LAT", "")), "my_lon": adif_coordinate(f.get("MY_LON", "")), "tx_pwr": _watts(f.get("TX_PWR")),
-                     "contest_id": f.get("CONTEST_ID", "").strip(), "run": _run_mark(f.get("APP_N1MM_ISRUNQSO")), "freq": _mhz(f.get("FREQ"))})
+                     "contest_id": f.get("CONTEST_ID", "").strip(), "run": _run_mark(f.get("APP_N1MM_ISRUNQSO")), "freq": _mhz(f.get("FREQ")),
+                     "mult": _mult_mark(f)})
     if not rows:
         raise ValueError("No contacts with a call, a date, a time and a band were found in that file.")
     log = pd.DataFrame(rows).sort_values("time").reset_index(drop=True)

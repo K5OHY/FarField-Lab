@@ -23,6 +23,7 @@ import log_highlights as hl
 import log_openings as lo
 import log_reach as lreach
 import log_space as lsp
+import log_versus as lv
 import log_story as lstory
 import log_space_html as lsh
 import share_card as sc
@@ -1532,11 +1533,13 @@ def _contest_years(log, call, contest, home, radius_km, power, home_cont, standi
     station = max(str(call or "").upper().split("/"), key=len)
     day_part = f" · {plan['day']:%a}" if len(plan["days"]) > 1 else ""
     st.markdown(f"##### Openings · {band}{day_part} · this contest {'each year' if not weekly else 'each week at this hour'}")
-    counts, areas, others = None, None, []
+    counts, areas, others, names = None, None, [], []
     whole = kc.openings_plan(plan, pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timedelta(minutes=5))      # to 24Z: openings after you stopped show too
     if home_cont == "NA":
         counts = _rbn_counts(whole, home, radius_km, station)
-        areas = _openings_card(kc.rbn_years(counts, "EU"), whole, base, [(a, b) for a, b in on_band if b >= whole["rel"][0] and a <= whole["rel"][1]],
+        years_rows = kc.rbn_years(counts, "EU")
+        names = [r["label"] for r in years_rows if not r["left_out"]]        # the editions on the charts, newest first, as the areas' series follow them
+        areas = _openings_card(years_rows, whole, base, [(a, b) for a, b in on_band if b >= whole["rel"][0] and a <= whole["rel"][1]],
                                home_cont, radius_km)
         if areas is None:
             st.caption(f"Too few RBN spots of CW stations near you calling CQ on {band} in these hours to compare")
@@ -1578,8 +1581,248 @@ def _contest_years(log, call, contest, home, radius_km, power, home_cont, standi
     _field_section(log, call, contest, chosen, power, standing, weekly)
     day_word = day_part.replace(" · ", " ")
     metres = lambda b: float("".join(ch for ch in b if ch.isdigit() or ch == ".") or 0) * (0.01 if b.endswith("cm") else 1)
-    opened = sorted(([(band, areas)] if areas else []) + others, key=lambda x: metres(x[0]))     # 10m, 15m, 20m, 40m
-    return verdict, rbn, ([dict(band=f"{b}{day_word}", areas=a, home=home_cont) for b, a in opened] or None)
+    opened = sorted(([(band, areas, names)] if areas else []) + [(b, a, None) for b, a in others], key=lambda x: metres(x[0]))     # 10m, 15m, 20m, 40m
+    return verdict, rbn, ([dict(band=f"{b}{day_word}", areas=a, home=home_cont, names=n, on=b, day=plan["day"]) for b, a, n in opened] or None)
+
+
+VERSUS_THIS, VERSUS_OTHER = YEAR_COLOURS[0], YEAR_COLOURS[1]       # the newer log orange, the older blue, as on the Openings charts
+
+
+def _other_spots(raw, call, days):
+    """The RBN spots for the other log's days (YYYYMMDD), kept for that file and callsign: (spots, the days RBN has no file for or could not be read).
+    Today comes from the live collector when there is one, as for the log itself."""
+    key = (hashlib.sha1(raw).hexdigest(), call, tuple(days))
+    saved = st.session_state.get("log_other_spots")
+    if saved and saved["key"] == key:
+        return saved["spots"], saved["missing"]
+    frames, missing, failed = [], [], False
+    today = f"{live_rbn.today():%Y%m%d}"
+    with st.spinner(f"Reading RBN's files for {call} on the other log's days…"):
+        for day in days:
+            try:
+                if day == today:
+                    if not live_rbn.available():
+                        missing.append(day)
+                        continue
+                    frames.append(_live_day(day, call)[0])
+                else:
+                    frames.append(download_rbn_day(day, call))
+            except RuntimeError:
+                missing.append(day)
+            except Exception:
+                missing.append(day)
+                failed = True
+    spots = pd.concat(frames, ignore_index=True) if frames else None
+    if not failed:
+        st.session_state["log_other_spots"] = {"key": key, "spots": spots, "missing": missing}
+    return spots, missing
+
+
+def _versus_hours_axis(days):
+    """The x axis of the side-by-side charts: hours from the first compared day's 00Z, written as 15Z (Sat 15Z when more than one day is compared)."""
+    import altair as alt
+    hh = "(datum.value % 24 < 10 ? '0' : '') + (datum.value % 24) + 'Z'"
+    expr = hh if len(days) < 2 else f"{list(days)}[floor(datum.value / 24)] + ' ' + " + hh
+    return alt.Axis(title=None, labelExpr=expr, values=list(range(0, 24 * max(1, len(days)) + 1, 2)), grid=False)
+
+
+def _versus_running(parts, days):
+    """QSOs (and mults, when both logs mark them) through the day, one line per log."""
+    import altair as alt
+    frames = [lv.running(p["log"]).assign(log=p["label"]) for p in parts]
+    data = pd.concat(frames, ignore_index=True)
+    lo, hi = float(np.floor(data["hours"].min())), float(np.ceil(data["hours"].max()))
+    labels = [p["label"] for p in parts]
+    colour = alt.Color("log:N", scale=alt.Scale(domain=labels, range=[p["colour"] for p in parts]), legend=None)
+    x = alt.X("hours:Q", scale=alt.Scale(domain=[lo, hi]), axis=_versus_hours_axis(days))
+    q = alt.Chart(data).mark_line(strokeWidth=2.6, interpolate="step-after").encode(
+        x=x, y=alt.Y("qsos:Q", title="QSOs"), color=colour, tooltip=[alt.Tooltip("log:N", title=""), alt.Tooltip("qsos:Q", title="QSOs")])
+    layers = [q]
+    if "mults" in data and data["mults"].notna().all():
+        m = alt.Chart(data).mark_line(strokeWidth=1.6, strokeDash=[5, 4], interpolate="step-after").encode(
+            x=x, y=alt.Y("mults:Q", title="mults", axis=alt.Axis(orient="right", titleColor="#c084fc")), color=colour,
+            tooltip=[alt.Tooltip("log:N", title=""), alt.Tooltip("mults:Q", title="mults")])
+        layers.append(m)
+    chart = alt.layer(*layers).resolve_scale(y="independent") if len(layers) > 1 else layers[0]
+    return chart.properties(height=230), len(layers) > 1
+
+
+def _versus_hourly(parts, days):
+    """Each hour: the QSOs of each log side by side, and a dot for the skimmers that heard you that hour."""
+    import altair as alt
+    data = pd.concat([lv.hourly(p["log"], p["heard"]).assign(log=p["label"], order=i) for i, p in enumerate(parts)], ignore_index=True)
+    labels = [p["label"] for p in parts]
+    colour = alt.Scale(domain=labels, range=[p["colour"] for p in parts])
+    lo, hi = int(data["hour"].min()), int(data["hour"].max())
+    data["hour_end"] = data["hour"] + 1
+    data["x0"] = data["hour"] + 0.1 + 0.4 * data["order"]
+    data["x1"] = data["x0"] + 0.38
+    data["mid"] = (data["x0"] + data["x1"]) / 2
+    x = alt.X("x0:Q", scale=alt.Scale(domain=[lo, hi + 1]), axis=_versus_hours_axis(days))
+    bars = alt.Chart(data[data["qsos"] > 0]).mark_rect(cornerRadiusTopLeft=2, cornerRadiusTopRight=2).encode(
+        x=x, x2="x1:Q", y=alt.Y("qsos:Q", title="QSOs an hour", scale=alt.Scale(zero=True)), y2=alt.datum(0), color=alt.Color("log:N", scale=colour, legend=None),
+        tooltip=[alt.Tooltip("log:N", title=""), alt.Tooltip("qsos:Q", title="QSOs"), alt.Tooltip("skimmers:Q", title="skimmers")])
+    dots = alt.Chart(data[data["skimmers"] > 0]).mark_point(filled=True, size=70, stroke="#ffffff", strokeWidth=1.2).encode(
+        x=alt.X("mid:Q"), y=alt.Y("skimmers:Q", title="skimmers", axis=alt.Axis(orient="right")),
+        fill=alt.Color("log:N", scale=colour, legend=None),
+        tooltip=[alt.Tooltip("log:N", title=""), alt.Tooltip("skimmers:Q", title="skimmers that heard you")])
+    return alt.layer(bars, dots).resolve_scale(y="independent").properties(height=220)
+
+
+def _versus_table_html(a, b, la, lb, conts):
+    """The two logs' numbers, one row each: (this, other)."""
+    def hm(m):
+        return f"{m // 60} h {m % 60:02d} m"
+
+    def best(s):
+        return " · ".join(str(s["best"][m][0]) for m in lv.BEST_MIN) + (f' <span style="opacity:.6">({s["best"][60][1]:%H:%M}Z)</span>' if s["best"][60][1] is not None else "")
+
+    def breaks(s):
+        return " · ".join(f"{x:%H:%M}–{y:%H:%M}Z ({hm(m)})" for x, y, m in s["gaps"]) or "none"
+
+    def sk(s):
+        if s["skimmers"] is None:
+            return "—"
+        parts = [f"{c} {s['by_cont'][c]}" for c in ("EU", "NA", "AS", "OC", "SA", "AF") if s["by_cont"].get(c)]
+        return f"{s['skimmers']}" + (f' <span style="opacity:.6">· {" · ".join(parts)}</span>' if parts else "")
+
+    def worked(s):
+        return " · ".join(f"{c} {s['worked'][c]}" for c in conts if s["worked"].get(c)) or "—"
+
+    def arrow(x, y):
+        if x is None or y is None or x == y:
+            return ""
+        return ' <b style="color:#4ade80">▲</b>' if x > y else ' <b style="color:#f87171">▼</b>'
+
+    rows = [("QSOs", a["qsos"], b["qsos"], arrow(a["qsos"], b["qsos"]))]
+    if a["mults"] is not None and b["mults"] is not None:
+        rows.append(("Mults · logger marks", a["mults"], b["mults"], arrow(a["mults"], b["mults"])))
+    rows.append(("On the air", f'{hm(a["on_air"])} · {a["first"]:%H:%M}–{a["last"]:%H:%M}Z', f'{hm(b["on_air"])} · {b["first"]:%H:%M}–{b["last"]:%H:%M}Z', ""))
+    if a["per_hour"] and b["per_hour"]:
+        rows.append(("QSOs / h on the air", f'{a["per_hour"]:.0f}', f'{b["per_hour"]:.0f}', arrow(round(a["per_hour"]), round(b["per_hour"]))))
+    if a["run"] is not None and b["run"] is not None:
+        rows.append(("Run", f'{a["run"]:.0%}', f'{b["run"]:.0%}', ""))
+    rows.append(("Best 10 · 30 · 60 min", best(a), best(b), arrow(a["best"][60][0], b["best"][60][0])))
+    rows.append((f"Breaks ≥ {lv.GAP_MIN} min", breaks(a), breaks(b), ""))
+    rows.append(("RBN skimmers", sk(a), sk(b), arrow(a["skimmers"], b["skimmers"])))
+    rows.append(("QSOs by continent", worked(a), worked(b), ""))
+    head = (f'<tr><th></th><th style="color:{VERSUS_THIS}">{_html_escape(la)}</th><th style="color:{VERSUS_OTHER}">{_html_escape(lb)}</th></tr>')
+    body = "".join(f'<tr><td style="opacity:.7;white-space:nowrap">{n}</td><td><b>{x}</b>{ar}</td><td>{y}</td></tr>' for n, x, y, ar in rows)
+    return ('<table style="width:100%;border-collapse:collapse;font-size:.88rem" class="versus">' + head + body + "</table>"
+            "<style>table.versus td,table.versus th{text-align:left;padding:4px 8px;border-bottom:1px solid rgba(128,128,128,.18)}</style>")
+
+
+def _contest_versus(log, contest, heard, opened, home_cont):
+    """This log beside another log of the same contest (another year, or another station's): the numbers, the day, each hour with the skimmers, the
+    signal at the skimmers that heard both, and what each worked. The other log is uploaded here; nothing is kept once the page is cleared."""
+    st.markdown("##### This log vs another year")
+    n = st.session_state.get("log_upload_n", 0)
+    up = st.file_uploader("Another log of this contest (ADIF) · another year, or another station's", key=f"log_other_file_{n}",
+                          help="Your log from another year of this contest, or someone else's log of the same contest. It is set beside this one: the same "
+                               "weekdays, hour by hour. The file is used for this visit only.")
+    if up is not None and st.session_state.get("log_other_id") != up.file_id:
+        st.session_state["log_other"] = (up.name, up.getvalue())
+        st.session_state["log_other_id"] = up.file_id
+    if up is None:                       # taken out of the box: the comparison goes with it
+        st.session_state.pop("log_other", None)
+        st.session_state.pop("log_other_id", None)
+        st.caption("→ side by side: rate, best hours, breaks, skimmers, your signal at the same skimmers, mults and what each worked")
+        return
+    _, raw = st.session_state["log_other"]
+    if len(raw) > MAX_LOG_BYTES:
+        st.error("That file is larger than 5 MB. Export just this contest.")
+        return
+    try:
+        other = lc.parse_adif(raw)
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+    if other[["call", "time"]].reset_index(drop=True).equals(log[["call", "time"]].reset_index(drop=True)):
+        st.warning("That is the same log as the one above. Pick another year's log.")
+        return
+    theirs = kc.contest_name(other)
+    if theirs != contest:
+        st.warning(f"That log says {theirs or 'no contest'}, this one {contest} → compared anyway, but the two are not the same contest")
+    days = lv.shared_days(log, other)
+    if not days:
+        st.warning("No weekday in common (this log: " + ", ".join(lv.weekdays(log)) + " · the other: " + ", ".join(lv.weekdays(other))
+                   + ") → whole logs compared, each from its first day's 00Z")
+        days = lv.weekdays(log)
+        this_part, other_part = log, other
+    else:
+        if len(days) > 1:
+            pick = st.pills("Days", ["Both days" if len(days) == 2 else "All days"] + days, default="Both days" if len(days) == 2 else "All days",
+                            key=f"versus_days_{n}", label_visibility="collapsed")
+            if pick in days:
+                days = [pick]
+        this_part, other_part = lv.on_days(log, days), lv.on_days(other, days)
+        dropped = sorted(set(lv.weekdays(log)) ^ set(lv.weekdays(other)))
+        if dropped:
+            st.caption(f"{', '.join(days)} vs {', '.join(days)} · {', '.join(dropped)} in one log only → left out")
+    other_call = lv.station(other) or lv.station(log)
+    other_days = sorted({f"{t:%Y%m%d}" for t in pd.to_datetime(other_part["time"])})
+    other_spots, missing = _other_spots(raw, other_call, other_days)
+    other_heard = lreach.session_spots(other_part, other_spots) if other_spots is not None and len(other_spots) else None
+    this_heard = lreach.session_spots(this_part, heard) if heard is not None and len(heard) else None
+    newer = pd.to_datetime(this_part["time"]).min() >= pd.to_datetime(other_part["time"]).min()
+    la, lb = lv.label(this_part, other_part), lv.label(other_part, this_part)
+    a, b = lv.summary(this_part, this_heard), lv.summary(other_part, other_heard)
+    parts = [dict(log=this_part, heard=this_heard, label=la, colour=VERSUS_THIS if newer else VERSUS_OTHER),
+             dict(log=other_part, heard=other_heard, label=lb, colour=VERSUS_OTHER if newer else VERSUS_THIS)]
+    if missing:
+        st.caption(f"RBN has no file for the other log's {', '.join(pd.Timestamp(d).strftime('%d %b') for d in missing)} → its skimmers left out")
+    # the top line: the counts, and the part of the world whose openings changed most, from the Openings card when the other log's year is on it
+    peaks = []
+    main = next((o for o in opened or [] if o.get("names")), None)
+    if main and contest in kc.LISTS_3830:
+        try:
+            editions = kc.parse_3830_list(_3830_list(kc.LISTS_3830[contest]))
+            e_this, e_other = kc.find_edition(editions, this_part), kc.find_edition(editions, other_part)
+        except Exception:
+            e_this = e_other = None
+        if e_this and e_other and f"{main['day']:%a}" in days:
+            peaks = lv.area_peaks(main["areas"], main["names"], kc.edition_name(e_this), kc.edition_name(e_other))
+    top = [f'<b>{_html_escape(la)} vs {_html_escape(lb)}</b> · {a["qsos"]} QSOs vs {b["qsos"]}'
+           + (f' · {a["mults"]} mults vs {b["mults"]}' if a["mults"] is not None and b["mults"] is not None else "")
+           + (f' · {a["skimmers"]} skimmers vs {b["skimmers"]}' if a["skimmers"] is not None and b["skimmers"] is not None else "")]
+    moved = sorted((p for p in peaks if p[0] != home_cont and max(p[2], p[3]) >= kc.JUDGE_MIN), key=lambda p: -abs(p[2] - p[3]))
+    if moved and moved[0][2] != moved[0][3]:
+        c, nm, pa, pb, _ = moved[0]
+        top.append(f'{_html_escape(nm)} · RBN near you peak {pa} vs {pb} → your {nm} QSOs {a["worked"].get(c, 0)} vs {b["worked"].get(c, 0)}')
+    st.html('<div style="border-left:4px solid #5B8CFF;background:rgba(91,140,255,.08);padding:8px 12px;border-radius:6px;font-size:.93rem;margin:4px 0 8px;'
+            f'line-height:1.55">{"<br>".join(top)}</div>')
+    conts = [c for c in ("NA", "EU", "AS", "SA", "OC", "AF") if a["worked"].get(c) or b["worked"].get(c)]
+    st.html(_versus_table_html(a, b, la, lb, conts))
+    key = " &nbsp; ".join(f'<span style="color:{p["colour"]}">━</span> {_html_escape(p["label"])}' for p in parts)
+    chart, with_mults = _versus_running(parts, days)
+    st.html(f'<div style="font-size:.85rem;opacity:.85;margin-top:8px">{key} &nbsp;·&nbsp; solid = QSOs'
+            f'{" · dashed = mults (right)" if with_mults else ""}</div>')
+    st.altair_chart(chart, width="stretch")
+    st.html(f'<div style="font-size:.85rem;opacity:.85">{key.replace("━", "■")} &nbsp;·&nbsp; QSOs each hour · '
+            '<span style="opacity:.9">●</span> = skimmers that heard you that hour (right scale)</div>')
+    st.altair_chart(_versus_hourly(parts, days), width="stretch")
+    if peaks:
+        rows = "".join(f'<tr><td>{_html_escape(nm)}</td><td>{pa}</td><td>{pb}</td><td style="color:{OPEN_WORD_COLOURS.get(w, "#9aa3ad")}">{w}</td>'
+                       f'<td>{a["worked"].get(c, 0)} vs {b["worked"].get(c, 0)}</td></tr>' for c, nm, pa, pb, w in peaks)
+        st.html(f'<table class="versus" style="width:100%;border-collapse:collapse;font-size:.86rem;margin-top:6px"><tr><th>Openings · {main["on"]} · {main["day"]:%a}</th>'
+                f'<th style="color:{VERSUS_THIS if newer else VERSUS_OTHER}">peak {_html_escape(la)}</th><th style="color:{VERSUS_OTHER if newer else VERSUS_THIS}">peak {_html_escape(lb)}</th>'
+                '<th>vs other years</th><th>your QSOs there</th></tr>' + rows + "</table>"
+                "<style>table.versus td,table.versus th{text-align:left;padding:4px 8px;border-bottom:1px solid rgba(128,128,128,.18)}</style>")
+        st.caption("peak = most RBN receivers there in one hour hearing CW stations near you calling CQ · from the Openings card above")
+    same = lv.same_skimmers(this_heard, other_heard)
+    if same["n"]:
+        st.markdown(f"**Your signal at the same skimmers** · {same['n']} heard you in both · {same['louder']} louder · {same['same']} ≈ same · "
+                    f"{same['weaker']} weaker in {la} · middle {same['middle']:+.0f} dB")
+        st.caption("each skimmer's best report in each log · band, antenna, power and hours all go into it")
+    diff = lv.worked_diff(this_part, other_part)
+    lines = []
+    for k, title in (("states", "States"), ("provinces", "Provinces"), ("countries", "Countries")):
+        only_a, only_b, both = diff[k]
+        if only_a or only_b:
+            lines.append(f"**{title}** · {len(both)} in both · only {la} ({len(only_a)}): {', '.join(only_a) or '—'} · only {lb} ({len(only_b)}): {', '.join(only_b) or '—'}")
+    if lines:
+        with st.expander("Worked in one log only · states, provinces, countries"):
+            st.markdown("\n\n".join(lines))
 
 
 def _verdict_lines(log, verdict, rbn, home_cont, openings=None):
@@ -2212,6 +2455,7 @@ def log_page():
             contest_chart.caption("The run chart appears once the RBN spots have been read.")
             contest_compare = st.container()
             contest_years = st.container()
+            contest_versus = st.container()
             contest_history = st.container()
     has_overview = bool(refs_p) or bool(refs_s)
     place_head = ("Parks and summits" if refs_p and refs_s else ("Summits" if len(refs_s) > 1 else "Summit") if refs_s else "Parks" if len(refs_p) > 1 else "Park")
@@ -2372,6 +2616,8 @@ def log_page():
             _contest_history(log, call, contest)
         with contest_years:
             verdict, rbn, opened = _contest_years(log, call, contest, home, radius_km, power, home_cont, standing, digest)
+        with contest_versus:
+            _contest_versus(log, contest, heard if len(spots) else None, opened, home_cont)
         top = _verdict_lines(log, verdict, rbn, home_cont, opened)
         if top:
             contest_verdict.html('<div style="border-left:4px solid #F26B2A;background:rgba(242,107,42,.08);padding:8px 12px;border-radius:6px;font-size:.95rem;'
