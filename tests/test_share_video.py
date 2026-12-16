@@ -110,6 +110,20 @@ class VideoData(unittest.TestCase):
         self.assertIn("new VideoEncoder", page)                                  # Save video encodes frame by frame and writes its own MP4,
         self.assertIn('box("moov"', page)                                        # with the length in the header (the YouTube app needs it)
 
+    def test_side_by_side_plays_contacts_and_rbn_under_one_clock_and_one_camera(self):
+        page = sv.video_page(sv.video_data(self.log(), self.spots(), PLACES, SKIMMERS, HOME, "K5OHY"))
+        self.assertIn('<option value="both">Side by side (contacts + RBN)</option>', page)
+        self.assertIn('<button id="picB">Save side-by-side picture</button>', page)
+        self.assertIn("for (const L of LANES) { laneLoad(L); tickLane(dt, cut); laneSave(L); }", page)     # one clock, each map its own paths and counts
+        self.assertIn("plan = makePlan(...P, UNION.ev, UNION.near, UNION.wd)", page)                       # one camera, framed on both maps' stations
+        self.assertIn("for (const L of LANES) { laneLoad(L); pickStops(len, rate, 0.5); laneSave(L); }", page)   # half the stops each: both slow the one day
+        self.assertIn("const labelsOn = () => !BOTH && ", page)                                             # no cards: two maps are enough to read
+        self.assertIn('for (const v of ["rbn", "both"]) $("show")', page)                                   # no RBN, no side by side
+        self.assertIn('$("picB").remove(); $("picR").textContent = "Save map picture"', page)               # My spots: no log to set beside them
+        self.assertIn('BOTH ? "worked-heard"', page)                                                         # the file says what it is
+        self.assertIn("`${ppSeen.size} P2P`", page)                                                          # park to park: the park mark and "P2P"
+        self.assertNotIn("park to park` : \"\")", page)
+
 
 class SpotsVideoData(unittest.TestCase):
     """My spots: the video of the spots alone, with no log."""

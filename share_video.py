@@ -334,7 +334,7 @@ _PAGE = r"""<!DOCTYPE html>
 <div id="stage"><canvas id="out"></canvas><canvas id="guide"></canvas></div>
 <div id="bar">
   <button id="play" class="primary">Play</button>
-  <label id="showL">Show <select id="show"><option value="qso" selected>Contacts (my log)</option><option value="rbn">RBN (who heard me)</option></select></label>
+  <label id="showL">Show <select id="show"><option value="qso" selected>Contacts (my log)</option><option value="rbn">RBN (who heard me)</option><option value="both">Side by side (contacts + RBN)</option></select></label>
   <label>Length <select id="len"><option value="15">15 s</option><option value="20" selected>20 s</option><option value="30">30 s</option><option value="45">45 s</option><option value="60">60 s</option></select></label>
   <label>Shape <select id="shape"><option value="tall" selected>Tall 9:16 (Shorts, Reels)</option><option value="square">Square</option><option value="wide">Wide 16:9</option></select></label>
   <label>Antenna <input id="ant" value="" size="16" placeholder="optional, e.g. EFHW at 30 ft"></label>
@@ -346,6 +346,7 @@ _PAGE = r"""<!DOCTYPE html>
   <button id="save">Save video</button>
   <button id="picQ">Save QSO map picture</button>
   <button id="picR">Save RBN map picture</button>
+  <button id="picB">Save side-by-side picture</button>
   <span id="status"></span>
 </div>
 <script>window.REPLAY = __DATA__;</script>
@@ -388,13 +389,22 @@ function placeMilestone() {
   return best;
 }                           // the day's story: those stations and the farthest. Only they get a count by the dot, and a bold ring
 function timing(len) {
-  const firstDx = new Set(EV.map(e => e.call).filter(c => dist[c] >= DX_KM));
   INTRO = Math.min(2.8, 1.2 + len * 0.04); OUTRO = Math.min(9, 2 + len * 0.11);        // the closing card: 3.7 s in a 15 s video, 8.6 s in a minute
   MOMENT = Math.min(4.2, 1.8 + len * 0.055);                                            // a stop: 2.6 s in a 15 s video, 4.2 s from 45 s
   DX_GROW = Math.min(1.6, MOMENT * 0.4); GROW = len < 30 ? 0.45 : 0.6;
-  const k = Math.max(1, Math.round(0.3 * len / (MOMENT * 0.7)));
+  const rate = LAST / Math.max(4, len * 0.6);
+  // the camera's plan in minutes of the day, scaled so its moves take about the same time on screen however fast the day plays
+  const P = [Math.round(Math.max(12, rate * 1.3)), Math.round(Math.max(15, rate * 1.6)), Math.round(Math.max(25, rate * 3.2))];
+  if (BOTH) {                     // side by side: each map picks its own stops (half as many, as both slow the one day), one camera for both
+    for (const L of LANES) { laneLoad(L); pickStops(len, rate, 0.5); laneSave(L); }
+    laneLoad(LANES[0]); plan = makePlan(...P, UNION.ev, UNION.near, UNION.wd);
+  } else { pickStops(len, rate, 1); plan = makePlan(...P); }
+}
+function pickStops(len, rate, share) {
+  const firstDx = new Set(EV.map(e => e.call).filter(c => dist[c] >= DX_KM));
+  const k = Math.max(1, Math.round(share * 0.3 * len / (MOMENT * 0.7)));
   // farthest first, skipping one that comes too soon after another already picked (the video would have no time between them)
-  const rate = LAST / Math.max(4, len * 0.6), spacing = 1.2 * rate, firstAt = {};
+  const spacing = 1.2 * rate, firstAt = {};
   for (const { m, call } of EV) if (!(call in firstAt)) firstAt[call] = m;
   // Two kinds of stop: a DX station that sets a record (see record()) when it first comes, and a DX station heard on another band ("heard me
   // on 2 bands"). Your farthest DX contact always gets one; then the farthest of all the others, of either kind.
@@ -415,8 +425,6 @@ function timing(len) {
   NEWBAND = new Map(stops.filter(s => s.key).map(s => [s.key, s.n]));
   PLACE = placeMilestone();
   STORY = new Set([...chosen, ...[...NEWBAND.keys()].map(key => key.split("|")[0]), far[0], qfar[0], PLACE && PLACE.call].filter(Boolean));
-  // the camera's plan in minutes of the day, scaled so its moves take about the same time on screen however fast the day plays
-  plan = makePlan(Math.round(Math.max(12, rate * 1.3)), Math.round(Math.max(15, rate * 1.6)), Math.round(Math.max(25, rate * 3.2)));
 }
 const rad = Math.PI / 180;
 const [HLAT, HLNG] = D.home;
@@ -457,6 +465,10 @@ const SKIM_FIRST = Object.values(D.spots.reduce((o, [m, c]) => (base(c) in o ? o
 const QSO_MIN = D.qsos.map(q => q[0]).sort((a, b) => a - b);
 const upTo = (list, m) => { let lo = 0, hi = list.length; while (lo < hi) { const k = (lo + hi) >> 1; if (list[k] <= m) lo = k + 1; else hi = k; } return lo; };   // how many of a sorted list are <= m
 let MODE = "qso", EV = ALL.qso, LAST = 1, BANDS = D.bands, near = [], wholeDay = null;
+// Side by side (BOTH): the contacts and the RBN spots, each on a map of its own, playing the same day under one clock, one title and one
+// camera (so a place is at the same spot on both). Each map's own state (its timeline, paths, counts, stops) is a LANE, swapped in to tick
+// or draw it; PANELS are where the two maps sit; UNION is both timelines together, for the shared camera.
+let BOTH = false, LANES = [], PANELS = [], UNION = null;
 let placeShown = false, endSpot = null, begun = new Set();      // begun: the stations, and station|band, whose first path has started;      // the place milestone's card has come; where the closing card sits (worked out once)
 let BEATS = [], FULL = new Map();           // every spot (or contact) of a DX station, in order; and each one's bands with their counts, the whole day
 // A DX station heard on more than one band: a ring for each band round its dot, the first band innermost, so the bands read at a glance
@@ -515,7 +527,28 @@ const KM = D.units === "km", UNIT = KM ? "km" : "mi", UNIT_LONG = KM ? "km" : "m
 const miles = k => Math.round(KM ? k : k * 0.621371).toLocaleString("en-US");          // a distance in the page's units (miles or km)
 const countryOf = c => NICE[D.countries[c]] || D.countries[c] || "";
 const arc = c => isDx(c) ? gc[c].filter((_, i) => i % 8 === 0 || i === 64) : [gc[c][64]];      // a DX path's whole arc; a nearby one's end
+function laneSave(L) {
+  return Object.assign(L, { MODE, EV, LAST, BANDS, BEATS, FULL, near, wholeDay, chosen, NEWBAND, STORY, PLACE, queued, next, paths, heard, worked, ppSeen,
+                            bandCount, qCount, lastSeen, moment, lastMomentAt, callouts, tally, pulses, bi, contSeen, farBest, waiting, placeShown, endSpot, begun });
+}
+function laneLoad(L) {
+  ({ MODE, EV, LAST, BANDS, BEATS, FULL, near, wholeDay, chosen, NEWBAND, STORY, PLACE, queued, next, paths, heard, worked, ppSeen,
+     bandCount, qCount, lastSeen, moment, lastMomentAt, callouts, tally, pulses, bi, contSeen, farBest, waiting, placeShown, endSpot, begun } = L);
+}
 function setMode(mode) {
+  BOTH = mode === "both";
+  if (BOTH) {
+    LANES = ["qso", "rbn"].map(m => { setOne(m); resetLane(); return laneSave({}); });
+    const last = Math.max(...LANES.map(L => L.LAST)), wd = LANES.map(L => L.wholeDay);
+    for (const L of LANES) L.LAST = last;
+    UNION = { ev: [...LANES[0].EV, ...LANES[1].EV].sort((a, b) => a.m - b.m), near: [...LANES[0].near, ...LANES[1].near],
+              wd: [Math.min(wd[0][0], wd[1][0]), Math.max(wd[0][1], wd[1][1]), Math.min(wd[0][2], wd[1][2]), Math.max(wd[0][3], wd[1][3])] };
+    laneLoad(LANES[0]);
+    plan = makePlan(12, 15, 25, UNION.ev, UNION.near, UNION.wd);
+  } else setOne(mode);
+  if (W) setShape(document.getElementById("shape").value);          // the maps' frames follow the choice
+}
+function setOne(mode) {
   MODE = mode; EV = ALL[mode]; LAST = Math.floor(EV.reduce((a, e) => Math.max(a, e.m, e.end), 0)) + 1;     // to the last spot, so every count is whole at the end
   BANDS = D.bands.filter(b => EV.some(e => e.band === b));
   // a DX station heard again rings its dot and adds to its count; on another band it can have a stop of its own. My spots sends each of its
@@ -547,12 +580,15 @@ function fit(pts) {                                   // the camera that shows t
   return { lat, lng, z };
 }
 const ZMAX = 11, ZTILE = 13;      // the closest the camera comes (about 40 miles across a tall video: a 2m activation fills it) and the finest tiles
-const zMin = () => Math.log2(Math.max(W, H * (W < H ? 0.66 : 1)) / 256) + 0.02;   // never so far out that the world is narrower than the picture (a tall one may show
+const zMin = () => BOTH ? Math.log2(Math.max(...PANELS.map(P => Math.max(P.rect.w, P.rect.h))) / 256) + 0.02     // side by side: never narrower than a map's panel
+                       : Math.log2(Math.max(W, H * (W < H ? 0.66 : 1)) / 256) + 0.02;   // never so far out that the world is narrower than the picture (a tall one may show
                                                                                  // a little past the poles, hidden under the titles and the dark bottom)
 function clampCam(c) {                                                // and never past the top or bottom of the world: in a tall video never inside the
   const s = 256 * 2 ** c.z, y = world(c.lat, c.lng, c.z)[1];          // map's frame (past it the titles and the dark bottom cover it), otherwise never in the picture
-  const [a, b] = SAFE ? [box.h / 2, box.h / 2] : [box.cy, H - box.cy];
-  const yc = s < a + b ? box.cy - (H - s) / 2 : Math.max(a, Math.min(s - b, y));       // a world shorter than that sits in the middle
+  // side by side, square and wide: never past the top or bottom of the world in either map's panel (each panel's centre is its own frame's)
+  const both = BOTH && !SAFE, ab = both ? [Math.max(...PANELS.map(P => P.box.cy - P.rect.y)), Math.max(...PANELS.map(P => P.rect.y + P.rect.h - P.box.cy))] : null;
+  const [a, b] = both ? ab : SAFE ? [box.h / 2, box.h / 2] : [box.cy, H - box.cy];
+  const yc = s < a + b ? (both ? s / 2 : box.cy - (H - s) / 2) : Math.max(a, Math.min(s - b, y));       // a world shorter than that sits in the middle
   return { lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * yc / s))) / rad, lng: c.lng, z: c.z };
 }
 const tiles = new Map();
@@ -637,10 +673,14 @@ let queued = [], next, paths, heard, worked, ppSeen, bandCount, qCount, lastSeen
 let tally, pulses, bi;                  // the DX stations' counts so far (call -> band -> spots), their rings, the next beat
 let contSeen, farBest, waiting;           // the records so far: the continents heard (or worked) on, the farthest; a record's label waiting its turn
 function reset() {
-  seg = 0; jumpAt = null;
+  seg = 0; jumpAt = null; minute = 0; speed = 1;
+  if (BOTH) { for (const L of LANES) { laneLoad(L); resetLane(); laneSave(L); } laneLoad(LANES[0]); }
+  else resetLane();
+}
+function resetLane() {
   next = 0; paths = new Map(); heard = new Map(); worked = new Map(); ppSeen = new Set(); qCount = 0;
   bandCount = Object.fromEntries(BANDS.map(b => [b, 0])); lastSeen = {};
-  moment = null; queued = []; lastMomentAt = -99; callouts = []; minute = 0; speed = 1;
+  moment = null; queued = []; lastMomentAt = -99; callouts = [];
   contSeen = new Set(); farBest = 0; waiting = [];
   tally = new Map(); pulses = new Map(); bi = 0; placeShown = false; endSpot = null; begun = new Set();
 }
@@ -653,7 +693,7 @@ function record(c) {
   farBest = Math.max(farBest, d);
   return why;
 }
-const labelsOn = () => document.getElementById("labels").checked;
+const labelsOn = () => !BOTH && document.getElementById("labels").checked;      // side by side has no cards: two maps are enough to read
 const detail = () => document.getElementById("detail").value;     // clean, std or full: how much the map marks the DX stations heard again
 function recordsOf(events) {             // the stations of a whole play that set a record, worked out before it plays (for the slow-downs)
   const was = [contSeen, farBest], out = new Set(), seen = new Set();
@@ -680,8 +720,31 @@ function setShape(name) {
   const sh = (tall ? 196 : 158) * U, sw = tall ? SAFE.r - SAFE.l : Math.min(W - 100 * U, 980 * U);
   STRIP = { x: tall ? SAFE.l : (W - sw) / 2, y: box.cy + box.h / 2 - sh, w: sw, h: sh - 8 * U, k: tall ? 1 : 0.8 };
   if (labelsOn()) { box.h -= sh + 6 * U; box.cy -= (sh + 6 * U) / 2; }
+  if (BOTH) layoutPanels(name);
   document.getElementById("guideOn").disabled = !tall;
   cam = clampCam(planAt(0)); fitFrame();
+}
+// Side by side: the title across the top, then the two maps. Tall and square: contacts above, RBN below (a map of the world is wider than
+// tall); wide: contacts on the left, RBN on the right. Each map's frame (box: what the camera fits) leaves room for the map's name at its
+// top (head) and its bands at its foot. In a tall video the maps fill the whole picture, the top one under the title and the lower one into
+// the apps' caption area, but what matters (names, bands, the framed map) stays between the apps' top bar and their captions.
+const HDR = { tall: 400, square: 176, wide: 176 };
+function layoutPanels(name) {
+  const top = HDR[name] * U, gap = 8 * U;
+  if (name === "tall") {
+    const h = (SAFE.b - top - gap) / 2, mid = top + h;
+    const rects = [{ x: 0, y: 0, w: W, h: mid }, { x: 0, y: mid + gap, w: W, h: H - mid - gap }], heads = [top, mid + gap], feet = [mid, SAFE.b];
+    const [l, r, tp, b] = [50 * U, W - SAFE.r, 62 * U, 58 * U];
+    PANELS = rects.map((R, i) => ({ rect: R, head: heads[i], foot: feet[i],
+                                    box: { cx: l + (SAFE.r - l) / 2, cy: heads[i] + tp + (h - tp - b) / 2, w: SAFE.r - l, h: h - tp - b } }));
+  } else {
+    const rects = name === "wide" ? [0, 1].map(i => ({ x: i * (W + gap) / 2, y: top, w: (W - gap) / 2, h: H - top }))
+                : [0, 1].map(i => { const h = (H - top - gap) / 2; return { x: 0, y: top + i * (h + gap), w: W, h }; });
+    const [l, r, tp, b] = [40 * U, 40 * U, (name === "wide" ? 92 : 66) * U, (name === "wide" ? 70 : 60) * U];
+    PANELS = rects.map(R => ({ rect: R, head: R.y, foot: R.y + R.h,
+                               box: { cx: R.x + l + (R.w - l - r) / 2, cy: R.y + tp + (R.h - tp - b) / 2, w: R.w - l - r, h: R.h - tp - b } }));
+  }
+  box = PANELS[0].box;
 }
 // The page sets its own height (the app's frame follows it): the whole video fits in the browser window, with the buttons beside it when
 // the frame is wide enough for that, or under it on a phone, where the video takes the width and the buttons follow.
@@ -738,22 +801,30 @@ function startMoment(p) {             // a stop: the day slows, and its card com
   callouts.push({ path: p, at: clock, life: Math.max(3, Math.min(3.4, MOMENT * 0.8)), big: true, t: bandsAt(p.call, p.first) });      // at least 3 s to read, however short the video
 }
 function tick(dt) {
+  if (!BOTH) { tickLane(dt, tickClock(dt, moment && clock - moment.at < MOMENT - 0.9, !!moment)); return; }
+  const cut = tickClock(dt, LANES.some(L => L.moment && clock - L.moment.at < MOMENT - 0.9), LANES.some(L => L.moment));     // a stop on either map slows the one day
+  for (const L of LANES) { laneLoad(L); tickLane(dt, cut); laneSave(L); }
+  laneLoad(LANES[0]);
+}
+function tickClock(dt, slow, held) {      // the day's clock, shared by both maps side by side; true at a cut to the next stretch
   clock += dt;
   if (phase === "intro" && clock >= INTRO) phase = "play";
-  const want = moment && clock - moment.at < MOMENT - 0.9 ? SLOW : 1;
-  speed += (want - speed) * Math.min(1, dt * 5);
+  speed += ((slow ? SLOW : 1) - speed) * Math.min(1, dt * 5);
+  let cut = false;
   if (phase === "play") {
     minute = Math.min(LAST, minute + dt * speed * LAST / len);
-    if (minute >= LAST && !moment) { phase = "outro"; phaseT = clock; }
+    if (minute >= LAST && !held) { phase = "outro"; phaseT = clock; }
     const now = segAt(minute);
-    if (now > seg) {              // the next stretch (the next day): the last one's paths go, and a card says the new date and time
-      for (const p of paths.values()) { p.last = -1e9; p.until = -1e9; }
-      callouts = []; moment = null; queued = []; waiting = [];          // and its labels: the date card has the strip under the map
-      seg = now; jumpAt = clock;
-    }
+    if (now > seg) { seg = now; jumpAt = clock; cut = true; }       // the next stretch (the next day): a card says the new date and time
   }
   if (phase === "outro" && clock - phaseT > OUTRO && playing) finish();
-
+  return cut;
+}
+function tickLane(dt, cut) {
+  if (cut) {                      // the last stretch's paths go, and its labels: the date card has the strip under the map
+    for (const p of paths.values()) { p.last = -1e9; p.until = -1e9; }
+    callouts = []; moment = null; queued = []; waiting = [];
+  }
   while (phase !== "intro" && next < EV.length && EV[next].m <= minute) {
     const { m, call, band, snr, q, p2p, end } = EV[next++], key = call + "|" + band, dx = isDx(call);
     if (!HITS) { bandCount[band]++; qCount++; }                                         // contacts (or spots) so far, on each band and in all
@@ -815,9 +886,9 @@ function bounds(pts) {
   for (const [la, lo] of pts) { const [x, y] = world(la, lo, 0); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
   return [x0, x1, y0, y1];
 }
-function makePlan(AHEAD, STAY, SMOOTH) {
-  const n = Math.ceil(LAST) + 1, base = bounds([D.home, ...near]), need = Array.from({ length: n }, () => base.slice());
-  for (const { m, call } of EV) {
+function makePlan(AHEAD, STAY, SMOOTH, ev = EV, nr = near, wd = wholeDay) {
+  const n = Math.ceil(LAST) + 1, base = bounds([D.home, ...nr]), need = Array.from({ length: n }, () => base.slice());
+  for (const { m, call } of ev) {
     if (!isDx(call)) continue;
     const b = bounds(gc[call].filter((_, i) => i % 8 === 0 || i === 64));          // the whole arc, not just its end
     for (let k = Math.max(0, Math.floor(m - AHEAD)); k <= Math.min(n - 1, Math.ceil(m + STAY)); k++) {
@@ -825,7 +896,7 @@ function makePlan(AHEAD, STAY, SMOOTH) {
     }
   }
   for (let k = Math.max(0, n - 1 - AHEAD); k < n; k++) {                // the end of the day already holds the ending's whole-day map,
-    const f = need[k], g = wholeDay;                                    // so the camera settles there instead of zooming in and back out
+    const f = need[k], g = wd;                                          // so the camera settles there instead of zooming in and back out
     f[0] = Math.min(f[0], g[0]); f[1] = Math.max(f[1], g[1]); f[2] = Math.min(f[2], g[2]); f[3] = Math.max(f[3], g[3]);
   }
   const wide = need.map((_, k) => {            // the widest each edge needs within SMOOTH minutes
@@ -852,7 +923,7 @@ function frameOf(b, bx = box) {           // the camera that shows these bounds 
   return { lng: X / s * 360 - 180, lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * Y / s))) / rad, z };
 }
 function endBox() {                       // the ending's whole-day map: in a tall video it sits above the closing card
-  if (!SAFE) return box;
+  if (!SAFE || BOTH) return box;
   const top = 500 * U, bottom = cardTall().top - 20 * U;
   return { cx: box.cx, cy: (top + bottom) / 2, w: box.w, h: bottom - top };
 }
@@ -869,7 +940,7 @@ function blend(a, b, t) { return { lat: a.lat + (b.lat - a.lat) * t, lng: a.lng 
 function camera() {
   let c = planAt(minute);
   if (phase === "intro") c = blend({ lat: 20, lng: HLNG, z: zMin() }, planAt(0), smooth(clock / INTRO));        // from the whole world down to the day
-  else if (phase === "outro" || phase === "done") c = blend(planAt(LAST), frameOf(wholeDay, endBox()), smooth((clock - phaseT) / 2.8));   // out to the whole day
+  else if (phase === "outro" || phase === "done") c = blend(planAt(LAST), frameOf(BOTH ? UNION.wd : wholeDay, endBox()), smooth((clock - phaseT) / 2.8));   // out to the whole day
   cam = clampCam(c);
 }
 
@@ -1217,11 +1288,11 @@ function drawCards() {
     text(placeLine() || D.grid, W / 2, y + 72 * U, 46, "#ffd23c", 700, "center", a);
     text(DAY, W / 2, y + 126 * U, 34, "#dbe4ff", 600, "center", a);
     if (ant) text(ant, W / 2, y + 176 * U, 34, "#ffffff", 600, "center", a);
-    text(MODE === "qso" ? "Who I worked, from my log" : ONLY ? `Where ${D.call} was heard${WSPR ? " on WSPR" : ", on the Reverse Beacon Network"}`
+    text(BOTH ? "Who I worked · who heard me on the Reverse Beacon Network" : MODE === "qso" ? "Who I worked, from my log" : ONLY ? `Where ${D.call} was heard${WSPR ? " on WSPR" : ", on the Reverse Beacon Network"}`
          : WSPR ? "Who heard my WSPR" : "Who heard my CW, on the Reverse Beacon Network",
          W / 2, y + 236 * U, 26, "#b8c4e4", 500, "center", a);
   }
-  if ((phase === "outro" || phase === "done") && clock - phaseT > 1.0) {          // the closing card, once the day's map has drawn
+  if (!BOTH && (phase === "outro" || phase === "done") && clock - phaseT > 1.0) {          // the closing card, once the day's map has drawn
     const tall = W < H, a = Math.min(1, (clock - phaseT - 1.0) / 0.7), t = tall ? cardTall() : null;      // tall: above the band buttons
     const k = tall ? t.k : 0.72, cw = tall ? t.w : (W > H ? 660 : 500) * U, ch = tall ? t.h : 268 * U;
     if (!tall && !endSpot) endSpot = endCorner(cw, ch);
@@ -1323,8 +1394,13 @@ function playFor(total) {
   for (let i = 0; i < 8; i++) { const got = dryRun(play); if (Math.abs(total - got) < err) { err = Math.abs(total - got); best = play; } if (err < 0.1) break; play = Math.max(4, play + (total - got) * (i < 4 ? 1 : 0.5)); }
   return best;
 }
-function lock(on) { for (const id of ["save", "shape", "len", "show", "picQ", "picR", "slow", "labels", "detail"]) if ($(id)) $(id).disabled = on; $("play").textContent = on ? "Restart" : "Play"; }
-const fileName = ext => `${D.file}-${D.start.slice(0, 10)}-${MODE === "qso" ? "contacts" : KIND}-replay-${$("shape").value}.${ext}`;
+function lock(on) {
+  for (const id of ["save", "shape", "len", "show", "picQ", "picR", "picB", "slow", "labels", "detail"]) if ($(id)) $(id).disabled = on;
+  $("labels").disabled = on || BOTH;
+  $("play").textContent = on ? "Restart" : "Play";
+}
+const what = () => BOTH ? "worked-heard" : MODE === "qso" ? "contacts" : KIND;
+const fileName = ext => `${D.file}-${D.start.slice(0, 10)}-${what()}-replay-${$("shape").value}.${ext}`;
 function hand(blob, name) {                 // the finished file, to the visitor's downloads
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
   status.innerHTML = `Saved <a href="${a.href}" download="${name}">${name}</a> (${(blob.size / 1e6).toFixed(1)} MB).`;
@@ -1360,7 +1436,11 @@ function tilesIn(ms) {                      // waits (at most ms) for the tiles 
 }
 async function fetchTiles() {               // asks for every map tile the video will show, all at once, and waits for them (at most 20 s)
   reset(); clock = 0; phase = "intro"; playing = true; const want = new Set(); let f = 0;
-  while (playing && f < 20000) { tick(1 / FPS); if (f++ % 3 === 0) { camera(); drawTiles(); loading.forEach(t => want.add(t)); } }
+  while (playing && f < 20000) {
+    tick(1 / FPS);
+    if (f++ % 3 === 0) { camera(); for (const P of BOTH ? PANELS : [null]) { if (P) box = P.box; drawTiles(); loading.forEach(t => want.add(t)); } }
+  }
+  if (BOTH) box = PANELS[0].box;
   const wait = [...want].filter(t => !t.complete);
   if (!wait.length) return;
   status.textContent = "Loading the map…";
@@ -1451,21 +1531,122 @@ $("save").onclick = () => makeVideo();
 $("shape").onchange = e => { setShape(e.target.value); if (phase === "done" && !playing) showWholeDay(); };
 $("detail").onchange = () => { if (phase === "done" && !playing) showWholeDay(); };
 $("labels").onchange = () => { setShape($("shape").value); if (phase === "done" && !playing) showWholeDay(); };     // the cards' strip comes or goes
-$("show").onchange = e => { setMode(e.target.value); reset(); clock = 0; phase = "idle"; cam = clampCam(planAt(0)); status.textContent = ""; };
+$("show").onchange = e => { setMode(e.target.value); reset(); clock = 0; phase = "idle"; cam = clampCam(planAt(0)); status.textContent = ""; lock(false); };
 
 // ---- the pictures: the finished map of the whole day, with the titles and the card, saved as an image without playing the video ----
 function showWholeDay() {
-  reset(); tally = tallyOf(BEATS); bi = BEATS.length; minute = LAST; qCount = EV.length; clock = 100; phaseT = 0; phase = "done";
+  reset(); minute = LAST; clock = 100; phaseT = 0; phase = "done";
+  if (BOTH) { for (const L of LANES) { laneLoad(L); wholeDayLane(); laneSave(L); } laneLoad(LANES[0]); }
+  else wholeDayLane();
+}
+function wholeDayLane() {
+  tally = tallyOf(BEATS); bi = BEATS.length; qCount = EV.length;
   for (const e of EV) { if (!HITS) bandCount[e.band]++; lastSeen[e.band] = LAST; if (e.p2p) ppSeen.add(e.call + "|" + e.band); (e.q ? worked : heard).set(e.call, e.band); }
   if (HITS) countHits();
 }
 function drawNow() {
+  if (BOTH) return drawBoth();
   camera(); ctx.fillStyle = "#1c1f26"; ctx.fillRect(0, 0, W, H);
   drawTiles(); night(); drawSpots(); drawTitles(); drawCards();          // (the tiles were brightened once, as they arrived: see bake)
 }
+// ---- side by side ----
+const SIDE = { qso: { name: "WORKED · my log", col: "#4fd1ff" }, rbn: { name: "HEARD · RBN", col: "#ff7ac8" } };
+function drawBoth() {
+  box = PANELS[0].box; camera();
+  ctx.fillStyle = "#05070d"; ctx.fillRect(0, 0, W, H);
+  const want = [];
+  PANELS.forEach((P, i) => {
+    laneLoad(LANES[i]); box = P.box; const R = P.rect;
+    ctx.save(); ctx.beginPath(); ctx.rect(R.x, R.y, R.w, R.h); ctx.clip();
+    ctx.fillStyle = "#1c1f26"; ctx.fillRect(R.x, R.y, R.w, R.h);
+    drawTiles(); want.push(...loading); night(); drawSpots(); panelMarks(P);
+    ctx.restore();
+  });
+  laneLoad(LANES[0]); box = PANELS[0].box; loading = want;
+  ctx.fillStyle = "rgba(60,72,110,.9)";                                  // the seam between the maps
+  const [a, b] = PANELS.map(P => P.rect);
+  if (a.x === b.x) ctx.fillRect(0, a.y + a.h, W, b.y - a.y - a.h); else ctx.fillRect(a.x + a.w, a.y, b.x - a.x - a.w, a.h);
+  if (W < H) {                             // tall: the title sits on the top map, over a dark fade
+    const top = HDR.tall * U, g = ctx.createLinearGradient(0, 0, 0, top + 40 * U);
+    g.addColorStop(0, "rgba(5,7,13,.9)"); g.addColorStop(0.8, "rgba(5,7,13,.75)"); g.addColorStop(1, "rgba(5,7,13,0)");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, top + 40 * U);
+    const f = ctx.createLinearGradient(0, SAFE.b, 0, SAFE.b + 160 * U);       // and the apps' caption area under a dark fade, as in a single map
+    f.addColorStop(0, "rgba(5,7,13,.55)"); f.addColorStop(1, "rgba(5,7,13,.85)");
+    ctx.fillStyle = f; ctx.fillRect(0, SAFE.b, W, H - SAFE.b);
+  }
+  headerBoth(); drawCards();
+}
+function headerBoth() {                    // the one title over both maps: who, where, when, and the clock
+  const tall = W < H, m = (tall ? 66 : 46) * U, T = tall ? 190 * U : 0, ant = document.getElementById("ant").value.trim();
+  const titleA = phase === "intro" ? Math.max(0, (clock - INTRO + 0.5) / 0.5) : 1, ref = placeLine();
+  text(D.call, m, T + m + 50 * U, 64, "#ffffff", 800, "left", titleA);
+  text(ref ? `${ref} · ${D.grid}` : D.grid, m, T + m + 90 * U, 28, "#ffd23c", 700, "left", titleA);
+  const day = [SEGS.length > 1 || manyDays() ? dayAt(minute) : DAY, MODES, ant].filter(Boolean).join(" · ");
+  text(day, m, T + m + 124 * U, 22, "#b8c4e4", 500, "left", titleA);
+  const credit = "FarField Lab · map tiles © Esri";
+  const fade = (phase === "outro" || phase === "done" ? Math.max(0, 1 - (clock - phaseT - 0.4) / 0.6) : 1) * titleA, cx = tall ? SAFE.r : W - m;
+  if (speed < 0.6) text("SLOWED DOWN", cx, T + m - 6 * U, 18, "#ffd23c", 800, "right", fade * (1 - speed));
+  text(`${hhmm(minute)}`, cx, T + m + 50 * U, 64, "#ffffff", 800, "right", fade);
+  text("UTC", cx, T + m + 80 * U, 20, "#b8c4e4", 700, "right", fade);
+  const bw = 220 * U, by = T + m + 94 * U;
+  ctx.globalAlpha = fade; ctx.fillStyle = "rgba(255,255,255,.2)"; ctx.fillRect(cx - bw, by, bw, 5 * U);
+  ctx.fillStyle = "#ffd23c"; ctx.fillRect(cx - bw, by, bw * minute / LAST, 5 * U); ctx.globalAlpha = 1;
+  text(credit, cx, T + m + 124 * U, tall ? 18 : 16, "#9aa4bf", 600, "right", 0.8 * titleA);
+}
+function panelMarks(P) {                   // a map's name and count at its top left, its bands at its foot (the lane drawn is loaded)
+  const R = P.rect;
+  const s = SIDE[MODE], tall = W < H, titleA = phase === "intro" ? Math.max(0, (clock - INTRO + 0.5) / 0.5) : 1;
+  const ending = (phase === "outro" || phase === "done") && clock - phaseT > 1.0, endA = ending ? Math.min(1, (clock - phaseT - 1.0) / 0.7) : 0;
+  const count = MODE === "qso" ? `${qCount} QSOs`
+                               : `${upTo(SKIM_FIRST, minute)} skimmers · ${qCount.toLocaleString("en-US")} spots`;
+  const lines = [];                        // at the end, the totals and the farthest, in place of the closing card
+  if (ending && MODE === "qso") {
+    lines.push([ENDING.states ? `${ENDING.states} states and provinces` : "", `${ENDING.countries} countr${ENDING.countries === 1 ? "y" : "ies"}`].filter(Boolean).join(" · "));
+    if (qfar[0]) lines.push(`Farthest: ${name(qfar[0])}, ${countryOf(qfar[0])} · ${ENDING.qfarAbout}${miles(qfar[1])} ${UNIT}`);
+  } else if (ending) {
+    lines.push(`${BANDS.length} band${BANDS.length === 1 ? "" : "s"}`);
+    if (far[0]) lines.push(`Farthest: ${far[0]}, ${countryOf(far[0])} · ${miles(far[1])} ${UNIT}`);
+  }
+  const x = R.x + (tall ? 30 : 22) * U, y = P.head + 14 * U, hs = 22, cs = 34, ls = 22;
+  ctx.font = `800 ${hs * U}px ${FONT}`; let w = ctx.measureText(s.name).width;
+  // park to park: the green park mark and "7 P2P", as on the website, after the QSOs
+  const pp = MODE === "qso" && ppSeen.size ? `${ppSeen.size} P2P` : "";
+  ctx.font = `800 ${cs * U}px ${FONT}`; const cw = ctx.measureText(count).width, dot = ctx.measureText(" · ").width;
+  w = Math.max(w, cw + (pp ? dot + 38 * U + ctx.measureText(pp).width : 0));
+  ctx.font = `700 ${ls * U}px ${FONT}`; for (const l of lines) w = Math.max(w, ctx.measureText(l).width);
+  const h = (hs + cs + 22 + lines.length * (ls + 10) * endA) * U, bw = w + 34 * U;
+  ctx.globalAlpha = 0.9 * titleA; ctx.fillStyle = "rgba(6,9,20,.9)"; ctx.strokeStyle = s.col; ctx.lineWidth = 3 * U;
+  ctx.beginPath(); ctx.roundRect(x, y, bw, h, 14 * U); ctx.fill(); ctx.stroke(); ctx.globalAlpha = 1;
+  text(s.name, x + 17 * U, y + (hs + 6) * U, hs, s.col, 800, "left", titleA);
+  text(count, x + 17 * U, y + (hs + cs + 6) * U, cs, "#ffffff", 800, "left", titleA);
+  if (pp) {
+    const px = x + 17 * U + cw, py = y + (hs + cs + 6) * U;
+    text("·", px + dot / 2, py, cs, "#ffffff", 800, "center", titleA);
+    parkMark(px + dot + 11 * U, py - 11 * U, 5 * U, titleA);
+    text(pp, px + dot + 38 * U, py, cs, PARK, 800, "left", titleA);
+  }
+  lines.forEach((l, i) => text(l, x + 17 * U, y + (hs + cs + 12 + (i + 1) * (ls + 10)) * U, ls, i === lines.length - 1 && l.startsWith("Farthest") ? "#ffd23c" : "#dbe4ff", 700, "left", endA));
+  // the bands, one row at the foot, over a dark fade
+  const g = ctx.createLinearGradient(0, P.foot - 90 * U, 0, P.foot);
+  g.addColorStop(0, "rgba(5,7,13,0)"); g.addColorStop(1, "rgba(5,7,13,.85)"); ctx.fillStyle = g; ctx.fillRect(R.x, P.foot - 90 * U, R.w, 90 * U);
+  const chips = BANDS.map(b => ({ b, label: `${b}  ${bandCount[b].toLocaleString("en-US")}`, active: !ending && b in lastSeen && minute - lastSeen[b] < 6 }));
+  ctx.font = `700 ${22 * U}px ${FONT}`;
+  const room = (tall ? SAFE.r - R.x - 40 * U : R.w - 40 * U), raw = chips.map(c => ctx.measureText(c.label).width + 44 * U);
+  const k = Math.min(1, room / Math.max(1, raw.reduce((a, v) => a + v + 10 * U, -10 * U))), ws = raw.map(v => v * k), gap = 10 * U * k;
+  let cx = (tall ? R.x + 30 * U : R.x + (R.w - ws.reduce((a, v) => a + v + gap, -gap)) / 2), yy = P.foot - 16 * U;
+  chips.forEach((c, i) => {
+    const col = D.colors[c.b], u = U * k;
+    ctx.globalAlpha = (c.active || ending ? 1 : 0.55) * titleA;
+    ctx.fillStyle = "rgba(6,10,24,.85)"; ctx.strokeStyle = c.active ? col : "rgba(255,255,255,.22)"; ctx.lineWidth = 2.2 * u;
+    ctx.beginPath(); ctx.roundRect(cx, yy - 36 * u, ws[i], 40 * u, 20 * u); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx + 19 * u, yy - 16 * u, 7 * u, 0, 7); ctx.fillStyle = col; ctx.fill();
+    ctx.font = `700 ${22 * u}px ${FONT}`; ctx.fillStyle = "#fff"; ctx.textAlign = "left"; ctx.fillText(c.label, cx + 33 * u, yy - 8 * u);
+    ctx.globalAlpha = 1; cx += ws[i] + gap;
+  });
+}
 async function savePicture(mode) {
   lock(true); status.textContent = "Making the picture…";
-  const was = MODE;
+  const was = BOTH ? "both" : MODE;
   setMode(mode); showWholeDay();
   for (let i = 0; i < 40; i++) {           // wait for the map tiles it needs (at most about 6 seconds)
     drawNow(); await new Promise(r => setTimeout(r, 150));
@@ -1473,15 +1654,16 @@ async function savePicture(mode) {
   }
   drawNow();
   const blob = await new Promise(r => out.toBlob(r, "image/png"));
-  const name = `${D.file}-${D.start.slice(0, 10)}-${mode === "qso" ? "qso" : KIND}-map-${$("shape").value}.png`;
+  const name = `${D.file}-${D.start.slice(0, 10)}-${mode === "both" ? "worked-heard" : mode === "qso" ? "qso" : KIND}-map-${$("shape").value}.png`;
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
   status.innerHTML = `Saved <a href="${a.href}" download="${name}">${name}</a> (${(blob.size / 1e6).toFixed(1)} MB).`;
   if (was !== mode && $("show")) { $("show").value = mode; }           // leave the picture's map on screen, with Show set to match
   lock(false); $("play").textContent = "Play";
 }
-if (ONLY) { $("showL").remove(); $("picQ").remove(); $("picR").textContent = "Save map picture"; }     // My spots: the spots alone
+if (ONLY) { $("showL").remove(); $("picQ").remove(); $("picB").remove(); $("picR").textContent = "Save map picture"; }     // My spots: the spots alone
 else { $("whereL").remove(); $("picQ").onclick = () => savePicture("qso"); }
-if (!HAS_RBN) { $("show").querySelector('option[value="rbn"]').remove(); $("picR").remove(); }
+if (!HAS_RBN) { for (const v of ["rbn", "both"]) $("show").querySelector(`option[value="${v}"]`).remove(); $("picR").remove(); $("picB").remove(); }
+if (HAS_RBN && !ONLY) $("picB").onclick = () => savePicture("both");
 if (HAS_RBN) $("picR").onclick = () => savePicture("rbn");
 for (const id of ["ant", "where"]) if ($(id)) $(id).oninput = () => { if (!playing) drawNow(); };
 
