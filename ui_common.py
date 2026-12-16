@@ -223,11 +223,10 @@ GUIDES = {
                "What you worked: DXCC entities, continents, US states, provinces and CQ zones, and session highlights: when each other continent first answered, the farthest contact on each band, and a note when stations were worked again on the same band.",
                "A session chart with a lane for each band, your sending speed as the skimmers measured it, and two maps side by side: the stations you worked, and the skimmers that spotted you.",
                "For a POTA or SOTA log, how your activation compares with the others listed for that park or summit, and a picture to share in the shape your site wants.",
-               "How you used the openings, one destination at a time: where nearby WSPR showed a path, your logged activity above a lane for each band, and who you worked there, with the time of each path set against the time of each contact.",
-               "The signal comparison: how far the skimmers' reports sat above or below what the WSPR stations near you would give at your power, with the stations behind it."],
+               "How you used the openings, one destination at a time: where nearby WSPR showed a path, your logged activity above a lane for each band, and who you worked there, with the time of each path set against the time of each contact."],
         limits="A log holds only what you wrote down, so it says when you logged contacts, not when you were listening or calling. WSPR shows reported paths, "
                "not what you could have worked. A band with no reports can just mean nobody was listening. The skimmer comparison uses your "
-               "CW contacts. The signal comparison rests on a reference correction that is experimental, and it says nothing about your antenna. The log is used "
+               "CW contacts. The log is used "
                "for this visit only; your callsign is sent to public services (RBN, WSPR and callsign lookups) to get the data."),
 }
 
