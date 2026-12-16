@@ -58,6 +58,7 @@ CSS = """<style>
 .lc-legend i.dia{width:9px;height:9px;border-radius:0;transform:rotate(45deg);margin-right:7px;background:currentColor}
 .lc-bh,.lc-brow{display:grid;grid-template-columns:44px minmax(110px,.8fr) 78px minmax(260px,2.4fr);gap:16px;align-items:center}
 .lc-bh{font-size:11.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;opacity:.65;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.lc-bh.ns,.lc-brow.ns{grid-template-columns:44px minmax(110px,2.4fr) 78px}
 .lc-brow{padding:10px 0;border-bottom:1px solid var(--line)}.lc-brow:last-child{border-bottom:0}
 .lc-bname{font-size:18px;font-weight:750}
 .lc-cont{display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:4px 7px}
@@ -210,7 +211,8 @@ CSS = """<style>
 @media (max-width:820px){.lc-rh{display:none}.lc-rr{grid-template-columns:1fr 1fr}.lc-rr .rn{grid-column:1/-1}.lc-rr [data-l]:before{content:attr(data-l) ": ";opacity:.6}
 .lc-sum .row{grid-template-columns:repeat(2,minmax(0,1fr))}.lc-two{grid-template-columns:1fr}
 .lc-bh{display:none}.lc-brow{grid-template-columns:48px 1fr;grid-template-areas:"n c" "n s";gap:6px 12px}
-.lc-bname{grid-area:n}.lc-cont{grid-area:c}.lc-sk{display:none}.lc-str{grid-area:s}}
+.lc-bname{grid-area:n}.lc-cont{grid-area:c}.lc-sk{display:none}.lc-str{grid-area:s}
+.lc-brow.ns{grid-template-columns:48px 1fr}.lc-brow.ns .lc-sk{display:flex;flex-direction:row;align-items:baseline;gap:6px;grid-area:s}}
 </style>"""
 
 
@@ -1190,8 +1192,8 @@ def signal_method_html(power_w, mode, offset_db, example=None, thresholds=None):
             'measurement of your antenna.</li></ul>' + signal_math_html(power_w, mode, offset_db, example, thresholds) + '</div></div>')
 
 
-def band_table_html(bands, min_contacts=3):
-    """One row per band: contacts, skimmers, and strength against the nearby WSPR reference. A band with fewer than `min_contacts` contacts is left
+def band_table_html(bands, min_contacts=3, strength=True):
+    """One row per band: contacts, skimmers, and (with `strength`) strength against the nearby WSPR reference. A band with fewer than `min_contacts` contacts is left
     out of the rows and named underneath, because one contact says nothing."""
     few = bands[bands["contacts"] < min_contacts]
     bands = bands[bands["contacts"] >= min_contacts]
@@ -1200,7 +1202,7 @@ def band_table_html(bands, min_contacts=3):
     for r in bands.itertuples():
         zero = 15 / 35 * 100
         if np.isnan(r.stronger_db):
-            strength = f'<div class="lc-str none">{"too few matches" if r.matches else "no matches"}</div>'
+            strength_html = f'<div class="lc-str none">{"too few matches" if r.matches else "no matches"}</div>'
         else:
             pos = (np.clip(r.stronger_db, -15, 20) + 15) / 35 * 100
             left, width = (zero, pos - zero) if r.stronger_db >= 0 else (pos, zero - pos)
@@ -1209,30 +1211,35 @@ def band_table_html(bands, min_contacts=3):
             if not (np.isnan(q1) or np.isnan(q3)):
                 a, b = (np.clip(q1, -15, 20) + 15) / 35 * 100, (np.clip(q3, -15, 20) + 15) / 35 * 100
                 spread = f'<u style="left:{a:.1f}%;width:{max(b - a, 0.8):.1f}%" title="The middle half of the skimmers ran from {q1:+.1f} to {q3:+.1f} dB"></u>'
-            strength = (f'<div class="lc-str" title="{r.matches} match{"es" if r.matches != 1 else ""}: {getattr(r, "match_rx", r.matches)} skimmer{"s" if getattr(r, "match_rx", r.matches) != 1 else ""} that spotted you and also decoded WSPR near you, each counted once (a skimmer heard in two stretches of the log, or under two names of one callsign, is several matches but one skimmer)">'
+            strength_html = (f'<div class="lc-str" title="{r.matches} match{"es" if r.matches != 1 else ""}: {getattr(r, "match_rx", r.matches)} skimmer{"s" if getattr(r, "match_rx", r.matches) != 1 else ""} that spotted you and also decoded WSPR near you, each counted once (a skimmer heard in two stretches of the log, or under two names of one callsign, is several matches but one skimmer)">'
                         f'<div class="lc-sbar"><em class="g" style="left:14.3%"></em><em class="g" style="left:71.4%"></em><em class="z" style="left:{zero:.1f}%"></em>'
                         f'<i class="{"pos" if r.stronger_db >= 0 else "neg"}{" thin" if r.thin else ""}" style="left:{left:.1f}%;width:{width:.1f}%"></i>{spread}</div>'
                         f'<div class="lc-sv"><b>{r.stronger_db:+.1f} dB</b><small>{getattr(r, "match_rx", r.matches)} skimmer{"s" if getattr(r, "match_rx", r.matches) != 1 else ""}</small></div></div>')
         notes = ""
-        if not np.isnan(r.stronger_db) and r.stronger_db >= HIGH_DB:
+        strength_cell = strength_html if strength else ""
+        if strength and not np.isnan(r.stronger_db) and r.stronger_db >= HIGH_DB:
             notes += (f'<div class="lc-bnote"><b>{r.band} reads well above the WSPR reference ({r.stronger_db:+.1f} dB).</b> The usual reason is a better antenna than most of the WSPR stations '
                       'near you have: the page corrects for their power but not their antenna. Check that the power above is what you ran. The spread of the skimmers (the outline) '
                       'is the better guide than the single figure.</div>')
         near, far = getattr(r, "near_db", float("nan")), getattr(r, "far_db", float("nan"))
-        if not (np.isnan(near) or np.isnan(far)):
+        if strength and not (np.isnan(near) or np.isnan(far)):
             km = int(SPLIT_KM)
             notes += (f'<div class="lc-bsplit">Skimmers under {km:,} km ({km / 1.609344:,.0f} mi): <b>{near:+.1f} dB</b> ({r.near_n}) &middot; farther: <b>{far:+.1f} dB</b> ({r.far_n})</div>')
         extra = getattr(r, "other", 0)
         other = f'<small title="Contacts in other modes are in the log but are not compared with RBN">+{extra} other mode{"s" if extra != 1 else ""}</small>' if extra else ""
-        rows.append(f'<div class="lc-brow"><div class="lc-bname">{r.band}</div>'
+        rows.append(f'<div class="lc-brow{"" if strength else " ns"}"><div class="lc-bname">{r.band}</div>'
                     f'<div class="lc-cont"><b>{r.contacts}</b><span>CW contacts</span><div class="bar"><i style="width:{r.contacts / top * 100:.1f}%"></i></div>{other}</div>'
-                    f'<div class="lc-sk"><b>{r.skimmers}</b><span>skimmers</span></div>{strength}{notes}</div>')
-    return ('<div class="lc"><div class="lc-card"><h4>What RBN skimmers heard on each band</h4>'
-            '<p class="sub">What you worked, how many skimmers heard you, and how their reports compare with the nearby WSPR reference at your power.</p>'
+                    f'<div class="lc-sk"><b>{r.skimmers}</b><span>skimmers</span></div>{strength_cell}{notes}</div>')
+    if not strength:
+        head = ('<p class="sub">What you worked · how many skimmers heard you</p>'
+                '<div class="lc-bh ns"><div>Band</div><div>Contacts</div><div>Skimmers</div></div>')
+    else:
+        head = ('<p class="sub">What you worked, how many skimmers heard you, and how their reports compare with the nearby WSPR reference at your power.</p>'
             '<div class="lc-legend"><span><i class="lg-pos"></i>blue: RBN reports above the WSPR reference</span><span><i class="lg-neg"></i>amber: below it</span>'
             '<span><i class="lg-box"></i>outline: where the middle half of the skimmers fell</span><span><i class="lg-thin"></i>striped: few skimmers</span></div>'
             '<div class="lc-bh"><div>Band</div><div>Contacts</div><div>Skimmers</div><div>Against the WSPR reference'
-            '<div class="lc-str"><div class="lc-axs"><span style="left:14.3%">−10</span><span style="left:42.86%">0</span><span style="left:71.4%">+10</span><span style="right:0;left:auto;transform:none">+20 dB</span></div><span></span></div></div></div>'
+            '<div class="lc-str"><div class="lc-axs"><span style="left:14.3%">−10</span><span style="left:42.86%">0</span><span style="left:71.4%">+10</span><span style="right:0;left:auto;transform:none">+20 dB</span></div><span></span></div></div></div>')
+    return ('<div class="lc"><div class="lc-card"><h4>What RBN skimmers heard on each band</h4>' + head
             + "".join(rows)
             + (f'<p class="sub" style="margin-top:10px">Not shown, with fewer than {min_contacts} CW contacts: '
                + ", ".join(f"{r.band} ({r.contacts} CW" + (f", {r.other} other" if getattr(r, "other", 0) else "") + ")" for r in few.itertuples()) + ".</p>" if len(few) else "")

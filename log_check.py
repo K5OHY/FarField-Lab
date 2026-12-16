@@ -30,6 +30,8 @@ MIN_MATCHES = 8            # fewer matched skimmers than this and the strength i
 SHOW_MATCHES = 3           # fewer than this and no strength is shown at all
 SPLIT_KM = 1500            # the strength of a band is also given for the skimmers nearer than this and for the ones farther, when each group has SPLIT_MIN of them
 SPLIT_MIN = 2
+SHOW_STRENGTH = False      # the skimmers-against-WSPR strength bar, its table and its method box are off the page (2026-12-16): the 10 dB reference rests on two checks only,
+                           # so the bar read backwards (above the estimate, yet amber). The sums are kept for a later, better-researched version.
 HIGH_DB = 15               # a band that reads this far above the WSPR reference gets a note: more likely a better antenna than the stations on WSPR near you than a mistake in the data
 SESSION_GAP_MIN = 30       # a pause this long on a band starts a new stretch
 WINDOW_PAD_MIN = 5         # spots this long before the first contact and after the last still belong to the stretch

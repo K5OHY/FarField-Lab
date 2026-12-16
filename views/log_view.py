@@ -2293,7 +2293,7 @@ def _load_steps(refs_p, refs_s, contest, cw_on, wspr_on):
     if wspr_on:
         steps.append(("openings", "Openings", "Matching your contacts to the openings"))
     if cw_on:
-        steps.append(("compare", "Signal vs WSPR", "Comparing your signal with the WSPR stations"))
+        steps.append(("compare", "Signal vs WSPR", "Comparing your signal with the WSPR stations") if lc.SHOW_STRENGTH else ("compare", "Skimmers by band", "Counting the skimmers on each band"))
     steps.append(("maps", "Maps, video and picture", "Drawing the maps, the video and the picture"))
     return steps
 
@@ -2667,7 +2667,7 @@ def log_page():
                         st.session_state["log_result"] = {"signature": signature, "result": result}
     if result is not None:
         o = result["overall"]
-        loading.done("compare", f"{int(o.get('match_rx', 0)):,} skimmers · {int(o.get('matches', 0)):,} matches")
+        loading.done("compare", f"{int(o.get('match_rx', 0)):,} skimmers · {int(o.get('matches', 0)):,} matches" if lc.SHOW_STRENGTH else "")
     elif not cw.empty and len(spots) and len(unread) < len(days):
         loading.fail("compare", "could not finish")
     else:
@@ -2705,16 +2705,19 @@ def log_page():
         shown = set(result["bands"].loc[result["bands"]["contacts"] >= 3, "band"])          # the bands that have a bar below
         table = lc.match_table(result["matches"])
         table = table[table["Band"].isin(shown)].reset_index(drop=True)
-        o = result["overall"]
-        st.html(lh.CSS + lh.signal_intro_html(lc.TYPICAL_OFFSET_DB, o, power))
-        st.html(lh.CSS + lh.band_table_html(result["bands"]))
-        with st.expander("How this estimate works: the steps, the power, the mode and a worked example"):
-            example = lh.signal_example(table)
-            if example and result.get("power_by_band"):
-                example["power_w"] = result["power_by_band"].get(example["band"])         # the power that band was worked out for, when the log changed power
-            st.html(lh.CSS + lh.signal_method_html(power, "CW", lc.TYPICAL_OFFSET_DB, example, cond.MODES))
-        if len(table):
-            with st.expander(f"The {len(table)} receiver-band comparisons behind these bars ({table['Receiving station'].nunique()} receiving stations)"):
-                st.caption("One row for each band and receiving station (a comparison). A station that was matched in more than one stretch of the log has more than one match in its row; in the bars a skimmer still counts once, however many rows it has.")
-                st.dataframe(table, hide_index=True, width="stretch", height=min(420, 38 + 35 * len(table)))
-        st.caption(f"Striped = < {lc.MIN_MATCHES} skimmers → a hint only")
+        if not lc.SHOW_STRENGTH:                 # the strength against WSPR is off the page for now (log_check.SHOW_STRENGTH): contacts and skimmers only
+            st.html(lh.CSS + lh.band_table_html(result["bands"], strength=False))
+        else:
+            o = result["overall"]
+            st.html(lh.CSS + lh.signal_intro_html(lc.TYPICAL_OFFSET_DB, o, power))
+            st.html(lh.CSS + lh.band_table_html(result["bands"]))
+            with st.expander("How this estimate works: the steps, the power, the mode and a worked example"):
+                example = lh.signal_example(table)
+                if example and result.get("power_by_band"):
+                    example["power_w"] = result["power_by_band"].get(example["band"])         # the power that band was worked out for, when the log changed power
+                st.html(lh.CSS + lh.signal_method_html(power, "CW", lc.TYPICAL_OFFSET_DB, example, cond.MODES))
+            if len(table):
+                with st.expander(f"The {len(table)} receiver-band comparisons behind these bars ({table['Receiving station'].nunique()} receiving stations)"):
+                    st.caption("One row for each band and receiving station (a comparison). A station that was matched in more than one stretch of the log has more than one match in its row; in the bars a skimmer still counts once, however many rows it has.")
+                    st.dataframe(table, hide_index=True, width="stretch", height=min(420, 38 + 35 * len(table)))
+            st.caption(f"Striped = < {lc.MIN_MATCHES} skimmers → a hint only")

@@ -1155,6 +1155,14 @@ class TheSignalComparisonCountsEachSkimmerOnce(unittest.TestCase):
         self.assertNotIn("lc-bsplit", lh.band_table_html(self.row(near_db=float("nan"), near_n=1)))
         self.assertNotIn("lc-bsplit", lh.band_table_html(self.row(far_db=float("nan"), far_n=0)))
 
+    def test_without_the_strength_the_card_keeps_contacts_and_skimmers_only(self):
+        html = lh.band_table_html(self.row(), strength=False)
+        self.assertIn("<b>115</b><span>CW contacts</span>", html)
+        self.assertIn("<b>27</b><span>skimmers</span>", html)
+        for gone in ("WSPR reference", "lc-sbar", "lc-bsplit", "reads well above", "+19.5", "lc-legend"):
+            self.assertNotIn(gone, html)
+        self.assertFalse(lc.SHOW_STRENGTH)          # off the page for now (2026-12-16), until it is researched more
+
     def test_the_folded_box_explains_a_match_a_skimmer_and_the_outline_in_plain_words(self):
         html = lh.signal_method_html(100.0, "CW", 10.0)
         for text in ("In plain words", "a <b>match</b>: one receiving station in one stretch", "One skimmer, one vote", "K5TR and K5TR-1",
