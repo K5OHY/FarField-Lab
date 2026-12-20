@@ -317,3 +317,83 @@ def rate_charts(log, colours):
         bottom = rolling.properties(height=110, title=bottom_title, autosize=fit).configure_view(strokeWidth=0)
         columns.append({"weight": plots[i] + RATE_AXIS_PX, "top": top, "bottom": bottom})
     return {"bands": [(b, colours.get(b, "#888888")) for b in order], "columns": columns}
+
+
+def best_hours(hours, width=3):
+    """The `width` hours of the UTC day (running past midnight) that hold the most of `hours` (one UTC hour per contact): (first hour, count)."""
+    n = pd.Series(hours).value_counts().reindex(range(24), fill_value=0).tolist()
+    best = max(range(24), key=lambda h: (sum(n[(h + i) % 24] for i in range(width)), -h))
+    return best, sum(n[(best + i) % 24] for i in range(width))
+
+
+def many_days_facts(log):
+    """The stand-out numbers of a log of many days (a year of activations), from the log alone: when each continent answers (the three UTC hours
+    that hold the most of its contacts, and its top band), the best day, the stations worked on the most days, the top countries, the months and
+    the years. Times are UTC."""
+    from log_check import CONTINENT_NAMES
+    d = log.assign(day=log["time"].dt.date, hour=log["time"].dt.hour, cont=log["cont"].fillna("").astype(str).str.upper())
+    conts = []
+    for code, g in d[d["cont"].isin(list(CONTINENT_NAMES))].groupby("cont"):
+        h, k = best_hours(g["hour"])
+        conts.append({"code": code, "name": CONTINENT_NAMES[code], "qsos": len(g), "from": h, "to": (h + 3) % 24, "share": k / len(g),
+                      "band": g["band"].value_counts().index[0], "hours": g["hour"].value_counts().reindex(range(24), fill_value=0).tolist()})
+    conts.sort(key=lambda c: -c["qsos"])
+    days = d.groupby("day").agg(n=("call", "size"), countries=("country", "nunique")).sort_values(["n", "countries"], ascending=False)
+    loyal = d.groupby("call").agg(days=("day", "nunique"), bands=("band", "nunique"), country=("country", "first")).sort_values(["days", "bands"], ascending=False)
+    loyal = loyal[loyal["days"] > 1].head(3)
+    months = d["time"].dt.month.value_counts()
+    return {"n_days": int(d["day"].nunique()), "qsos": len(d), "conts": conts,
+            "best_day": (days.index[0], int(days["n"].iloc[0]), int(days["countries"].iloc[0])) if len(days) else None,
+            "loyal": [(c, int(r.days), int(r.bands), r.country or "") for c, r in loyal.iterrows()],
+            "countries": [(c, int(n)) for c, n in d["country"].replace("", pd.NA).dropna().value_counts().head(5).items()],
+            "months": [(int(m), int(n)) for m, n in months.head(3).items()], "quiet": (int(months.idxmin()), int(months.min())) if len(months) > 3 else None,
+            "years": [(int(y), int(n)) for y, n in d["time"].dt.year.value_counts().sort_index().items()]}
+
+
+def call_prefix(call):
+    """A callsign's prefix as WPX counts it in the plain case: up to its last digit ('K5', 'YB3', '9A2', 'S51'); the longest part of a portable call
+    is taken ('HB9DAX/QRP' is HB9). '' when the call has no digit followed by letters."""
+    import re
+    base = max(str(call).upper().split("/"), key=len)
+    m = re.match(r"^([A-Z0-9]*\d)[A-Z]+$", base)
+    return m.group(1) if m else ""
+
+
+def scorecard(log, worked, places=None, home_cont="NA"):
+    """The award-style numbers of a log of many days, from the log alone: DXCC, continents, US states and Canadian provinces (when it has any),
+    CQ and ITU zones, prefixes, grid squares, stations, band-countries, park to park, the distance of all its contacts together (`places`:
+    lc.contact_places, with c_km), and the milestones: new DXCC each year, the first and latest new one, the 50th state, the ones worked once.
+    `worked` is lc.worked_summary of the same log; `home_cont` is your own continent, for the first DX."""
+    from log_check import CA_PROVINCES, CQ_ZONES, US_STATES, CONTINENT_NAMES
+    d = log.sort_values("time")
+    out = {"dxcc": worked["n_entities"], "continents": len(worked["continents"]), "of_continents": len(CONTINENT_NAMES),
+           "states": len(worked["states"]) or None, "of_states": len(US_STATES),            # only when the log has some
+           "provinces": len(worked["provinces"]) or None, "of_provinces": len(CA_PROVINCES),
+           "cq": len(worked["cq"]) if worked["cq"] is not None else None, "of_cq": CQ_ZONES, "itu": worked["itu"],
+           "prefixes": int(d["call"].map(call_prefix).replace("", pd.NA).dropna().nunique()),
+           "grids": int(d["their_grid"].fillna("").astype(str).str[:4].str.upper().replace("", pd.NA).dropna().nunique()) if "their_grid" in d else 0,
+           "stations": int(d["call"].nunique()), "band_countries": worked["band_countries"]}
+    refs = d["pota_ref"].fillna("").astype(str) if "pota_ref" in d else pd.Series("", index=d.index)
+    p2p = refs[refs != ""]
+    out["p2p"] = (len(p2p), int(p2p.str.split(",").explode().str.strip().nunique())) if len(p2p) else None
+    km = None
+    if places is not None and "c_km" in places:
+        km = pd.to_numeric(places.loc[places.index.isin(d.index), "c_km"], errors="coerce").dropna()
+    out["km"] = (float(km.sum()), float(km.mean()), int(len(km))) if km is not None and len(km) else None
+    ents = worked["ents"]
+    named = d.assign(_c=d["country"].fillna("").astype(str)).query("_c != ''")
+    first = named.drop_duplicates("_c")
+    out["new_by_year"] = [(int(y), int(n)) for y, n in first["time"].dt.year.value_counts().sort_index().items()]
+    dx = first[first["cont"].fillna("").astype(str).str.upper().ne(home_cont or "NA")] if "cont" in first else first
+    pick = lambda r: {"country": r["_c"], "call": r["call"], "time": r["time"], "band": r["band"]}
+    out["first_dx"] = pick(dx.iloc[0]) if len(dx) else None
+    out["latest_new"] = pick(first.iloc[-1]) if len(first) > 1 else None
+    once = named["_c"].value_counts()
+    out["once"] = [c for c in first["_c"] if once[c] == 1]
+    out["state_50"] = None
+    if worked["has_us"] and len(worked["states"]) == len(US_STATES):
+        st = d[d["state"].isin(US_STATES)].drop_duplicates("state")
+        r = st.iloc[-1]
+        out["state_50"] = {"state": r["state"], "call": r["call"], "time": r["time"], "band": r["band"]}
+    return out
+

@@ -207,6 +207,12 @@ CSS = """<style>
 .lc-two{display:grid;grid-template-columns:minmax(280px,1.05fr) 1fr;gap:20px;align-items:start}
 .lc-facts{display:grid;gap:10px}.lc-fact{border:1px solid var(--line);border-radius:12px;padding:10px 13px}
 .lc-fact .h{font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;opacity:.65}.lc-fact .b{font-size:14.5px;margin-top:2px}
+.lc-score{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px;margin:4px 0 10px}
+.lc-score div{border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--soft)}.lc-score b{display:block;font-size:22px;line-height:1.15;color:var(--b)}
+.lc-score span{font-size:12px;opacity:.7}
+.lc-many{grid-template-columns:repeat(auto-fit,minmax(165px,1fr))}.lc-hl td.nw,.lc-hl th.nw{white-space:nowrap}.lc-hl.lc-many-t{grid-template-columns:1fr}
+.lc-day{width:46%;white-space:nowrap;font-size:0}.lc-day i{display:inline-block;width:calc(100% / 24);height:14px;background:var(--b);border-radius:2px;box-shadow:inset -1px 0 0 var(--soft)}
+.lc-day-h{width:46%;white-space:nowrap}.lc-day-h span{display:inline-block;width:25%}
 .lc-fact.warn{border-color:var(--w)}.lc-fact.warn .h{color:var(--w);opacity:1}
 @media (max-width:820px){.lc-rh{display:none}.lc-rr{grid-template-columns:1fr 1fr}.lc-rr .rn{grid-column:1/-1}.lc-rr [data-l]:before{content:attr(data-l) ": ";opacity:.6}
 .lc-sum .row{grid-template-columns:repeat(2,minmax(0,1fr))}.lc-two{grid-template-columns:1fr}
@@ -1567,8 +1573,9 @@ def reach_html(rows, colours, total_spots=0, total_skimmers=0, title=True):
             + "".join(_reach_band_html(r, colours, r is best) for r in rows) + f'<p class="lc-rfoot">{escape(foot)}</p></div></div>')
 
 
-def followers_html(log, summary, rows=LADDER_ROWS):
-    """The ladder of the stations worked on more than one band, the most bands first, beside a few notes written from the log."""
+def followers_html(log, summary, rows=LADDER_ROWS, many_days=False):
+    """The ladder of the stations worked on more than one band, the most bands first, beside a few notes written from the log. `many_days`: a log of
+    many days (a year of activations), whose busiest hour and longest gap say nothing; its days are in the many-days card instead."""
     from log_check import repeat_stations
     rep = repeat_stations(log)
     facts = []
@@ -1578,7 +1585,8 @@ def followers_html(log, summary, rows=LADDER_ROWS):
         facts.append(_fact("Outside North America", names + (f" and {len(far) - 6} more" if len(far) > 6 else "")))
     spans_days = log["time"].dt.date.nunique() > 1
     when = f"{summary['best_hour_start']:%d %b %H:%M}Z" if spans_days else f"{summary['best_hour_start']:%H:%M}Z"
-    facts.append(_fact("Busiest stretch", f"<b>{summary['best_hour']} contacts</b> in the hour from {when} · longest gap {_long_time(summary['longest_gap_min'])}"))
+    if not many_days:
+        facts.append(_fact("Busiest stretch", f"<b>{summary['best_hour']} contacts</b> in the hour from {when} · longest gap {_long_time(summary['longest_gap_min'])}"))
     if summary["park_to_park"] or summary.get("park_same"):
         same = summary.get("park_same", 0)
         text = (f"<b>{summary['park_to_park']} contact{'s' if summary['park_to_park'] != 1 else ''}</b> with {summary['parks']} other park{'s' if summary['parks'] != 1 else ''}"
@@ -1591,3 +1599,83 @@ def followers_html(log, summary, rows=LADDER_ROWS):
         return head + f'<div class="lc-facts">{"".join(facts)}</div></div></div>'
     ladder = ladder_html(rep, bands_top_down(log), rows)
     return head + f'<div class="lc-two"><div>{ladder}</div><div class="lc-facts">{"".join(facts)}</div></div></div></div>'
+
+
+EARTH_KM = 40075          # once round the Earth
+
+
+def score_html(sc, units="mi"):
+    """The scorecard of a log of many days (log_highlights.scorecard): the award-style counts as tiles, then the milestones."""
+    full = lambda n, of: " ✓" if n == of else ""
+    tiles = [(sc["dxcc"], "DXCC"), (f'{sc["continents"]}/{sc["of_continents"]}{full(sc["continents"], sc["of_continents"])}', "continents")]
+    if sc["states"]:
+        tiles.append((f'{sc["states"]}/{sc["of_states"]}{full(sc["states"], sc["of_states"])}', "US states"))
+    if sc["provinces"]:
+        tiles.append((f'{sc["provinces"]}/{sc["of_provinces"]}', "provinces"))
+    if sc["cq"]:
+        tiles.append((f'{sc["cq"]}/{sc["of_cq"]}', "CQ zones"))
+    if sc["itu"]:
+        tiles.append((sc["itu"], "ITU zones"))
+    tiles += [(f'{sc["prefixes"]:,}', "prefixes")] + ([(f'{sc["grids"]:,}', "grids")] if sc["grids"] else []) + [
+        (f'{sc["stations"]:,}', "stations"), (f'{sc["band_countries"]:,}', "band-countries")]
+    if sc["p2p"]:
+        tiles.append((f'{sc["p2p"][1]:,}', f'parks · {sc["p2p"][0]:,} P2P'))
+    if sc["km"]:
+        total, mean, n = sc["km"]
+        k = 1.609344 if units == "mi" else 1.0
+        big = total / k
+        tiles.append((f"{big / 1e6:.2f}M" if big >= 1e6 else f"{big:,.0f}", f"{units} · {total / EARTH_KM:,.0f}× round the Earth"))
+    cells = "".join(f'<div><b>{escape(str(n))}</b><span>{escape(label)}</span></div>' for n, label in tiles)
+    lines = []
+    if len(sc["new_by_year"]) > 1:
+        lines.append("New DXCC each year: " + " · ".join(f"{y} <b>{n}</b>" for y, n in sc["new_by_year"]))
+    when = lambda r: f'{r["time"]:%d %b %Y} · {r["band"]}'
+    if sc["first_dx"]:
+        r = sc["first_dx"]; lines.append(f'First DX: <b>{escape(r["call"])}</b> {escape(r["country"])} · {when(r)}')
+    if sc["latest_new"]:
+        r = sc["latest_new"]; lines.append(f'Latest new DXCC: <b>{escape(r["call"])}</b> {escape(r["country"])} · {when(r)}')
+    if sc["state_50"]:
+        r = sc["state_50"]; lines.append(f'50th state: <b>{escape(r["state"])}</b> · {escape(r["call"])} · {when(r)}')
+    if sc["once"]:
+        names = sc["once"]
+        lines.append(f"Worked once ({len(names)}): " + ", ".join(escape(c) for c in names[:10]) + (f" and {len(names) - 10} more" if len(names) > 10 else ""))
+    says = ('<ul class="lc-says">' + "".join(f"<li>{x}</li>" for x in lines) + "</ul>") if lines else ""
+    return f'<div class="lc-score">{cells}</div>{says}'
+
+
+def many_days_html(f, far, word="days", left_out="", score=""):
+    """The card of a log of many days in place of the session highlights (log_highlights.many_days_facts): when each continent answers, as a
+    strip of the UTC day, then the best day, the most loyal stations, the top countries, the months and years, and the farthest on each band.
+    `word` names the days ('activations' for a park log); `left_out` says what the page leaves out for so many days."""
+    import calendar
+    mon = lambda m: calendar.month_abbr[m]
+    def strip(hours):
+        top = max(max(hours), 1)
+        return "".join(f'<i style="opacity:{0.12 + 0.88 * h / top:.2f}" title="{i:02d}Z · {h}"></i>' for i, h in enumerate(hours))
+    rows = "".join(f'<tr><td><b>{escape(c["name"])}</b></td><td class="n">{c["qsos"]:,}</td><td class="lc-day">{strip(c["hours"])}</td>'
+                   f'<td class="nw">{c["from"]:02d}–{c["to"]:02d}Z · {c["share"]:.0%}</td><td>{c["band"]}</td></tr>' for c in f["conts"])
+    ticks = "".join(f"<span>{h:02d}</span>" for h in range(0, 24, 6))
+    table = (f'<div><h5>When each continent answers · UTC</h5><table><tr><th>Continent</th><th class="n">QSOs</th><th class="lc-day-h">{ticks}</th>'
+             f'<th class="nw">Best 3 h</th><th>Band</th></tr>{rows}</table></div>') if f["conts"] else ""
+    facts = []
+    if f["best_day"]:
+        day, n, k = f["best_day"]
+        facts.append(_fact("Best day", f"<b>{day:%d %b %Y}</b> · {n} QSOs · {k} countr{'y' if k == 1 else 'ies'}"))
+    if f["loyal"]:
+        facts.append(_fact("Most loyal", " · ".join(f"<b>{escape(c)}</b> {d} {word}" + (f" ({escape(cn)})" if cn and i == 0 else "")
+                                                     for i, (c, d, b, cn) in enumerate(f["loyal"]))))
+    if f["countries"]:
+        facts.append(_fact("Top countries", " · ".join(f"{escape(c)} <b>{n}</b>" for c, n in f["countries"])))
+    if f["months"]:
+        facts.append(_fact("Best months", " · ".join(f"{mon(m)} <b>{n}</b>" for m, n in f["months"])
+                           + (f" · quietest {mon(f['quiet'][0])} {f['quiet'][1]}" if f["quiet"] else "")))
+    if len(f["years"]) > 1:
+        facts.append(_fact("By year", " · ".join(f"{y} <b>{n}</b>" for y, n in f["years"])))
+    def far_row(r):
+        return f"<tr><td><b>{r.band}</b></td><td>{escape(r.call)}</td><td>{escape(r.place)}</td><td class=\"n\">{'~' if r.approx else ''}{r.km:,.0f} km</td></tr>"
+    farthest = ('<div><h5>Farthest on each band</h5><table><tr><th>Band</th><th>Station</th><th>Where</th><th>Distance</th></tr>'
+                + "".join(far_row(r) for r in far.itertuples()) + "</table></div>") if far is not None and len(far) else ""
+    sub = f"{f['qsos']:,} QSOs" + (f" · {escape(left_out)}" if left_out else "")
+    return (f'<div class="lc"><div class="lc-card" id="sec-highlights"><h4>Across {f["n_days"]} {word}</h4><p class="sub">{sub}</p>'
+            f'{score}<div class="lc-facts lc-many">{"".join(facts)}</div><div class="lc-hl lc-many-t">{table}{farthest}</div></div></div>')
+

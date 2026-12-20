@@ -87,7 +87,7 @@ class Building(unittest.TestCase):
         db.close()
         self.assertFalse(self.arch.has_receivers(DAY))
         before = (self.arch.folder / f"{DAY}.blk").stat().st_mtime_ns
-        archiver = ra.Archiver(self.arch, log=lambda *_: None)
+        archiver = ra.Archiver(self.arch, keep_days=100_000, log=lambda *_: None)   # kept however old DAY gets, so the pass does not prune it
         zip_path = Path(self.tmp.name) / f"{DAY}.zip"
         fake = lambda d, folder: Path(shutil.copy(zip_path, Path(folder) / "copy.zip"))  # noqa: E731
         with mock.patch.object(ra, "wanted_days", return_value=[DAY]), mock.patch.object(ra, "download", side_effect=fake), mock.patch.object(ra, "BETWEEN_DAYS", 0):

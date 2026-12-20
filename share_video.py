@@ -31,6 +31,8 @@ QUIET_MIN = 60          # My spots: a station heard again on a band within this 
 MARGIN_MIN = 15         # RBN spots this many minutes before the first contact and after the last are played too (a CQ before the first answer)
 CUT_MIN = 3             # a log of several stretches (two days of an activation): the video minutes between one stretch and the next, whatever the
                         # hours cut out between them; the clock then jumps to the next stretch's real time and a card says the date
+EQUINOX = pd.Timestamp("2026-03-20")      # a log of many days played as one day: every contact at its time of day on this date, so the night side is
+                                          # the equinox's (day and night equal everywhere), between the seasons the contacts came from
 
 
 def busiest_stretch(log):
@@ -93,18 +95,34 @@ def _span_text(days):
     return f"{a.day} {a:%b} – {b.day} {b:%b %Y}" if a.year == b.year else f"{a.day} {a:%b %Y} – {b.day} {b:%b %Y}"
 
 
-def video_data(log, spots, places, skimmers, home, call, units="mi", grid="", antenna="", stretch=None):
+def one_day_note(log):
+    """What the video says of a log played as one day: '47 activations as one day' (a park or summit log), else '47 days as one day'."""
+    n = log["time"].dt.date.nunique()
+    return f"{n} {'activations' if _where_from(log) else 'days'} as one day"
+
+
+def video_data(log, spots, places, skimmers, home, call, units="mi", grid="", antenna="", stretch=None, one_day=False):
     """What the video plays, as plain data for the page: every stretch of the log (a pause of some hours starts a new one) played one after
     another with the hours between them cut out, or only stretch number `stretch`; their contacts that could be placed (`places` is indexed by
     callsign with lat, lon and source, as the contact maps use) and, when they have CW contacts, the CW RBN spots of `spots` from MARGIN_MIN
     minutes before each stretch's first contact to MARGIN_MIN after its last, at the skimmers that can be placed. Times are minutes of the video
     from the start; `segs` gives, for each stretch, the video minute it starts at and its real start in minutes after `start`, so the clock and the
-    night side show real time. None when no contact can be placed."""
+    night side show real time. None when no contact can be placed.
+
+    `one_day`: a log of many days (a year of activations) played as one day: every contact at its time of day (UTC), whatever its date, from the
+    day's first contact to its last with nothing cut, the night side the equinox's (EQUINOX), no RBN; the titles say the real dates."""
+    note, real_days = "", None
+    if one_day and len(log):
+        note, real_days = one_day_note(log), {t.date() for t in log["time"]}
+        log = log.assign(time=EQUINOX + (log["time"] - log["time"].dt.floor("D")))
+        spots, stretch = None, None
     parts = stretches(log)
     if not parts:
         return None
     if stretch is not None:
         parts = [parts[stretch]]
+    if one_day:
+        parts = [(log["time"].min(), log["time"].max())]
     inside = pd.Series(False, index=log.index)
     for first, last in parts:
         inside |= (log["time"] >= first) & (log["time"] <= last)
@@ -172,7 +190,7 @@ def video_data(log, spots, places, skimmers, home, call, units="mi", grid="", an
     order = list(BAND_COLORS)
     bands = sorted({r[2] for r in rows} | {q[2] for q in qsos}, key=lambda b: order.index(b) if b in order else 99)
     lo, hi = (min(r[3] for r in rows), max(r[3] for r in rows)) if rows else (0, 0)
-    return _with_continents({"call": call, "file": call.replace("/", "-") or "log", "ref": _where_from(log), "grid": grid or latlon_to_maidenhead(*home), "segs": segs, "dates": _span_text({t.date() for t in part["time"]}),
+    return _with_continents({"call": call, "file": call.replace("/", "-") or "log", "ref": _where_from(log), "grid": grid or latlon_to_maidenhead(*home), "segs": segs, "dates": _span_text(real_days or {t.date() for t in part["time"]}), "oneDay": note,
             "home": [round(float(home[0]), 4), round(float(home[1]), 4)], "start": start.strftime("%Y-%m-%dT%H:%M:00Z"), "modes": modes, "units": units,
             "antenna": antenna, "bands": bands, "colors": {b: glow_colour(BAND_COLORS.get(b, "#3388ff")) for b in bands},
             "places": skim, "countries": {c: _country(c.split("-")[0]) for c in skim}, "snrLow": lo,
@@ -459,6 +477,7 @@ const NEAR_DOT = WSPR ? 0.55 : 1;           // WSPR: hundreds of receivers close
 const placeLine = () => { const w = document.getElementById("where"); return (w && w.value.trim()) || D.ref; };
 // The other kind's running count goes in the corner too: skimmers heard so far in the contacts video, contacts so far in the RBN video.
 // No CW in the log means no RBN at all (the RBN hears CW): pick.py then sends no spots, and the RBN choices are hidden.
+const ONE = D.oneDay || "";          // a log of many days played as one day: '47 activations as one day'; the night side is the equinox's
 const HAS_RBN = D.spots.length > 0, MODES = (D.modes || ["CW"]).join(" / ");
 const base = c => c.toUpperCase();          // every receiver counts: W1AW-1 and W1AW-2 are two, each with its own reports, as the app's pages count them
 const SKIM_FIRST = Object.values(D.spots.reduce((o, [m, c]) => (base(c) in o ? o : { ...o, [base(c)]: m }), {})).sort((a, b) => a - b);
@@ -1192,7 +1211,7 @@ function drawTitles() {
   text(ref ? `${ref} · ${D.grid}` : D.grid, m, T + m + 112 * U, 32, "#ffd23c", 700, "left", titleA);
   let y = T + m + 152 * U;
   if (ant) { text(ant, m, y, 28, "#ffffff", 600, "left", titleA); y += 38 * U; }
-  text([SEGS.length > 1 || manyDays() ? dayAt(minute) : DAY, MODES, MODE === "qso" ? "contacts from my log" : WSPR ? "" : "Reverse Beacon Network"].filter(Boolean).join(" · "), m, y, 24, "#b8c4e4", 500, "left", titleA);
+  text([SEGS.length > 1 || manyDays() ? dayAt(minute) : DAY, MODES, ONE || (MODE === "qso" ? "contacts from my log" : WSPR ? "" : "Reverse Beacon Network")].filter(Boolean).join(" · "), m, y, 24, "#b8c4e4", 500, "left", titleA);
   if (tall) {                       // the name and the map credit, where the apps' caption cannot cover them
     text("FarField Lab", m, y + 36 * U, 22, "#ffffff", 700, "left", 0.8 * titleA);
     ctx.font = `700 ${22 * U}px ${FONT}`;
@@ -1202,7 +1221,7 @@ function drawTitles() {
   const fade = (phase === "outro" || phase === "done" ? Math.max(0, 1 - (clock - phaseT - 0.4) / 0.6) : 1) * titleA, cx = W - m;
   if (speed < 0.6) text("SLOWED DOWN", cx, T + m + 2 * U, 20, "#ffd23c", 800, "right", fade * (1 - speed));
   text(`${hhmm(minute)}`, cx, T + m + 66 * U, 76, "#ffffff", 800, "right", fade);
-  text("UTC", cx, T + m + 100 * U, 22, "#b8c4e4", 700, "right", fade);
+  text(ONE ? "UTC · night side = equinox" : "UTC", cx, T + m + 100 * U, 22, "#b8c4e4", 700, "right", fade);
   const bw = 260 * U, by = T + m + 116 * U;
   ctx.globalAlpha = fade; ctx.fillStyle = "rgba(255,255,255,.2)"; ctx.fillRect(cx - bw, by, bw, 5 * U);
   ctx.fillStyle = "#ffd23c"; ctx.fillRect(cx - bw, by, bw * minute / LAST, 5 * U); ctx.globalAlpha = 1;
@@ -1326,7 +1345,7 @@ function drawCards() {
       }
     }
     const other = MODE === "qso" ? (HAS_RBN ? ` · heard by ${ENDING.skimmers} RBN skimmers` : "") : ONLY ? "" : ` · ${ENDING.qsos} QSOs in my log`;
-    line(manyDays() ? `${dayShort(EV[0].m)} ${hhmm(EV[0].m)} – ${dayShort(LAST - 1)} ${hhmm(LAST - 1)} UTC${other}` : `${hhmm(EV[0].m)}–${hhmm(LAST - 1)} UTC${other}`, MODE === "qso" ? 232 : 212, 24, "#b8c4e4", 600);
+    line(manyDays() ? `${dayShort(EV[0].m)} ${hhmm(EV[0].m)} – ${dayShort(LAST - 1)} ${hhmm(LAST - 1)} UTC${other}` : `${hhmm(EV[0].m)}–${hhmm(LAST - 1)} UTC${ONE ? " · " + ONE : other}`, MODE === "qso" ? 232 : 212, 24, "#b8c4e4", 600);
   }
 }
 // Square and wide: where the closing card covers the least of the finished map. Its three places (the titles have the top left): top

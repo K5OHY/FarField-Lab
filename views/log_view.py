@@ -1994,17 +1994,18 @@ def _video_section(log, spots, skimmers, home, call, grid, digest, units):
     rows = list(log.drop_duplicates("call")[["call", "state", "country"]].itertuples(index=False, name=None))
     places = _places_for(rows, digest, skimmers, _log_grids(log), log.attrs.get("call_places"), _ref_grids(log))
     labels = sv.stretch_labels(log)
-    pick = None
+    many = log["time"].dt.date.nunique() > MAX_DAYS          # a log of many days (a year of activations): played as one day first
+    pick, one = None, False
     if len(labels) > 1:            # two days (or two outings): all of them with the hours between cut out, or one
-        name = lambda o: f"All {len(labels)} · gaps cut" if o == "all" else labels[o]
-        options, key = ["all"] + list(range(len(labels))), f"log_video_part_{digest[:10]}"
-        choice = (st.segmented_control("Play", options, default="all", key=key, format_func=name) if len(labels) <= 3      # a long log of many outings: a list
-                  else st.selectbox("Play", options, key=key, format_func=name)) or "all"
-        pick = None if choice == "all" else choice
-    key = ("share_video", call, round(home[0], 3), round(home[1], 3), grid, units, len(spots), len(places), pick)
+        name = lambda o: (f"All {len(labels)} · gaps cut" if o == "all" else "All as one day · by time of day" if o == "one" else labels[o])
+        options, key = (["one"] if many else []) + ["all"] + list(range(len(labels))), f"log_video_part_{digest[:10]}"
+        choice = (st.segmented_control("Play", options, default=options[0], key=key, format_func=name) if len(labels) <= 3      # a long log of many outings: a list
+                  else st.selectbox("Play", options, key=key, format_func=name)) or options[0]
+        pick, one = (None if choice in ("all", "one") else choice), choice == "one"
+    key = ("share_video", call, round(home[0], 3), round(home[1], 3), grid, units, len(spots), len(places), pick, one)
 
     def make():
-        data = sv.video_data(log, spots, places, skimmers, home, call, units, grid, stretch=pick)
+        data = sv.video_data(log, spots, places, skimmers, home, call, units, grid, stretch=pick, one_day=one)
         return None if data is None else (sv.video_page(data), bool(data["spots"]))
     made = _kept(digest, key, make)
     if made is None:
@@ -2014,7 +2015,8 @@ def _video_section(log, spots, skimmers, home, call, grid, digest, units):
     st.iframe(page, height="content")          # the page sizes itself to fit the browser window (share_video.fitFrame); how to use it is under it
     st.caption("Contacts or RBN → **Play** or **Save video** (keep the window in front while it records) · made in your browser"
                + ("" if has_rbn else " · no CW spots → no RBN video")
-               + (f" · {len(labels)} stretches → the clock jumps over the hours between" if len(labels) > 1 and pick is None else ""))
+               + (f" · {sv.one_day_note(log)}: each contact at its time of day (UTC) · night side = equinox (20 Mar)" if one
+                  else f" · {len(labels)} stretches → the clock jumps over the hours between" if len(labels) > 1 and pick is None else ""))
     return places
 
 
@@ -2095,18 +2097,28 @@ def _summary_card(log, summary, worked, rep, call, place, power, park_cards=(), 
         title, tag = call, f"🏁 {contest} · {sc.contest_start(log)}"
     else:
         title, tag = call, ""
-    k = len(hl.stretches(log))
-    sub = ([_date_span(first, last), f"{first:%H:%M}–{last:%H:%M} UTC"] + ([f"{k} stretches"] if k > 1 else []) + ([call] if title != call else [])
+    k, n_days = len(hl.stretches(log)), log["time"].dt.date.nunique()
+    many = n_days > MAX_DAYS                 # a log of many days: its days, not its hours or a rate
+    sub = ([_date_span(first, last)] + ([f"{n_days} {'activations' if card else 'days'}"] if many else [f"{first:%H:%M}–{last:%H:%M} UTC"] + ([f"{k} stretches"] if k > 1 else []))
+           + ([call] if title != call else [])
            + ([place.split(" (where")[0]] if place and not card else []) + [_power_text(power)])
     run = kc.run_summary(log) if contest else None
-    rate = "" if pd.isna(summary["per_hour"]) else f" · {summary['per_hour']:.0f}/h"
+    rate = "" if many or pd.isna(summary["per_hour"]) else f" · {summary['per_hour']:.0f}/h"
     tiles = [{"n": f"{summary['contacts']:,}", "label": "QSOs" + rate + (f" · {run['share']:.0%} run" if run else "")}]
-    if card:
-        best = lc.pota_best(card)
+    if many:                  # many days (a year of activations): what was worked, award by award, not a rank among one park's activations
+        tiles.append({"n": worked["n_entities"], "label": "DXCC"})
+        if worked["states"]:
+            tiles.append({"n": len(worked["states"]), "of": len(lc.US_STATES), "label": "US states", "good": len(worked["states"]) == len(lc.US_STATES)})
+        n_cont = len(worked["continents"])
+        tiles.append({"n": n_cont, "of": len(lc.CONTINENT_NAMES), "label": "continents", "good": n_cont == len(lc.CONTINENT_NAMES)})
+        if not worked["states"] and worked["cq"]:
+            tiles.append({"n": len(worked["cq"]), "of": lc.CQ_ZONES, "label": "CQ zones"})
+    elif card:
+        best = None if many else lc.pota_best(card)          # many days: not one activation, so no rank among the park's activations
         if best is not None:
             r, n = best["ranks"]["total"]
             tiles.append({"n": lc._ordinal(r), "label": f"of {n:,} activations here · by QSOs" + (f" · {best['date']:%d %b}" if len(card["rows"]) > 1 else ""), "rank": (r, n)})
-        s = card.get("standing")
+        s = None if many else card.get("standing")        # many days: not one activation, so no rank among the park's activators either
         if s and "qsos" in s:
             r, m, _ = s["qsos"]
             tiles.append({"n": lc._ordinal(r), "label": f"of {m:,} activators · by total QSOs", "good": r == 1 and m > 1})
@@ -2138,7 +2150,7 @@ def _summary_card(log, summary, worked, rep, call, place, power, park_cards=(), 
     return lh.summary_card_html(title, " · ".join(sub), tiles, bands, far, tag)
 
 
-def _jumps(contest, park_cards, cw_on, rep, highlights, space, result):
+def _jumps(contest, park_cards, cw_on, rep, highlights, space, result, many=False):
     """The row of buttons under the summary card, in the order of the page: only to the parts this log has. No numbers here: the signal comparison says
     its own, with what it rests on."""
     items = [("🏁 Contest", "sec-contest")] if contest else []
@@ -2148,7 +2160,9 @@ def _jumps(contest, park_cards, cw_on, rep, highlights, space, result):
         items.append(("🔁 2+ bands", "sec-hunters"))
     if highlights:
         items.append(("⭐ Highlights", "sec-highlights"))
-    items += [("📡 Who heard you" if cw_on else "📊 Your session", "sec-heard"), ("🎬 Video / picture", "sec-share"), ("🌍 Openings", "sec-reach")]
+    items += [("📡 Who heard you" if cw_on else "📊 Your session", "sec-heard"), ("🎬 Video / picture", "sec-share")] + ([] if many else [("🌍 Openings", "sec-reach")])
+    if many:                    # many days: the video comes first on the page, so it is the first button
+        items.insert(0, items.pop(items.index(("🎬 Video / picture", "sec-share"))))
     if space:
         items.append(("☀️ Space weather", "sec-space"))
     if result is not None:
@@ -2301,7 +2315,8 @@ def _load_steps(refs_p, refs_s, contest, cw_on, wspr_on):
 def _load_header(log, call, n):
     """The panel's header, in capitals but for QSOs: LOG ANALYSIS · call · the log's day (or days) · its QSOs."""
     first, last = log["time"].min(), log["time"].max()
-    when = f"{first:%d %b %Y}" if first.date() == last.date() else f"{first:%d %b}–{last:%d %b %Y}"
+    when = (f"{first:%d %b %Y}" if first.date() == last.date() else f"{first:%d %b}–{last:%d %b %Y}" if first.year == last.year
+            else f"{first:%d %b %Y}–{last:%d %b %Y}")
     return f"LOG ANALYSIS · {call} · {when.upper()} · {n:,} QSO{'s' if n != 1 else ''}"
 
 
@@ -2428,9 +2443,12 @@ def log_page():
     if contest:                               # a contest log seldom has the state (the CWT exchange is a member number): no states tile, list or count
         worked = dict(worked, states=[], provinces=[], has_us=False, has_ca=False)
     summary = dict(summary, states=len(worked["states"]) + len(worked["provinces"]))      # US states and Canadian provinces only, not a foreign station's region codes
+    days = sorted({f"{d:%Y%m%d}" for d in log["time"].dt.date})
+    many = len(days) > MAX_DAYS              # a log of many days (a year of activations): its own short page, the video first, no RBN, WSPR or rate charts
+    if many:
+        cw = cw.iloc[0:0]
     park_cards, standing, rbn_now, sum_places, hl_shown, space_shown = [], None, None if cw.empty else "wait", None, False, False
     refs_p, refs_s = lc.pota_refs(counted), lc.sota_refs(counted)
-    days = sorted({f"{d:%Y%m%d}" for d in log["time"].dt.date})
     load_key = (digest, call, grid, _power_key(power), float(radius_km))
     loading = _LoadPanel(progress_slot, _load_header(log, call, len(counted)), _load_steps(refs_p, refs_s, contest, not cw.empty, len(days) <= MAX_DAYS),
                          show=st.session_state.get("log_loaded") != load_key)
@@ -2448,8 +2466,15 @@ def log_page():
     # The order of the page: what happened (the park, who worked you on more than one band, the highlights and the rate), who heard you (the session chart, the two
     # maps and, under them, the numbers by band), the share section (video, picture and text to post), the openings and the space weather, the signals, and last the
     # reference lists. Each group opens with a heading. The analysis comes first; a button under the summary card goes to the share section, one click away.
+    slot_names = ["contest_slot", "overview_head", "pota_slot", "followers_slot", "highlights_slot", "heard_head", "chart_slot", "maps_slot", "reach_slot", "share_slot",
+                  "open_head", "conditions_slot", "space_slot", "signal_head", "reports_slot", "work", "compare_slot", "ref_slot"]
+    if many:                                  # many days: what you came for, the video, first; then the numbers across the days
+        slot_names = ["share_slot", "highlights_slot"] + [n for n in slot_names if n not in ("share_slot", "highlights_slot")]
+    slots = {n: st.container() for n in slot_names}
     (contest_slot, overview_head, pota_slot, followers_slot, highlights_slot, heard_head, chart_slot, maps_slot, reach_slot, share_slot, open_head, conditions_slot, space_slot,
-     signal_head, reports_slot, work, compare_slot, ref_slot) = (st.container() for _ in range(18))
+     signal_head, reports_slot, work, compare_slot, ref_slot) = (slots[n] for n in ("contest_slot", "overview_head", "pota_slot", "followers_slot", "highlights_slot",
+     "heard_head", "chart_slot", "maps_slot", "reach_slot", "share_slot", "open_head", "conditions_slot", "space_slot", "signal_head", "reports_slot", "work",
+     "compare_slot", "ref_slot"))
     if contest:
         with contest_slot:
             st.html(lh.CSS + lh.section_heading_html("sec-contest", f"🏁 Contest · {contest}"))
@@ -2468,6 +2493,8 @@ def log_page():
                                (signal_head, "sec-signals", "Signal comparison")):
         if ident == "sec-overview" and not has_overview:        # nothing under it (not a POTA or SOTA log): no empty heading
             continue
+        if many and ident in ("sec-reach", "sec-signals"):       # many days: no openings, space weather or signal comparison under them
+            continue
         with slot:
             st.html(lh.CSS + lh.section_heading_html(ident, title))
     home_cont = _home_continent(call)
@@ -2475,7 +2502,7 @@ def log_page():
     if not cw.empty and st.session_state.get("log_maps_seen") != digest:        # only the first time: afterwards the maps stay on the page while it works
         maps_hold.caption("The maps appear here when the RBN spots have been read.")
     with followers_slot:
-        st.html(_kept(digest, "followers", lambda: lh.CSS + lh.with_id(lh.followers_html(log, summary), "sec-hunters")))
+        st.html(_kept(digest, "followers", lambda: lh.CSS + lh.with_id(lh.followers_html(log, summary, many_days=many), "sec-hunters")))
         if len(rep) > lh.LADDER_ROWS:
             rest_k = rep["k"].iloc[lh.LADDER_ROWS:]
             lo_k, hi_k = int(rest_k.min()), int(rest_k.max())
@@ -2497,11 +2524,19 @@ def log_page():
             return lh.highlights_html(hl_first, hl_far, hl.highlight_lines(hl_first, hl_far, hl.repeat_contacts(log), dated), dated)
         hl_hold = st.empty()           # redrawn at the end with the places the contact maps looked up
         sum_places = _kept(digest, ("places", tuple(home)), lambda: lc.contact_places(log, home))
-        hl_html = _kept(digest, ("highlights", tuple(home), home_cont), lambda: highlights(sum_places))
+        def card(hl_places, n_found=0):        # many days: the numbers across the days in place of one session's highlights
+            if many:
+                word = "activations" if refs_p or refs_s else "days"
+                units = st.session_state.get("units_in", "mi")
+                return _kept(digest, ("many_days", tuple(home), n_found, units), lambda: lh.many_days_html(
+                    hl.many_days_facts(counted), hl.farthest_by_band(hl_places), word, f"> {MAX_DAYS} days → no RBN, WSPR or space weather",
+                    lh.score_html(hl.scorecard(counted, lc.worked_summary(counted), hl_places, home_cont), units)))
+            return _kept(digest, ("highlights", tuple(home), home_cont) + ((n_found,) if n_found else ()), lambda: highlights(hl_places))
+        hl_html = card(sum_places)
         if hl_html:
             hl_hold.html(lh.CSS + hl_html)
             hl_shown = True
-        rate = _kept(digest, "rate_charts", lambda: hl.rate_charts(counted, BAND_COLORS))       # without dupes, as the tiles count
+        rate = None if many else _kept(digest, "rate_charts", lambda: hl.rate_charts(counted, BAND_COLORS))       # without dupes, as the tiles count
         if rate is not None:
             st.markdown("#### How fast the contacts came in")
             st.caption("Top: contacts / 10 min by band (▲ = first on a band) · Bottom: contacts / hour (on-air time)")
@@ -2553,7 +2588,7 @@ def log_page():
         ev = grid_of_conditions.attrs.get("evidence") or {}
         loading.done("wspr", f"{int(ev.get('transmitters', 0)):,} stations · {int(ev.get('reports', 0)):,} reports" if ev else "")
     with reports_slot:      # who hears whom comes from the log alone, so it is drawn at once; not for a contest, where every report is 599
-        balance = None if contest else _kept(digest, "balance", lambda: lh.balance_html(lc.reports_balance(log)))
+        balance = None if contest or many else _kept(digest, "balance", lambda: lh.balance_html(lc.reports_balance(log)))
         if balance:
             st.html(lh.CSS + balance)
     with space_slot:
@@ -2569,7 +2604,7 @@ def log_page():
                 loading.done("space", "storm" if asked else "no storm")
             else:
                 loading.skip("space", "no data")
-    glance_slot.html(lh.CSS + _jumps(contest, park_cards, not cw.empty, rep, hl_shown, space_shown, None))
+    glance_slot.html(lh.CSS + _jumps(contest, park_cards, not cw.empty, rep, hl_shown, space_shown, None, many))
     with work:
         if len(days) > MAX_DAYS and not cw.empty:
             st.warning(f"This log spans {len(days)} days. Each day is a large file to read, so only logs of up to {MAX_DAYS} days are compared. "
@@ -2683,7 +2718,7 @@ def log_page():
     found = _looked_up(placed)
     best_places = _kept(digest, ("places", tuple(home), len(found)), lambda: lc.contact_places(log, home, looked_up=found))
     if found:                  # the highlights again, from the same places as the contact maps
-        hl_html = _kept(digest, ("highlights", tuple(home), home_cont, len(found)), lambda: highlights(best_places))
+        hl_html = card(best_places, len(found))
         if hl_html:
             hl_hold.html(lh.CSS + hl_html)
     contest_facts = None
@@ -2694,7 +2729,7 @@ def log_page():
         _picture_section(log, summary, worked, call, park_cards, rep, best_places, home, digest, contest_facts)
     sum_places = best_places
     draw_summary()
-    glance_slot.html(lh.CSS + _jumps(contest, park_cards, not cw.empty, rep, hl_shown, space_shown, result))
+    glance_slot.html(lh.CSS + _jumps(contest, park_cards, not cw.empty, rep, hl_shown, space_shown, result, many))
     loading.done("maps")
     st.session_state.pop("log_load_tick", None)          # a map redrawn later by a click has no panel to report to
     if loading.finish():                      # the page is done: next time it is drawn (a click) there is no panel
