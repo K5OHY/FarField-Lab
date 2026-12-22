@@ -6,7 +6,7 @@ from ui_common import WSPR_SOURCE, clean_name
 
 BLOCKS = "In long blocks"
 ORDERS = {"abab": "A, B, A, B …", "abba": "A, B, B, A …"}
-AIM_KINDS = {"wire": "Wire dipole or doublet (best off the side)", "beam": "Beam (best in one direction)"}
+AIM_KINDS = {"wire": "Wire dipole or doublet (best broadside)", "beam": "Beam (best in one direction)"}
 _AIM = re.compile(r"^([AB])-(wire|beam)-(\d{1,3})$")
 _TIME = re.compile(r"^(\d{1,2} [A-Za-z]{3} )?\d{2}:\d{2}$")
 _EDIT = re.compile(r"^(\d{1,3})([ABX])$")

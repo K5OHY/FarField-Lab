@@ -34,7 +34,7 @@ For a long test with one antenna for 30 minutes or an hour at a time, or for a q
 1. Open **Compare antennas**. To look first, click **Open this example**.
 2. In the sidebar, type your **Callsign** (the one your WSPR transmitter sends) and pick the **Date (UTC)**. Under **Filters**, set **Band** to the band you tested: the page compares one band at a time.
 3. Click **Load spots**.
-4. The page guesses how you switched. In **Check how this test was set up**, name your antennas if you like, then check **How did you switch antennas?**, **Transmissions in your test**, **Starting at (UTC)**, **Order** and the **Antenna** column against your notes. Fix any row that is wrong.
+4. The page guesses how you switched. In **Check how this test was set up**, name your antennas if you like, then check **How did you switch antennas?**, **Transmissions in your test**, **Starting at (UTC)**, **Order** and the **Antenna** column against your notes. Fix any row that is wrong. A beam, dipole or doublet? Set **Directional antenna (optional)** too.
 5. Click **This matches what I did: show the result**.
 6. Read the **Quick look** card first. The full summary, in words, is folded under it.
 
@@ -66,7 +66,7 @@ Open **Full summary, for the details** for the summary in words.
 
 The tabs under the result each answer a different question:
 
-- **Result:** a scoreboard for each side, who heard you, **Heard only one antenna**, **DX** by continent, a timeline of every spot, **Download report (PDF)**, **Numbers at a glance** and **Data used** (both folded).
+- **Result:** a scoreboard for each side, who heard you (with a map of the stations that heard only one; the lists and **DX by continent** are folded), a timeline of every spot, **Download report (PDF)**, **Numbers at a glance** and **Data used** (both folded).
 - **Direction & distance:** a world map centred on you, coloured by which antenna is stronger in each direction and distance.
 - **Receiver by receiver:** every station that heard both sides, with its relative gain, and the slider that sets how many reports a receiver needs on each antenna.
 - **Linear average:** the same comparison averaging power instead of dB, as a cross-check.
@@ -76,7 +76,7 @@ Other options:
 
 - **Each antenna sent under its own callsign:** type the second one in **Second callsign (optional)**.
 - **Different power on A and B:** the page corrects for it (**Correct for any power difference**).
-- **A beam, dipole or doublet:** in **Directional antenna (optional)**, say which side it is, what kind, and which way it points. The result is then also split by where that antenna should be best (see below).
+- **A beam, dipole or doublet:** in **Directional antenna (optional)**, say which side it is, what kind, and tap which way it runs or points; a map shows it. The result is then also split by where that antenna should be best (see below).
 - **Share it:** the link in the sidebar carries the whole test, so the person you send it to sees the same summary.
 
 ## What it cannot tell you
@@ -226,11 +226,11 @@ Differences are always shown as who is ahead and by how much (for example *B +2.
 
 ### Heard only one antenna
 
-The dB figures need a station that heard **both** antennas. Stations that heard only one are listed on the **Result** tab, farthest first, with distance, direction and continent. They are often the DX.
+The dB figures need a station that heard **both** antennas. On the **Result** tab: the farthest one-antenna station for each side, and a map of where they all were. The full lists (farthest first, with distance, direction and continent) are folded under **Every station that heard only one**. They are often the DX.
 
 ### DX
 
-**DX** = a station on another continent than your callsign's. The **DX** table on the **Result** tab gives, for each continent:
+**DX** = a station on another continent than your callsign's. The **DX by continent** table (folded, on the **Result** tab) gives, for each continent:
 
 - how many stations heard A and B, and how many heard only one;
 - who was louder at the ones that heard both, with ✓ or ?.
@@ -239,14 +239,14 @@ The dB figures need a station that heard **both** antennas. Stations that heard 
 
 ### Directional antennas
 
-Set it in **Directional antenna (optional)**: which side (A or B), the kind, and the direction in degrees. The setting is kept in the page link.
+Set it in **Check how this test was set up** → **Directional antenna (optional)**, before you show the result: which side (A or B), the kind, then tap the way it runs or points (N–S, NE–SW… for a wire; N, NE, E… for a beam). A map from your station shows it: broadside or front shaded in the antenna's colour, the ends or back in grey. **Fine-tune (°)** sets any other direction. The setting is kept in the page link.
 
-| Kind | Direction to enter | Groups |
+| Kind | Direction | Groups |
 |---|---|---|
-| Wire dipole or doublet | Either end of the wire (for example 315 for a wire running NW–SE) | **Off the side** (within 30° of broadside), **In between** (30°–60°), **Off the ends** (within 30° of the wire) |
+| Wire dipole or doublet | The way the wire runs (SE–NW = 135 or 315) | **Broadside** (within 30° of broadside), **In between** (30°–60°), **Off the ends** (within 30° of the wire) |
 | Beam | Where it points | **Front** (within 45°), **Sides** (45°–135°), **Back** (beyond 135°) |
 
-Each group shows who was louder there, from the stations that heard both, with ✓ or ?. A wire is usually best off the side and a vertical off the ends, so the overall figure can look close even when each wins its own directions.
+The groups are in the **Quick look** card. Each shows who was louder there, from the stations that heard both, with ✓ or ?. A wire is usually best broadside and a vertical off the ends, so the overall figure can look close even when each wins its own directions.
 
 </details>
 

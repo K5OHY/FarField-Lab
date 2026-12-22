@@ -330,7 +330,7 @@ def _direction_takeaway(names, q):
     for r in q["rows"]:
         side = sure_side(r) if r.get("dir") else None
         if side:
-            wins[side].append(r["label"].replace("Toward ", "toward ").replace("Off the", "off the").replace("In between", "in between")
+            wins[side].append(r["label"].replace("Toward ", "toward ").replace("Broadside", "broadside").replace("Off the", "off the").replace("In between", "in between")
                               .replace("Front", "to the front").replace("Sides", "to the sides").replace("Back", "to the back"))
     parts = []
     for side in ("B", "A") if len(wins["B"]) >= len(wins["A"]) else ("A", "B"):

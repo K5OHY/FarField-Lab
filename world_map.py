@@ -320,3 +320,43 @@ def azimuth_map_figure(lat0, lon0, points, names, callsign, units="mi", radius_k
     ax.set_xlim(-R * 1.12, R * 1.12)
     ax.set_ylim(-R * 1.12, R * 1.12)
     return fig
+
+
+def aim_preview_figure(lat0, lon0, callsign, deg, kind, color, size=4.6):
+    """A small world map centred on the station showing where a directional antenna is best: a wire as a dashed line with its
+    broadside (best) and off-the-ends areas shaded, or a beam as an arrow with its front and back shaded."""
+    import pandas as pd
+    empty = pd.DataFrame(columns=["km", "bearing", "group", "gap", "snr_a", "snr_b"])
+    fig = azimuth_map_figure(lat0, lon0, empty, {"A": "A", "B": "B"}, callsign, "mi", MAX_KM, "dots", False, size=size,
+                             backdrop="#0b1119")
+    ax = fig.axes[0]
+    R = MAX_KM
+
+    def wedge(center, half, fc, alpha):
+        ax.add_patch(Wedge((0, 0), R, 90 - (center + half), 90 - (center - half), facecolor=fc, alpha=alpha, edgecolor="none",
+                           zorder=5))
+
+    def label(bearing, text, fc):
+        ax.text(0.6 * R * np.sin(np.radians(bearing)), 0.6 * R * np.cos(np.radians(bearing)), text, color=fc, fontsize=8,
+                fontweight="bold", ha="center", va="center", zorder=7, bbox=dict(fc="#0b1119", ec="none", alpha=0.75, pad=1.5))
+
+    def xy(bearing, r):
+        return r * np.sin(np.radians(bearing)), r * np.cos(np.radians(bearing))
+
+    if kind == "beam":
+        wedge(deg, 45, color, 0.3)
+        wedge(deg + 180, 45, "#8a8f98", 0.2)
+        (x0, y0), (x1, y1) = xy(deg, 0), xy(deg, 0.95 * R)
+        ax.annotate("", xy=(x1, y1), xytext=(x0, y0), arrowprops=dict(arrowstyle="-|>", color="white", lw=2.2), zorder=6)
+        label(deg + 25, "FRONT", color)
+        label(deg + 180, "BACK", "#c9ccd1")
+    else:
+        for c in (deg + 90, deg - 90):
+            wedge(c, 30, color, 0.3)
+            label(c, "BROADSIDE", color)
+        for c in (deg, deg + 180):
+            wedge(c, 30, "#8a8f98", 0.2)
+            label(c + 18, "OFF THE END", "#c9ccd1")
+        (x0, y0), (x1, y1) = xy(deg, 0.97 * R), xy(deg + 180, 0.97 * R)
+        ax.plot([x0, x1], [y0, y1], color="white", lw=2.2, ls=(0, (6, 4)), zorder=6)
+    return fig

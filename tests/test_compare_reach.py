@@ -44,7 +44,7 @@ class AimBreakdown(unittest.TestCase):
         tb = _table([("R1", 2000, 45, -6), ("R2", 2000, 50, -8), ("R3", 2000, 315, -12), ("R5", 2500, 40, -15)])
         shared = _shared([("R1", 45, -4.0), ("R2", 50, -4.0), ("R3", 315, 4.0)])
         t = cr.aim_breakdown(ta, tb, shared, 315, cr.WIRE).set_index("label")
-        side, ends = t.loc["Off the side"], t.loc["Off the ends"]
+        side, ends = t.loc["Broadside"], t.loc["Off the ends"]
         self.assertEqual((side["a"], side["b"], side["only_b"], side["compared"]), (2, 3, 1, 2))
         self.assertAlmostEqual(side["delta"], -4.0)
         self.assertEqual((ends["a"], ends["b"], ends["only_a"], ends["compared"]), (2, 1, 1, 1))
@@ -55,7 +55,7 @@ class AimBreakdown(unittest.TestCase):
         shared = _shared([(f"S{i}", 45, -3.0 - 0.1 * i) for i in range(5)] + [(f"E{i}", 315, 4.0 + 0.1 * i) for i in range(5)])
         t = cr.aim_breakdown(ta, ta, shared, 315, cr.WIRE)
         line = cr.aim_point(t, NAMES, "B", cr.WIRE, 315)
-        self.assertIn("Off the side: Doublet +3.2 dB (5 receivers)", line)
+        self.assertIn("Broadside: Doublet +3.2 dB (5 receivers)", line)
         self.assertIn("Off the ends: Vertical +4.2 dB (5 receivers)", line)
         self.assertIn("In between: none compared", line)
         self.assertIn("NW–SE", line)
@@ -145,6 +145,21 @@ class AimInTheLink(unittest.TestCase):
 
     def test_neither_leaves_it_out(self):
         self.assertNotIn("aim", test_link.params({"cmp_aim_side": "Neither"}, "mi"))
+
+
+
+class DirectionButtons(unittest.TestCase):
+    def test_a_button_lights_for_its_direction_either_way_round(self):
+        from views.compare_view import _aim_pick_label
+        self.assertEqual(_aim_pick_label(315, beam=False), "SE–NW")  # a wire running NW–SE is the same wire
+        self.assertEqual(_aim_pick_label(135, beam=False), "SE–NW")
+        self.assertEqual(_aim_pick_label(90, beam=True), "E")
+        self.assertIsNone(_aim_pick_label(300, beam=False))  # fine-tuned off every button: none lit
+
+    def test_the_map_draws_a_wire_and_a_beam(self):
+        from world_map import aim_preview_figure
+        for kind, deg in (("wire", 315), ("beam", 45)):
+            self.assertIsNotNone(aim_preview_figure(31.98, -102.13, "K5OHY", deg, kind, charts.COLOR_B))
 
 
 if __name__ == "__main__":

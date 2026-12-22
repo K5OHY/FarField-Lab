@@ -1,5 +1,5 @@
 """Beyond the shared receivers: who heard only one antenna, how each antenna did with DX (receivers on other continents), and
-the result split by where a directional antenna points (front, side and back for a beam; off the side and off the ends for a
+the result split by where a directional antenna points (front, side and back for a beam; broadside and off the ends for a
 wire dipole or doublet).
 
 Plain pandas / numpy, no Streamlit. Every function takes the receiver tables `analyze()` returns: `ta` and `tb` (one row per
@@ -17,14 +17,14 @@ CONTINENTS = {"NA": "North America", "SA": "South America", "EU": "Europe", "AF"
               "AN": "Antarctica"}
 BEAM, WIRE = "beam", "wire"
 # (label, lowest, highest) in degrees away from where the antenna is best: for a beam 0 = straight ahead, 180 = straight behind;
-# for a wire 0 = broadside (off the side), 90 = along the wire (off the ends)
+# for a wire 0 = broadside, 90 = along the wire (off the ends)
 AIM_GROUPS = {
     BEAM: [("Front", 0, 45), ("Sides", 45, 135), ("Back", 135, 180.01)],
-    WIRE: [("Off the side", 0, 30), ("In between", 30, 60), ("Off the ends", 60, 90.01)],
+    WIRE: [("Broadside", 0, 30), ("In between", 30, 60), ("Off the ends", 60, 90.01)],
 }
 AIM_NOTES = {
     BEAM: {"Front": "within 45° of where it points", "Sides": "45–135° off", "Back": "more than 135° off"},
-    WIRE: {"Off the side": "within 30° of broadside", "In between": "30–60° off broadside", "Off the ends": "within 30° of the wire"},
+    WIRE: {"Broadside": "within 30° of broadside", "In between": "30–60° off broadside", "Off the ends": "within 30° of the wire"},
 }
 _continent_seen = {}
 
@@ -141,7 +141,7 @@ def _in(off, lo, hi):
 
 
 def aim_breakdown(ta, tb, shared, aim_deg, kind):
-    """The comparison split by where a directional antenna is best. One row per group (front / sides / back, or off the side /
+    """The comparison split by where a directional antenna is best. One row per group (front / sides / back, or broadside /
     in between / off the ends): how many receivers heard each side, only one side, were compared, and the A-minus-B average
     with its 95 % range."""
     off_a, off_b = off_aim(ta["bearing"], aim_deg, kind), off_aim(tb["bearing"], aim_deg, kind)
@@ -157,7 +157,7 @@ def aim_breakdown(ta, tb, shared, aim_deg, kind):
 
 
 def aim_point(table, names, side, kind, aim_deg, receiver_word="receiver"):
-    """One line for the summary: the result in each group, e.g. 'Off the side: Doublet +3.3 dB (117) · …'."""
+    """One line for the summary: the result in each group, e.g. 'Broadside: Doublet +3.3 dB (117) · …'."""
     what = (f"{names[side]} is a beam pointing {aim_deg:.0f}° ({compass(aim_deg)})" if kind == BEAM else
             f"{names[side]} is a wire running {aim_deg:.0f}°–{(aim_deg + 180) % 360:.0f}° "
             f"({compass(aim_deg)}–{compass(aim_deg + 180)})")

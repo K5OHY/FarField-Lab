@@ -870,6 +870,17 @@ class ComparePage(unittest.TestCase):
         self.assertNotIn("Signal advantage", " ".join(m.value for m in at.markdown))  # no winner before you check the setup
         self.assertEqual(len([b for b in at.main.button if b.label.startswith("This matches what I did")]), 1)
 
+    def test_the_directional_antenna_is_set_before_the_result(self):
+        at = page_after_example("compare_page", "map", as_own_spots=True).run()
+        self.assertFalse(at.session_state["setup_ok"])
+        side = [r for r in at.radio if r.label == "Which one is directional?"]
+        self.assertEqual(len(side), 1)  # there before "This matches what I did"
+        side[0].set_value("B").run()
+        self.assertEqual(errors(at), [])
+        at.pills(key="cmp_aim_pick").set_value("SE–NW").run()  # tapping a button sets the degrees
+        self.assertEqual(errors(at), [])
+        self.assertEqual([n.value for n in at.number_input if n.label.startswith("Fine-tune")], [135])
+
     def test_a_result_across_two_bands_is_called_a_band_comparison(self):
         at = page_after_example("compare_page", "map", as_own_spots=True).run()
         [b for b in at.main.button if b.label.startswith("This matches what I did")][0].click()

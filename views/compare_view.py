@@ -93,7 +93,6 @@ from compare_reach import (
     CONTINENTS,
     aim_breakdown,
     aim_point,
-    compass,
     continent_of,
     dx_breakdown,
     dx_call,
@@ -106,7 +105,7 @@ from maps import ZOOM_HINT, build_map, compute_stats
 from pdfs import compare_report_pdf
 from ui_common import KM_PER_MILE, SPLIT_FREQ, _pretty_date, _views, clean_name, esc, kept_chart
 from views import test_link
-from world_map import MAX_KM, MIN_CELL, azimuth_map_figure, fit_radius_km
+from world_map import MAX_KM, MIN_CELL, aim_preview_figure, azimuth_map_figure, fit_radius_km
 from wspr_data import WsprError
 
 
@@ -737,24 +736,53 @@ def _quick_look(an, verdict, names, units, dx_info, aim, aim_table):
                    + ("" if aim else " · Beam or dipole? Say which way it points in *How this test was set up*."))
 
 
-def _aim_inputs(names):
+WIRE_PICKS = {"N–S": 0, "NE–SW": 45, "E–W": 90, "SE–NW": 135}  # anything in between: the degrees box
+BEAM_PICKS = {"N": 0, "NE": 45, "E": 90, "SE": 135, "S": 180, "SW": 225, "W": 270, "NW": 315}
+
+
+def _aim_pick_label(deg, beam):
+    """The button that matches `deg`, or None when it was fine-tuned off every button (a wire runs both ways, so 315 is SE–NW)."""
+    picks = BEAM_PICKS if beam else WIRE_PICKS
+    deg = int(deg) % (360 if beam else 180)
+    return next((label for label, d in picks.items() if d == deg), None)
+
+
+def _aim_picked():
+    """A direction button was pressed: it sets the degrees (pressing the lit one again changes nothing)."""
+    label = st.session_state.get("cmp_aim_pick")
+    picks = BEAM_PICKS if st.session_state.get("cmp_aim_kind") == test_link.AIM_KINDS["beam"] else WIRE_PICKS
+    if label in picks:
+        st.session_state["cmp_aim_deg"] = picks[label]
+
+
+def _aim_inputs(names, home, callsign):
     """Optional: which side is a directional antenna and which way it points, so the result can be split by front, side and back
-    (a beam) or off the side and off the ends (a wire dipole or doublet). Returns (side, kind, degrees) or None."""
+    (a beam) or broadside and off the ends (a wire dipole or doublet). Picked with compass buttons and shown on a map centred on
+    the station; the degrees fine-tune it. Returns (side, kind, degrees) or None."""
+    for key in ("cmp_aim_side", "cmp_aim_kind", "cmp_aim_deg"):
+        if key in st.session_state:  # set again so the boxes show a value a link filled in on an earlier run (the browser
+            st.session_state[key] = st.session_state[key]  # otherwise draws them at their defaults while the result uses it)
     with _box("Directional antenna (optional)"):
-        st.caption("Say which way it points and the result is also split by where that antenna should be best.")
-        c1, c2, c3 = st.columns([1.3, 1.7, 1])
-        side = c1.radio("Which one is directional?", ["Neither", "A", "B"], horizontal=True, key="cmp_aim_side",
+        st.caption("A beam, dipole or doublet? Say which way it points and the result is also split by where it should be best.")
+        side = st.radio("Which one is directional?", ["Neither", "A", "B"], horizontal=True, key="cmp_aim_side",
                         format_func=lambda x: x if x == "Neither" else f"{x}: {names[x]}")
-        kinds = list(test_link.AIM_KINDS.values())
-        kind = c2.radio("What kind", kinds, key="cmp_aim_kind", disabled=side == "Neither")
-        beam = kind == test_link.AIM_KINDS["beam"]
-        deg = c3.number_input("Points toward (°)" if beam else "Wire runs (°)", min_value=0, max_value=359, step=5,
-                              key="cmp_aim_deg", disabled=side == "Neither",
-                              help=("Where the beam points: 0 = N, 90 = E, 180 = S, 270 = W." if beam else
-                                    "The direction the wire runs, either end: a wire running NW–SE is 315 (or 135). "
-                                    "It is best broadside, at right angles to the wire."))
         if side == "Neither":
             return None
+        controls, picture = st.columns([1.35, 1])
+        kinds = list(test_link.AIM_KINDS.values())
+        kind = controls.radio("What kind", kinds, key="cmp_aim_kind")
+        beam = kind == test_link.AIM_KINDS["beam"]
+        st.session_state.setdefault("cmp_aim_deg", 0)
+        st.session_state["cmp_aim_pick"] = _aim_pick_label(st.session_state["cmp_aim_deg"], beam)
+        controls.pills("Which way does it point?" if beam else "Which way does the wire run?",
+                       list(BEAM_PICKS if beam else WIRE_PICKS), key="cmp_aim_pick", on_change=_aim_picked)
+        deg = controls.number_input("Fine-tune (°)", min_value=0, max_value=359, step=1, key="cmp_aim_deg",
+                                    help=("Where the beam points: 0 = N, 90 = E, 180 = S, 270 = W." if beam else
+                                          "The direction the wire runs, either end: a wire running NW–SE is 315 (or 135). "
+                                          "It is best broadside, at right angles to the wire."))
+        if home is not None:
+            _chart(picture, aim_preview_figure, home[0], home[1], callsign, int(deg), BEAM if beam else "wire",
+                   COLOR_A if side == "A" else COLOR_B)
         return side, BEAM if beam else "wire", int(deg)
 
 
@@ -770,27 +798,40 @@ def _lead_cell(names, delta, lo, hi):
     return text + (", sure" if lo > 0 or hi < 0 else ", not sure")
 
 
-def _only_one_section(an, names, noun, units):
-    """Who heard only A and who heard only B, farthest first: these receivers are not in the dB figure."""
+def _only_one_section(an, names, noun, units, points, home, callsign, scale):
+    """Who heard only one antenna: the farthest each side in one line, where they all were on a small map, and the full lists
+    folded. These receivers are not in the dB figure."""
     only_a, only_b = only_one(an["ta"], an["tb"])
     if not len(only_a) and not len(only_b):
         return
     k = KM_PER_MILE if units == "mi" else 1
-    st.markdown("##### Heard only one antenna")
-    st.caption(f"These {noun}s heard one side and not the other, so they are not in the dB figure: that needs a {noun} that "
-               "heard both. The farthest of them are often the DX.")
-    cols = st.columns(2)
-    for col, side, t in ((cols[0], "A", only_a), (cols[1], "B", only_b)):
-        col.markdown(f"{'🔵' if side == 'A' else '🟠'} **Only {names[side]}: {len(t)}**")
+
+    def far(side, t):
         if not len(t):
-            continue
-        best = t.iloc[0]
-        col.caption(f"Farthest: **{t.index[0]}**, {best['km'] / k:,.0f} {units} {best['compass']}"
-                    + (f", {CONTINENTS.get(best['continent'], best['continent'])}" if best["continent"] else ""))
-        col.dataframe(pd.DataFrame({
-            noun.capitalize(): t.index, units: (t["km"] / k).round().astype(int), "Dir": t["compass"],
-            "Cont.": [c or "?" for c in t["continent"]], "SNR": t["snr"].round().astype(int)}),
-            hide_index=True, width="stretch", height=min(35 * (len(t) + 1) + 3, 250))
+            return ""
+        row = t.iloc[0]
+        return (f'<b style="color:{COLOR_A if side == "A" else COLOR_B}">● {esc(t.index[0])} {row["km"] / k:,.0f} {units} '
+                f'{row["compass"]}</b>')
+    one = points[points["group"].isin(["only_a", "only_b"])] if points is not None and len(points) else None
+    map_col, text_col = st.columns([1, 1]) if one is not None and len(one) and home is not None else (None, st)
+    text_col.markdown("**Farthest heard by only one**<br>" + "<br>".join(x for x in (far("A", only_a), far("B", only_b)) if x),
+                      unsafe_allow_html=True)
+    if map_col is not None:
+        _chart(map_col, azimuth_map_figure, home[0], home[1], one, names, callsign, units,
+               min(fit_radius_km(one, "dots", include_points=True), MAX_KM), "dots", True, scale)
+        text_col.caption(f"The map: where the {len(one)} {noun}s that heard only one antenna were. ○ only {names['A']} (blue) · "
+                         f"○ only {names['B']} (orange).")
+    with st.expander(f"Every {noun} that heard only one ({len(only_a)} · {len(only_b)})", key="only_one_lists"):
+        st.caption(f"Not in the dB figures: those need a {noun} that heard both.")
+        cols = st.columns(2)
+        for col, side, t in ((cols[0], "A", only_a), (cols[1], "B", only_b)):
+            col.markdown(f"{'🔵' if side == 'A' else '🟠'} **Only {names[side]}: {len(t)}**")
+            if not len(t):
+                continue
+            col.dataframe(pd.DataFrame({
+                noun.capitalize(): t.index, units: (t["km"] / k).round().astype(int), "Dir": t["compass"],
+                "Cont.": [c or "?" for c in t["continent"]], "SNR": t["snr"].round().astype(int)}),
+                hide_index=True, width="stretch", height=min(35 * (len(t) + 1) + 3, 250))
 
 
 def _dx_section(dx, names, noun):
@@ -798,11 +839,18 @@ def _dx_section(dx, names, noun):
     if dx is None:
         return
     home = CONTINENTS.get(dx["home"], dx["home"])
-    st.markdown(f"##### DX: {noun}s outside {home}")
     t = dx["total"]
     if not t["a"] and not t["b"]:
-        st.caption(f"No {noun} on another continent heard either side.")
+        st.caption(f"DX: no {noun} outside {home} heard either side.")
         return
+    box = st.expander(f"DX by continent: {noun}s outside {home} ({t['a']} · {t['b']})", key="dx_table")
+    with box:
+        _dx_table(dx, names, noun)
+
+
+def _dx_table(dx, names, noun):
+    """The DX table: for each continent, how many heard each side and only one, and who was louder at the ones that heard both."""
+    t = dx["total"]
     rows = dx["rows"].to_dict("records") + ([t] if len(dx["rows"]) > 1 else [])
     st.dataframe(pd.DataFrame({
         "Where": [r["label"] for r in rows],
@@ -814,24 +862,6 @@ def _dx_section(dx, names, noun):
     st.caption(f"DX = a {noun} on a continent other than yours, from its callsign. *Louder there* is the average difference at "
                f"the DX {noun}s that heard both (*Compared*); *sure* means its whole 95% range is on that side. 🔵 = {names['A']}, "
                f"🟠 = {names['B']}. Only {noun}s counted in the comparison are here.")
-
-
-def _aim_section(table, names, noun, aim):
-    """The result split by where the directional antenna should be best."""
-    side, kind, deg = aim
-    title = "Front, sides and back" if kind == BEAM else "Off the side and off the ends"
-    st.markdown(f"##### {title}")
-    what = (f"{names[side]} points {deg}° ({compass(deg)})" if kind == BEAM else
-            f"{names[side]}'s wire runs {deg}°–{(deg + 180) % 360}° ({compass(deg)}–{compass(deg + 180)}), so it is best toward "
-            f"{(deg + 90) % 360}° and {(deg + 270) % 360}° ({compass(deg + 90)} and {compass(deg + 270)})")
-    st.caption(f"{what}. " + "; ".join(f"*{l}* = {n}" for l, n in zip(table["label"], table["note"]))
-               + f". 🔵 = {names['A']}, 🟠 = {names['B']}. Change it in *How this test was set up*.")
-    st.dataframe(pd.DataFrame({
-        "Where": table["label"],
-        "Louder there": [_lead_cell(names, d, lo, hi) for d, lo, hi in zip(table["delta"], table["lo"], table["hi"])],
-        "Compared": table["compared"], "🔵 heard": table["a"], "🟠 heard": table["b"],
-        "Only 🔵": table["only_a"], "Only 🟠": table["only_b"]}),
-        hide_index=True, width="stretch", height=min(35 * (len(table) + 1) + 3, 200))
 
 
 @st.cache_data(show_spinner=False, max_entries=12, ttl=3600)
@@ -1601,6 +1631,8 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
         if spots_a.empty or spots_b.empty:
             st.warning("One side has no spots. Adjust the selection above, or the filters in the sidebar.")
             return
+        aim = _aim_inputs({"A": clean_name(name_a) or clean_name(sep["default"]["A"]) or "A",
+                           "B": clean_name(name_b) or clean_name(sep["default"]["B"]) or "B"}, home, callsign)
         if not confirmed:
             st.button("This matches what I did: show the result", type="primary", key="confirm_setup",
                       on_click=lambda: st.session_state.update(setup_ok=True, _scroll_top=True))
@@ -1687,7 +1719,6 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                 watts_b = c2.number_input(f"Power for {names['B']} (watts)", min_value=0.0, value=0.0, step=5.0)
                 pa, pb = db_from_watts(watts_a), db_from_watts(watts_b)
                 normalize = True
-        aim = _aim_inputs(names)
 
         full_a, full_b = spots_a, spots_b  # the Receiver by receiver tab always starts from these
         lin = bool(sep.get("blocks"))  # a long test: each receiver's average power, not the middle of its reports
@@ -1872,14 +1903,9 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
             st.markdown(reach_bar_html(r["only_a"], r["both"], r["only_b"]), unsafe_allow_html=True)
             st.caption(f"Each {noun} is counted once, however many times it spotted you. A *spot* is one report, so "
                        "spots always outnumber stations.")
-            st.markdown(_shared_counts_note(an, noun))
-            _only_one_section(an, names, noun, units)
+            st.caption(_shared_counts_note(an, noun))
+            _only_one_section(an, names, noun, units, pdf_ctx["az_points"], home, callsign, scale)
             _dx_section(dx_info, names, noun)
-            if aim_table is not None:
-                _aim_section(aim_table, names, noun, aim)
-            else:
-                st.caption("Is one of them a beam or a dipole? Say which way it points in *How this test was set up* and the "
-                           "result is also split into front, side and back.")
 
             st.subheader("Timeline")
             _chart(st, timeline_chart, map_a, map_b, names)
