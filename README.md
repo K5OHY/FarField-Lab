@@ -20,7 +20,7 @@ It uses reception reports from the [Reverse Beacon Network](https://www.reverseb
 You can explore these without uploading a file or owning any equipment.
 
 - **[My spots](https://farfieldlab.streamlit.app/):** open it and click **Try an example** to explore a real reception map.
-- **[Compare antennas](https://farfieldlab.streamlit.app/compare):** open it and choose one of the real antenna tests.
+- **[Compare antennas](https://farfieldlab.streamlit.app/compare):** open it, click **Show me an example** and choose one of the real antenna tests.
 - **[Band conditions](https://farfieldlab.streamlit.app/conditions):** there is nothing to load. Enter your callsign or the grid square you are operating from, and see which bands look open near you right now.
 - **[Log analysis](https://farfieldlab.streamlit.app/log):** open it and choose an example log, such as a POTA or SOTA activation. In *My biggest at Bush House*, find the station that worked all five bands, then explore where RBN reported the activation.
 

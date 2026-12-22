@@ -718,7 +718,7 @@ _FOLD_CSS = ("<style>.st-key-full_summary details{border:1.5px solid rgba(128,12
 
 def _main_line(an, names, rounds):
     """The full summary's main numbers in one line for the top of the Quick look: the dB with its range, how many stations it
-    rests on, and the rounds, e.g. '+4.4 dB (95% range 2.7–6.0) · 40 stations compared · Doublet won 4 of 4 rounds'."""
+    rests on, and the rounds, e.g. '+4.4 dB (95% range 2.7–6.0) · 40 stations compared · Doublet stronger in 4 of 4 rounds'."""
     s = an["strength"]
     if not s["n"]:
         return ""
@@ -728,8 +728,8 @@ def _main_line(an, names, rounds):
              f"{s['n']} station{'s' if s['n'] != 1 else ''} compared"]
     if rounds is not None and len(rounds) >= 3:
         a_r, b_r = int((rounds["delta"] > 0).sum()), int((rounds["delta"] < 0).sum())
-        lead, won = ("A", a_r) if a_r >= b_r else ("B", b_r)
-        parts.append(f"{esc(names[lead])} won {won} of {len(rounds)} rounds")
+        lead, ahead = ("A", a_r) if a_r >= b_r else ("B", b_r)
+        parts.append(f"{esc(names[lead])} stronger in {ahead} of {len(rounds)} rounds")
     return " · ".join(parts)
 
 
@@ -882,7 +882,7 @@ def _dx_table(dx, names, noun):
         "Where": [r["label"] for r in rows],
         "Louder there": [f"({_lead_cell(names, r['left_delta'], math.nan, math.nan).replace(', too few', '')}, few reports)"
                          if not r["compared"] and r.get("left") else _lead_cell(names, r["delta"], r["lo"], r["hi"]) for r in rows],
-        "Compared": [f"{r['compared']} (+{r['left']} few)" if r.get("left") else r["compared"] for r in rows],
+        "Compared": [f"{r['compared']} (+{r['left']} few)" if r.get("left") else str(r["compared"]) for r in rows],  # all text: a column of text and numbers cannot be drawn
         "🔵 heard": [r["a"] for r in rows], "🟠 heard": [r["b"] for r in rows],
         "Only 🔵": [r["only_a"] for r in rows], "Only 🟠": [r["only_b"] for r in rows]}),
         hide_index=True, width="stretch", height=min(35 * (len(rows) + 1) + 3, 320))
@@ -1348,7 +1348,7 @@ def _test_setup(sep, names, kind, callsign, label, file_date, bands, pa, pb, off
 
 
 def _summary_tiles_html(an, names, rounds, noun):
-    """Three tiles above the summary: how much stronger the leader was, how many receivers that rests on, and who won the rounds."""
+    """Three tiles above the summary: how much stronger the leader was, how many receivers that rests on, and which was stronger in each round."""
     s, r = an["strength"], an["reach"]
     color = {"A": COLOR_A, "B": COLOR_B}
     if s["n"]:
@@ -1369,7 +1369,7 @@ def _summary_tiles_html(an, names, rounds, noun):
     tiles = [("Signal advantage", big, sub, edge), count_tile]
     if rounds is not None and len(rounds) >= 3:
         a_r, b_r = int((rounds["delta"] > 0).sum()), int((rounds["delta"] < 0).sum())
-        tiles.append(("Rounds won", f"A {a_r} · B {b_r}", f"of {len(rounds)} rounds, an A transmission and the B one after it", COLOR_TIE))
+        tiles.append(("Stronger in", f"A {a_r} · B {b_r}", f"of {len(rounds)} rounds, an A transmission and the B one after it", COLOR_TIE))
     elif s["n"]:
         tiles.append((f"{noun.capitalize()}s that were stronger on", f"A {s['wins_a']} · B {s['wins_b']}", f"tied at {s['ties']}", COLOR_TIE))
     cells = "".join(
@@ -1695,7 +1695,8 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                 try:
                     with st.spinner("Checking which receivers were on the band\u2026"):
                         listening, truncated = load_listening(next(iter(bands)), times.min().to_pydatetime(),
-                                                              (times.max() + pd.Timedelta(minutes=2)).to_pydatetime())
+                                                              (times.max() + pd.Timedelta(minutes=2)).to_pydatetime(),
+                                                              example=st.session_state.get("_example") or None)
                     if truncated:
                         # a cut-off list would leave out receivers that really were on the band, so it is not used to drop anyone
                         notes.warning("wspr.live's list of which receivers were on the band was cut off at its row limit, so I "
@@ -2004,8 +2005,8 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                                   "means fewer than 3 stations, so don't lean on it. A grey bar with a dashed edge, and *few* in the "
                                   "table, = stations that heard both but had too few reports for the Receiver by receiver setting: "
                                   "shown, not counted. "
-                                  "Longer paths usually mean a lower take-off angle. If one antenna wins close in and the "
-                                  "other wins far out, that's the signature of high-angle versus low-angle performance.")
+                                  "Longer paths usually mean a lower take-off angle. If one antenna is stronger close in and the "
+                                  "other far out, that's the signature of high-angle versus low-angle performance.")
 
         with tab_each:
             st.caption(f"Every {noun} that heard both antennas, side by side. Use the slider to leave out {noun}s with only a few "

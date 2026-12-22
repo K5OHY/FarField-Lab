@@ -894,7 +894,7 @@ def quick_tiles_html(names, tiles):
         tick = "✔" if winner == side else ""
         return f'<b style="color:{color}">{esc(value)}{tick}</b>'
     lines = "".join(
-        f'<div style="white-space:nowrap"><span style="opacity:.65">{esc(label)}</span> {num("A", a, w)} · {num("B", b, w)}</div>'
+        f'<div><span style="opacity:.65">{esc(label)}</span> <span style="white-space:nowrap">{num("A", a, w)} · {num("B", b, w)}</span></div>'
         for label, a, b, w in tiles)
     return f'<div style="font-size:.86rem;line-height:1.6">{lines}</div>'
 

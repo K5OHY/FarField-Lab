@@ -40,11 +40,12 @@ def _saved_listings():
     return found
 
 
-def listening(band, start, end):
+def listening(band, start, end, example=None):
     """What a saved example knows about which receivers were decoding on `band` between `start` and `end`, in the shape
-    wspr_data.fetch_listening returns, or None when no saved example covers that."""
+    wspr_data.fetch_listening returns, or None when no saved example covers that. A long test's list has only the slots its own
+    station sent in (`only_for`), so it is used only while that `example` is open, never for another station's test."""
     for saved, rows in _saved_listings():
-        if saved["band"] != band:
+        if saved["band"] != band or saved.get("only_for", example) != example:
             continue
         lo, hi = pd.Timestamp(saved["start"]), pd.Timestamp(saved["end"])
         if lo <= pd.Timestamp(start) and pd.Timestamp(end) <= hi:

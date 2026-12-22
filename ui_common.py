@@ -194,7 +194,7 @@ GUIDES = {
         shows=["Which antenna was stronger and by how many dB, with a range and a plain statement of how sure the test can be.",
                "How many stations heard both antennas, and what was left out and why.",
                "How the difference changes with distance and direction, and, for a long test, how it moved as conditions changed.",
-               "Real example tests you can open first, to see what a result looks like."],
+               "Real antenna tests to open first, under **Show me an example**."],
         limits="A short test, or few stations, gives a rough answer, and the page says so. The range shown is approximate: it does not include "
                "every source of error, such as changing band conditions or several receivers at one site. It compares what receivers heard, "
                "not the antennas' own patterns. It also cannot see how your two antennas affect each other: one that is connected but not in use, "
@@ -240,7 +240,7 @@ QUICK = [
     dict(key="compare", goal="Compare two antennas", icon=":material/balance:", page="Compare antennas",
          need="Reports from a test where you switched between two antennas. WSPR is the recommended test; RBN is a quick check for CW.",
          steps=["Load the spots from your test.", "Say how you switched, and check which antenna is A and which is B.", "Read the **Summary** card."],
-         note="Real example tests open from the page, so you can see a result first."),
+         note="Click **Show me an example** on that page to open a real antenna test."),
     dict(key="conditions", goal="Check which bands are open", icon=":material/public:", page="Band conditions",
          need="A callsign or grid square, your power and your mode. Nothing to upload.",
          steps=["Enter your callsign or a grid square (the one you are operating from, if you are portable), or use **My location**.", "Set your power and mode.",

@@ -43,8 +43,16 @@ def click(at, label):
     at.run()
 
 
+def pick_start(at, key):
+    """Answers "What are you doing?" on the empty Compare page: 'now', 'done' or 'example'."""
+    [b for b in at.main.button if b.key == f"start_{key}"][0].click()
+    at.run()
+
+
 def open_example(at, key):
-    """Opens an example on the Compare page the way a visitor does: click its card."""
+    """Opens an example on the Compare page the way a visitor does: ask for the examples, then open one."""
+    if not [b for b in at.main.button if b.key == f"hero_{key}"]:
+        pick_start(at, "example")
     [b for b in at.main.button if b.key == f"hero_{key}"][0].click()
     at.run()
 
@@ -622,19 +630,31 @@ class ComparePage(unittest.TestCase):
     def test_the_empty_page(self):
         from views import inputs
         at = page("compare_page").run()
-        with self.subTest("opens with the steps and just the Load and Start over buttons"):
+        words = lambda: " ".join(c.value for c in at.main.caption) + " " + " ".join(m.value for m in at.main.markdown)  # noqa: E731
+        starts = [f"start_{key}" for key in ("now", "done", "example")]
+        with self.subTest("opens with one question and nothing else to read"):
             self.assertEqual(errors(at), [])
+            self.assertEqual([b.key for b in at.main.button], starts)
+            self.assertIn("What are you doing?", words())
+            self.assertNotIn("With WSPR", words())
             self.assertEqual([b.label for b in at.sidebar.button], ["Load spots", "Start over"])
             self.assertEqual([s.key for s in at.sidebar.selectbox if s.key == "example_pick"], [])
-            text = " ".join(m.value for m in at.markdown)
-            self.assertIn("With WSPR", text)
-            self.assertIn("With RBN", text)
-        with self.subTest("shows every example as a labelled card"):
-            self.assertEqual([b.key for b in at.main.button], [f"hero_{key}" for key, _, _, _ in inputs.COMPARE_EXAMPLES])
-            text = " ".join(c.value for c in at.main.caption) + " " + " ".join(m.value for m in at.main.markdown)
-            for _, how, title, _ in inputs.COMPARE_EXAMPLES:
-                self.assertIn(how, text)
-                self.assertIn(title, text)
+        with self.subTest("Show me an example lists every test with its result"):
+            pick_start(at, "example")
+            self.assertEqual(errors(at), [])
+            self.assertEqual([b.key for b in at.main.button], starts + [f"hero_{e.key}" for e in inputs.COMPARE_EXAMPLES])
+            for e in inputs.COMPARE_EXAMPLES:
+                for part in (e.title, e.by, e.how, e.result):
+                    self.assertIn(part, words())
+        with self.subTest("Finished a test shows the steps, not the examples"):
+            pick_start(at, "done")
+            self.assertEqual([b.key for b in at.main.button], starts)
+            self.assertNotIn("With WSPR", words())
+        with self.subTest("Testing now shows how to run one"):
+            pick_start(at, "now")
+            self.assertEqual([b.key for b in at.main.button], starts)
+            self.assertIn("With WSPR", words())
+            self.assertIn("With RBN", words())
         with self.subTest("points to WSPRadar for same-cycle tests"):
             text = " ".join(c.value for c in at.main.caption)
             self.assertIn("https://www.wspradar.org/", text)
@@ -660,18 +680,43 @@ class ComparePage(unittest.TestCase):
             self.assertNotIn("No location for KW7MM/7", text)
             self.assertIn("KW7MM/7 shown at KW7MM's location", text)
 
-    def test_every_example_opens_from_its_card_with_a_short_note(self):
+    def _check_example(self, key):
+        """An example opens from the list, from its saved copy, with a short note and the result the list promises."""
+        import re
         from views import inputs
-        for key, _, _, _ in inputs.COMPARE_EXAMPLES:
-            with self.subTest(key):
-                at = page("compare_page").run()
-                [b for b in at.main.button if b.key == f"hero_{key}"][0].click()
-                at.run()
-                self.assertEqual(errors(at), [])
-                self.assertEqual(at.session_state["_example"], key)
-                notes = [i.value for i in at.info if i.value.startswith("This is an example")]
-                self.assertTrue(notes)
-                self.assertLess(len(notes[0]), 420)
+        promised = next(e.result for e in inputs.COMPARE_EXAMPLES if e.key == key)
+        at = page("compare_page").run()
+        open_example(at, key)
+        self.assertEqual(errors(at), [])
+        self.assertEqual(at.session_state["_example"], key)
+        self.assertTrue(at.session_state["setup_ok"])
+        self.assertTrue(any("Opened from a saved copy" in c.value for c in at.main.caption))
+        notes = [i.value for i in at.info if i.value.startswith("This is an example")]
+        self.assertTrue(notes)
+        self.assertLess(len(notes[0]), 420)
+        card = re.sub(r"<[^>]+>", " ", next(m.value for m in at.markdown if "QUICK LOOK" in m.value))
+        by_side = re.findall(r"(\w+) \+([\d.]+) dB (broadside|off the ends)", promised)
+        if by_side:  # a result by direction: each part is a sure row of the Quick look
+            text = lambda m: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", m.value)).lower()  # noqa: E731
+            rows = next(text(m) for m in at.markdown if "Broadside" in m.value)
+            for name, db, where in by_side:
+                self.assertRegex(rows, rf"{where} · \d+ {name.lower()} \+{re.escape(db)} db ✓")
+        else:
+            name, db = promised.rsplit(" +", 1)
+            self.assertIn(f"+{db} (95%", card)
+            self.assertIn(name.split()[0].lower(), card.split("+")[0].lower())   # the antenna the list names is the one the page names
+            self.assertNotIn("Too close", card)
+
+    def test_the_doublets_direction_does_not_stay_for_the_next_example(self):
+        at = page("compare_page").run()
+        open_example(at, "doublet15")
+        self.assertEqual((at.session_state["cmp_aim_side"], at.session_state["cmp_aim_deg"]), ("B", 315))
+        [b for b in at.main.button if b.label == "Close example and see the others"][0].click()
+        at.run()
+        self.assertEqual(errors(at), [])
+        open_example(at, "quick")
+        self.assertEqual(errors(at), [])
+        self.assertEqual(at.session_state["cmp_aim_side"], "Neither")
 
     def test_the_dx_commander_examples_use_two_callsigns_and_the_saved_data(self):
         for key, call, other, band, first in (("dxc20", "M0MCX", "M0XXT", "20m", "Delta loop"),
@@ -713,6 +758,7 @@ class ComparePage(unittest.TestCase):
         self.assertEqual(errors(at), [])
         self.assertEqual(at.session_state["src_in"], "WSPR")
         self.assertEqual(at.session_state["callsign_b_in"], "")
+        self.assertTrue([b for b in at.main.button if b.key == "hero_quick"])  # straight back to the list
         open_example(at, "quick")
         self.assertEqual(errors(at), [])
         self.assertIsNone(at.session_state["tx_call_b"])
@@ -1268,8 +1314,7 @@ class ComparePage(unittest.TestCase):
         self.assertIsNone(at.session_state["raw"])
         self.assertEqual(at.session_state["callsign_in"], "")
         self.assertEqual(at.session_state["src_in"], "WSPR")
-        from views import inputs
-        self.assertEqual(len([b for b in at.main.button if b.key.startswith("hero_")]), len(inputs.COMPARE_EXAMPLES))  # all the cards
+        self.assertEqual([b.key for b in at.main.button], ["start_now", "start_done", "start_example"])  # the page as it opens
 
     def test_a_compare_example_does_not_follow_you_to_my_spots(self):
         at = page_after_example("spots_page", "quick").run()
@@ -1294,6 +1339,14 @@ class ComparePage(unittest.TestCase):
         [r for r in at.sidebar.radio if r.key == "net_in"][0].set_value("RBN")
         at.run()
         self.assertIsNotNone(at.session_state["raw"])
+
+
+def _example_test(key):
+    return lambda self: self._check_example(key)
+
+
+for _key in ("doublet15", "doublet17", "doublet20", "vert2", "quick", "rbn", "long", "rez", "dxc20", "dxc40"):  # one test each, so they run side by side
+    setattr(ComparePage, f"test_example_{_key}_opens_and_gives_the_result_in_the_list", _example_test(_key))
 
 
 class SkippedTransmissions(unittest.TestCase):

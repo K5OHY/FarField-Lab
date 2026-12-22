@@ -394,10 +394,10 @@ def load_wspr(tx_call, start, end):
 
 
 @st.cache_data(show_spinner=False, ttl=60)
-def load_listening(band, start, end):
+def load_listening(band, start, end, example=None):
     """Which receivers were decoding on `band` in each slot. Remembered for a minute because the screen redraws often. The
-    saved examples carry their own copy, so they work without asking wspr.live."""
-    saved = example_data.listening(band, start, end)
+    saved examples carry their own copy, so they work without asking wspr.live (`example` is the one that is open)."""
+    saved = example_data.listening(band, start, end, example)
     if saved is not None:
         return saved
     key = f"{band}|{pd.Timestamp(start):%Y-%m-%d %H:%M:%S}|{pd.Timestamp(end):%Y-%m-%d %H:%M:%S}"

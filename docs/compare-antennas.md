@@ -15,7 +15,7 @@ It compares the reports from the same receivers while you switch between antenna
   - **RBN is a quick check for CW.**
 - **How long:** at least 8 to 12 transmissions (16 to 24 minutes); 16 to 28 is better. Repeat it on another day before you trust the result.
   - Shorter tests, down to 4 transmissions, can be read but may be too close to call.
-- **Or skip all of this** and click **Open this example** on any card to look at a real test first.
+- **Or skip all of this:** click **Show me an example** and open a real test first.
 
 ## Run a WSPR test
 
@@ -31,7 +31,7 @@ For a long test with one antenna for 30 minutes or an hour at a time, or for a q
 
 ## Get your first result
 
-1. Open **Compare antennas**. To look first, click **Open this example**.
+1. Open **Compare antennas** and click **Finished a test**. (**Testing now** shows how to run one; **Show me an example** lists real tests.)
 2. In the sidebar, type your **Callsign** (the one your WSPR transmitter sends) and pick the **Date (UTC)**. Under **Filters**, set **Band** to the band you tested: the page compares one band at a time.
 3. Click **Load spots**.
 4. The page guesses how you switched. In **Check how this test was set up**, name your antennas if you like, then check **How did you switch antennas?**, **Transmissions in your test**, **Starting at (UTC)**, **Order** and the **Antenna** column against your notes. Fix any row that is wrong. A beam, dipole or doublet? Set **Directional antenna (optional)** too.
@@ -40,11 +40,11 @@ For a long test with one antenna for 30 minutes or an hour at a time, or for a q
 
 ## Read the result
 
-Open the first example (a 40m loop against a 20m dipole, 12 transmissions on 20m). The Summary says the dipole was stronger by **4.8 dB** (95% range 3.9 to 5.8 dB), measured at 158 receivers, and it won all 6 rounds. Read it like this:
+Click **Show me an example** and open *40m loop vs 20m dipole* (12 transmissions on 20m). The Summary says the dipole was stronger by **4.8 dB** (95% range 3.9 to 5.8 dB), measured at 158 receivers, and it was stronger in all 6 rounds. Read it like this:
 
 - **How much:** the number and its range. Here the whole range is above zero, so the dipole really was stronger in this test. A range that crosses zero means too close to call.
 - **How many receivers:** 189 receivers heard both antennas. The slider kept 160 of them (at least 2 reports on each antenna), and 158 of those heard both in the same pair of transmissions, so 158 were compared. A handful of receivers can mislead; a hundred or more give the number weight.
-- **How consistent:** the dipole won 6 of 6 rounds (an A transmission and the B one after it). An antenna that wins only some rounds points to changing conditions.
+- **How consistent:** the dipole was stronger in 6 of 6 rounds (an A transmission and the B one after it). An antenna that is stronger in only some rounds points to changing conditions.
 - **What it covers:** this test and the paths it sampled (here toward N, NE, E and NW). It does not mean the dipole is better in every direction or in every condition. Repeat the test on another day.
 
 A side is called ahead only when the whole range is on its side of zero and the gap is at least 1 dB. A smaller gap is called *no meaningful difference*. That does not prove the antennas are identical.
@@ -53,7 +53,7 @@ A side is called ahead only when the whole range is on its side of zero and the 
 
 The same answer as pictures, at the top of the result, in one small card:
 
-- **One line:** the verdict, plus *but it depends on direction* when each antenna won somewhere. Under it, the main numbers: the dB with its 95% range, how many stations it rests on, and rounds won.
+- **One line:** the verdict, plus *but it depends on direction* when each antenna was stronger somewhere. Under it, the main numbers: the dB with its 95% range, how many stations it rests on, and how many rounds each was stronger in.
 - **Who was louder, and where:** one thin bar per row. Blue to the left = A louder, orange to the right = B louder. Bar = average, line = 95% range. The number names the winner (*Doublet +3.5 dB*). ✓ = sure (the range is clear of zero). A grey row = not sure.
   - Rows: **Overall**, then the directions that stood out (or the front, sides and back of a directional antenna, if you set one), then **DX**. The number after each row's name is how many stations.
 - **Compass rose:** the same colours by direction. A wire antenna is drawn as a dashed line, a beam as an arrow.
@@ -99,12 +99,16 @@ The app asks WSPR or RBN sources for spots of your callsign (or callsigns), and 
 
 ## The real examples
 
-**Just looking? Open an example.** The Compare page opens with six real tests, each set up the way it was run and each labelled with how its antennas were switched:
+**Just looking? Open an example.** Click **Show me an example** on the Compare page for a list of ten real tests, each with its result. **Open** loads the full result, set up the way the test was run:
 
-- **Switched after every transmission:** a 40m loop against a 20m dipole, 12 transmissions, and a quarter-wave vertical against a 2 element vertical on 1 November 2026, 16 transmissions with four in the middle left out (both K5OHY).
-- **Long alternating blocks:** Dale's (N3HXZ) nine-hour test of a Performer (tuned elevated quarter-wave) against a 17 ft whip on a 5:1 unun, switched every 30 minutes.
-- **Told apart by frequency:** a quick CW check on the Reverse Beacon Network, the same loop and dipole on 14069.5 and 14070.5 kHz (K5OHY).
-- **Each antenna has its own callsign:** two short WSPR tests by Callum (M0MCX, DX Commander) on 14 January 2026, a delta loop against a vertical, on 20m and on 40m. A is the antenna that sent first, as in his log: the delta loop (M0MCX) on 20m and the vertical (M0XXT) on 40m. Each is only three pairs of transmissions, so treat them as a demonstration of how the page works and what a short test can and cannot say, not a ruling on the antennas.
+- **Vertical vs 44 ft doublet** (K5OHY, 20 December 2026): the same pair on 15m, 17m and 20m, 8 transmissions each. The doublet is a wire, so these also show the result by direction. On 20m it is too close to call overall, but each antenna was stronger in its own direction.
+- **Quarter-wave vs 2 element vertical** (K5OHY, 20m, 1 November 2026): 16 transmissions with four in the middle left out.
+- **40m loop vs 20m dipole** (K5OHY, 20m): 12 WSPR transmissions, and the same pair as a quick CW check on the Reverse Beacon Network, on 14069.5 and 14070.5 kHz.
+- **17 ft whip vs Performer** (Dale, N3HXZ, 20m): nine hours, switched every 30 minutes. The whip was on a 5:1 unun at ground level, and the Performer is a tuned elevated quarter-wave.
+- **REZ (25 ft whip) vs MC-750 (17 ft whip)** (KI8R, 40m, 16 and 17 April 2026 UTC): 30 transmissions in three sessions, from a DX Engineering video. The whips are different lengths, so some of the difference may be the longer whip, not the antenna.
+- **Delta loop vs vertical** (Callum, M0MCX, DX Commander, 14 January 2026): on 20m and on 40m, each antenna with its own callsign. A is the antenna that sent first, as in his log: the delta loop (M0MCX) on 20m and the vertical (M0XXT) on 40m. Each is only three pairs of transmissions, so treat them as a demonstration of what a short test can and cannot say, not a ruling on the antennas.
+
+A result is for that day, those antennas and those paths. It is not a ranking.
 
 ## Reference: what every part of the page shows
 
@@ -203,7 +207,7 @@ A long test behaves differently. Because it runs for hours, the band can open or
 
 - **The PDF report.** On the **Result** tab, *Download report (PDF)* gives a short report, one idea per page:
   1. **The answer:** the Quick look.
-  2. **Where each antenna won:** the map and the compass rose, with the direction rows.
+  2. **Where each antenna was stronger:** the map and the compass rose, with the direction rows.
   3. **Who heard you:** heard both or only one, a map and lists of the one-antenna stations, and DX by continent.
   4. **Station by station:** every station that heard both, and the result by distance.
   5. **The test, over time:** what was sent in order, the timeline, and round by round.

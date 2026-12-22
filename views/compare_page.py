@@ -61,26 +61,51 @@ def _how_to_test():
                f"the same WSPR cycle, [WSPRadar]({WSPRADAR_URL}) by Markus (DL1MKS) is built for that kind of test.")
 
 
-CARDS_CSS = """<style>
-  [class*="st-key-excard_"] { min-height: 16.5rem; }
-  [class*="st-key-hero_"] { margin-top: auto; }
+STARTS = (("now", "Testing now", ":material/settings_input_antenna:", "How to run it, step by step"),
+          ("done", "Finished a test", ":material/check:", "Load it and see the results"),
+          ("example", "Show me an example", ":material/list:", "Real tests, one click"))
+
+LIST_CSS = """<style>
+  [class*="st-key-exrow_"] { border-top:1px solid rgba(128,128,128,.25); padding-top:8px; }
+  [class*="st-key-exrow_"] [data-testid="stHorizontalBlock"] { flex-wrap:nowrap; gap:12px; }
+  [class*="st-key-exrow_"] [data-testid="stColumn"] { min-width:0 !important; }
+  [class*="st-key-exrow_"] [data-testid="stColumn"] [data-testid="stVerticalBlock"] { gap:0; }
+  [class*="st-key-exrow_"] [data-testid="stColumn"]:last-child { min-width:4.2rem !important; }
+  [class*="st-key-exrow_"] button { padding-left:.5rem; padding-right:.5rem; }
 </style>"""
 
 
-def _example_cards():
-    """Real tests to look at, each one open with a click and labelled with how its antennas were switched."""
-    st.markdown(CARDS_CSS, unsafe_allow_html=True)
-    st.markdown("#### Look at a real test first")
-    st.caption("Each is a real test, set up the way it was run. Open one to see what a result looks like.")
-    cards = inputs.COMPARE_EXAMPLES
-    for row in (cards[:3], cards[3:]):
-        for col, (key, how, title, blurb) in zip(st.columns(3), row):
-            with col, st.container(border=True, key=f"excard_{key}"):
-                st.caption(f":material/swap_horiz: {how}")
-                st.markdown(f"**{title}**")
-                st.caption(blurb)
-                st.button("Open this example", key=f"hero_{key}", type="primary" if key == "quick" else "secondary", width="stretch",
-                          on_click=inputs.start_example, args=(key,))
+def _start(ss):
+    """What a visitor sees before any spots are loaded: one question, and only the part they pick."""
+    st.markdown("#### What are you doing?")
+    picked = ss.get("cmp_start")
+    for col, (key, label, icon, sub) in zip(st.columns(3), STARTS):
+        with col:
+            st.button(label, key=f"start_{key}", icon=icon, type="primary" if key == picked else "secondary", width="stretch",
+                      on_click=lambda k=key: st.session_state.update(cmp_start=k))
+            st.caption(sub)
+    if picked == "now":
+        st.info("Want a look part-way? Click **Load spots** in the sidebar after any round, and again after the next one. WSPR reports "
+                "take a few minutes to arrive.", icon=":material/refresh:")
+        _how_to_test()
+    elif picked == "done":
+        _steps(False, comparing_rbn=ss.get("src_in") != WSPR_SOURCE)
+    elif picked == "example":
+        _example_list()
+
+
+def _example_list():
+    """Real antenna tests, one short row each with its result, opened with a click and set up the way they were run."""
+    st.markdown(LIST_CSS, unsafe_allow_html=True)
+    st.markdown("#### Antenna tests")
+    st.caption("Real tests. The dB is how much stronger that antenna was, on average, at the stations that heard both.")
+    for e in inputs.COMPARE_EXAMPLES:
+        with st.container(key=f"exrow_{e.key}"):
+            what, result, go = st.columns([3.4, 1.7, 1], vertical_alignment="center")
+            what.markdown(f"**{e.title}**")
+            what.caption(f"{e.band} · {e.by} · {e.day} · {e.how}")
+            result.markdown(e.result)
+            go.button("Open", key=f"hero_{e.key}", width="stretch", on_click=inputs.start_example, args=(e.key,))
 
 
 def compare_page():
@@ -115,13 +140,12 @@ def compare_page():
 def _result(ss, skimmers, where, view):
     """Everything under the title once spots are (or are not yet) loaded."""
     loaded = ss.raw is not None and not ss.raw.empty
+    if ss.raw is None:
+        _start(ss)
+        return
     if not (loaded and ss.get("setup_ok")):  # once the setup is confirmed the strip has done its job; the result gets the room
         _steps(loaded, comparing_rbn=where.kind == "RBN")
-    if ss.raw is None:
-        _example_cards()
-        _how_to_test()
-        return
-    if inputs.nothing_found_message(ss, "**Start over** in the sidebar brings back the examples, which show"):
+    if inputs.nothing_found_message(ss, "**Start over** in the sidebar, then **Show me an example**, shows"):
         return
 
     wspr = ss.kind == "WSPR"

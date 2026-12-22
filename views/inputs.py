@@ -1,4 +1,5 @@
 """The sidebar controls for choosing and loading spots, and the loading itself, shared by the My spots and Compare pages."""
+from collections import namedtuple
 from datetime import date, datetime, time, timedelta, timezone
 from types import SimpleNamespace
 from urllib.parse import urlencode
@@ -20,6 +21,7 @@ from ui_common import (
     load_settings,
     save_settings,
 )
+from views.test_link import AIM_KINDS
 from wspr_data import clean_callsign, receiver_locations
 
 DATA_KEYS = ("raw", "home", "callsign", "file_date", "kind", "locs", "tx_call", "tx_call_b", "notice", "loaded_at")
@@ -105,35 +107,40 @@ def _load_saved(which):
     return True
 
 
-# The examples on the Compare page, in the order they are shown: key, how the antennas were switched, a title, and what it shows.
+# The real tests listed on the Compare page under Show me an example, in the order they are shown. `result` is what the page itself
+# says when the test is opened (tests/test_app.py checks that), so the list can be read without opening anything.
+Example = namedtuple("Example", "key by title band day how result")
 COMPARE_EXAMPLES = (
-    ("quick", "Switched after every transmission", "Loop vs dipole, 12 transmissions (K5OHY)",
-     "WSPR, 20m, 4 Oct 2026. A 40m loop and a 20m dipole took turns, one on each two-minute transmission."),
-    ("vert2", "Switched after every transmission", "Quarter-wave vs 2 element vertical, 12 transmissions (K5OHY)",
-     "WSPR, 20m, 1 Nov 2026. Two verticals took turns on two-minute transmissions, in the order A, B, B, A; "
-     "judged on receivers with at least 3 reports on each."),
-    ("long", "Long alternating blocks", "Performer vs 17 ft whip, 9 hours (Dale, N3HXZ)",
-     "WSPR, 20m, 26 Aug 2026. Switched every 30 minutes, and judged on receivers with 40 or more reports on each antenna."),
-    ("rbn", "Told apart by frequency", "Loop vs dipole on CW (K5OHY, RBN)",
-     "Reverse Beacon Network, 27 Sep 2026. Two CQs on nearby frequencies. A quick check; WSPR is the better test."),
-    ("dxc20", "Each antenna has its own callsign", "Delta loop vs vertical, 20m (DX Commander)",
-     "WSPR, 14 Jan 2026, by Callum (M0MCX). Only three pairs, so it shows what a short test can and cannot say."),
-    ("dxc40", "Each antenna has its own callsign", "Vertical vs delta loop, 40m (DX Commander)",
-     "The same day on 40m. A is the antenna that sent first, as in his log."),
+    Example("doublet15", "K5OHY", "Vertical vs 44 ft doublet", "15m", "20 Dec 2026", "8 transmissions", "Doublet +4.4 dB"),
+    Example("doublet17", "K5OHY", "Vertical vs 44 ft doublet", "17m", "20 Dec 2026", "8 transmissions", "Doublet +2.8 dB"),
+    Example("doublet20", "K5OHY", "Vertical vs 44 ft doublet", "20m", "20 Dec 2026", "8 transmissions",
+            "Doublet +3.5 dB broadside, vertical +4.2 dB off the ends"),  # even overall, so the list says where each was stronger
+    Example("vert2", "K5OHY", "Quarter-wave vs 2 element vertical", "20m", "1 Nov 2026", "12 transmissions", "2 element +2.7 dB"),
+    Example("quick", "K5OHY", "40m loop vs 20m dipole", "20m", "4 Oct 2026", "12 transmissions", "Dipole +4.8 dB"),
+    Example("rbn", "K5OHY", "40m loop vs 20m dipole, on CW", "20m", "27 Sep 2026", "RBN, told apart by frequency", "Dipole +5.2 dB"),
+    Example("long", "Dale N3HXZ", "17 ft whip vs Performer", "20m", "26 Aug 2026", "9 hours in 30 minute blocks", "Performer +4.7 dB"),
+    Example("rez", "KI8R", "REZ (25 ft whip) vs MC-750 (17 ft whip)", "40m", "16 Apr 2026", "30 transmissions in 3 sessions", "REZ +2.5 dB"),
+    Example("dxc20", "Callum M0MCX", "Delta loop vs vertical", "20m", "14 Jan 2026", "6 transmissions, two callsigns",
+            "Delta loop +3.1 dB"),
+    Example("dxc40", "Callum M0MCX", "Vertical vs delta loop", "40m", "14 Jan 2026", "6 transmissions, two callsigns",
+            "Vertical +6.9 dB"),
 )
-COMPARE_KEYS = tuple(key for key, _, _, _ in COMPARE_EXAMPLES)
-EXAMPLE_TITLES = {key: title for key, _, title, _ in COMPARE_EXAMPLES}
+COMPARE_KEYS = tuple(e.key for e in COMPARE_EXAMPLES)
+AIM_KEYS = ("cmp_aim_side", "cmp_aim_kind", "cmp_aim_deg", "cmp_aim_pick")  # the directional-antenna setting
 
 
 def start_example(which):
     """The example buttons, each set up and loaded so the result shows straight away. 'map' is K5OHY's Reverse Beacon Network
     spots of 23 Oct 2025 on the My spots page. On the Compare page, 'rbn' is a quick CW check by frequency (27 Sep 2026, loop on 14069.5 against dipole on 14070.5), 'quick' is the same day's test of 12 transmissions alternating a 40m loop and a
     20m dipole, 'vert2' is K5OHY's quarter-wave vertical against a 2 element vertical on 1 Nov 2026 (16 transmissions, four left out), 'dxc20' and 'dxc40' are Callum's (M0MCX, DX Commander) delta loop against a vertical, each sent under its own
-    callsign, on 14 Jan 2026, and 'long' is Dale N3HXZ's test of 26 Aug 2026: a Performer (tuned elevated quarter-wave) against an untuned 17 ft whip on a 5:1 unun at ground level,
+    callsign, on 14 Jan 2026, 'doublet15', 'doublet17' and 'doublet20' are K5OHY's vertical against a 44 ft doublet (a wire
+    running 315°) on 20 Dec 2026, 'rez' is KI8R's REZ against an MC-750 over 16 and 17 Apr 2026, and 'long' is Dale N3HXZ's test of 26 Aug 2026: a Performer (tuned elevated quarter-wave) against an untuned 17 ft whip on a 5:1 unun at ground level,
     alternating 30 minute blocks, 18 of them from 12:00 to 21:00 UTC (the half hour after that is left out, as Dale asked), judged on stations with 40 or more reports per antenna as in his
     write-up."""
     ss = st.session_state
     ss["callsign_b_in"] = ""  # only the two-callsign examples use a second callsign
+    for key in AIM_KEYS:      # and only the doublet's tests have a directional antenna
+        ss.pop(key, None)
     if which in ("dxc20", "dxc40"):
         twenty = which == "dxc20"
         ss.update(callsign_in="M0MCX" if twenty else "M0XXT", callsign_b_in="M0XXT" if twenty else "M0MCX", grid_in="IO92di",
@@ -155,6 +162,17 @@ def start_example(which):
     elif which == "rbn":
         ss.update(callsign_in="K5OHY", grid_in="", src_in="Download by date", span_in="Single day", day_in=date(2026, 9, 27),
                   band_choice="20m", cmp_name_a="40m loop, 20 ft", cmp_name_b="20m dipole, 40 ft", _example="rbn")
+    elif which in ("doublet15", "doublet17", "doublet20"):
+        band = which.removeprefix("doublet") + "m"
+        ss.update(callsign_in="K5OHY", grid_in="", src_in=WSPR_SOURCE, span_in="Single day", day_in=date(2026, 12, 20),
+                  band_choice=band, cmp_name_a="Vertical", cmp_name_b="Doublet", test_mode="After every transmission", test_cycles=8,
+                  test_start={"15m": "19:40", "17m": "20:04", "20m": "20:26"}[band], test_order="A, B, B, A …",
+                  cmp_aim_side="B", cmp_aim_kind=AIM_KINDS["wire"], cmp_aim_deg=315, _example=which)
+    elif which == "rez":
+        ss.update(callsign_in="KI8R", grid_in="", src_in=WSPR_SOURCE, span_in="Date range", from_in=date(2026, 4, 16),
+                  to_in=date(2026, 4, 17), band_choice="40m", cmp_name_a="REZ", cmp_name_b="MC-750",
+                  test_mode="After every transmission", test_cycles=30, test_start="16 Apr 13:06", test_order="A, B, A, B …",
+                  _example="rez")
     elif which == "quick":
         ss.update(callsign_in="K5OHY", grid_in="", src_in=WSPR_SOURCE, span_in="Single day", day_in=date(2026, 10, 4),
                   band_choice="20m", cmp_name_a="40m loop, 20 ft", cmp_name_b="20m dipole, 40 ft",
@@ -168,7 +186,8 @@ def start_example(which):
 
 
 _SETUP_KEYS = ("cmp_name_a", "cmp_name_b", "test_mode", "test_cycles", "test_start", "test_order", "avg_floor", "avg_weak", "leave_apply",
-               "setup_ok", "callsign_b_in", "_setup_given", "_blk_pending", "_log_pending", "_log_base", "_example", "_autoload")
+               "setup_ok", "callsign_b_in", "_setup_given", "_blk_pending", "_log_pending", "_log_base", "_example", "_autoload",
+               "cmp_start") + AIM_KEYS
 _SETUP_PREFIXES = ("blk_", "antenna_log_", "avg_near_", "rx_min_reports_", "dash_dir_")
 _NEVER_WRITTEN = ("antenna_log_",)  # st.data_editor keys: Streamlit refuses a value assigned to them
 
@@ -205,6 +224,12 @@ def start_over(source=None):
     ss.update(span_in="Single day", band_choice="All", callsign_in="", callsign_b_in="", grid_in="",
               src_in=source or RBN_SOURCES[0])
     st.query_params.clear()
+
+
+def close_example():
+    """Closes a Compare example and goes back to the list it was opened from, with WSPR chosen as on a fresh visit."""
+    start_over(WSPR_SOURCE)
+    st.session_state["cmp_start"] = "example"
 
 
 def leave_foreign_example(ss, own_examples, source=None):
@@ -248,6 +273,14 @@ def example_banner(ss):
                 "vertical on " + ("20m" if which == "dxc20" else "40m") + ", each sent under its own callsign. A is the antenna that "
                 "sent first (the " + ("delta loop" if which == "dxc20" else "vertical") + "). Only three pairs of transmissions, so "
                 "it shows what a short test can and cannot say.")
+    elif which in ("doublet15", "doublet17", "doublet20"):
+        st.info("This is an example: a real WSPR test from K5OHY on 20 December 2026, on " + which.removeprefix("doublet") + "m. An "
+                "elevated quarter-wave vertical with 2 radials (A) and a 44 ft doublet about 28 ft up, running NW to SE (B), took turns "
+                "on 8 two-minute transmissions, in the order A, B, B, A. The same pair was tested on 15m, 17m and 20m.")
+    elif which == "rez":
+        st.info("This is an example: a real WSPR test by KI8R on 40m, 16 and 17 April 2026 UTC, from a DX Engineering video. A REZ "
+                "with a 25 ft whip (A) and an MC-750 with a 17 ft whip (B) took turns on 30 two-minute transmissions, in three sessions "
+                "of 10: mid morning, mid afternoon and grey line. Some of the difference may be the longer whip.")
     elif which == "map":
         st.info("This is an example: the Reverse Beacon Network stations that heard K5OHY's CW calls on 23 October 2025. To see "
                 "your own, enter your callsign and a date and click Load spots.")
@@ -255,8 +288,8 @@ def example_banner(ss):
         st.caption("Opened from a saved copy of the real data, so it appears at once. Your own spots are downloaded live.")
     if which == "map":
         st.button("Use my own data instead", key="banner_own", on_click=start_over)
-    elif which:  # on the Compare page this goes back to the list of examples, with WSPR chosen as on a fresh visit
-        st.button("Close example and see the others", key="banner_own", on_click=start_over, kwargs={"source": WSPR_SOURCE})
+    elif which:
+        st.button("Close example and see the others", key="banner_own", on_click=close_example)
 
 
 def begin(default_source=None):

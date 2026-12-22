@@ -1,0 +1,18 @@
+{
+ "callsign": "K5OHY",
+ "kind": "WSPR",
+ "file_date": "20261220",
+ "tx_call": "K5OHY",
+ "tx_call_b": null,
+ "listening": {
+  "band": "15m",
+  "start": "2026-12-20 19:40:00",
+  "end": "2026-12-20 19:56:00"
+ },
+ "home": [
+  31.99917,
+  -102.158146,
+  "DM81wx via FCC (callook.info)"
+ ],
+ "fetched": "2026-12-22"
+}

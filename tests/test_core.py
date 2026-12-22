@@ -876,7 +876,8 @@ class SunAndSky(unittest.TestCase):
 
 class SavedExamples(unittest.TestCase):
     def test_every_example_has_its_spots_and_a_place(self):
-        for name, kind in (("map", "RBN"), ("rbn", "RBN"), ("quick", "WSPR"), ("long", "WSPR")):
+        for name, kind in (("map", "RBN"), ("rbn", "RBN"), ("quick", "WSPR"), ("long", "WSPR"), ("doublet15", "WSPR"),
+                           ("doublet17", "WSPR"), ("doublet20", "WSPR"), ("rez", "WSPR")):
             meta, spots = example_data.load(name)
             self.assertEqual(meta["kind"], kind)
             self.assertGreater(len(spots), 100, name)
@@ -892,6 +893,15 @@ class SavedExamples(unittest.TestCase):
         self.assertFalse(truncated)
         self.assertGreater(len(listening), 10_000)
         self.assertEqual(list(listening.columns), ["time", "spotter"])
+
+    def test_the_rez_list_is_only_for_the_rez_example(self):
+        """It holds only the slots KI8R sent in, so another station's 40m test on those days must not use it."""
+        when = ("40m", "2026-04-16 13:06", "2026-04-17 00:30")
+        self.assertIsNone(example_data.listening(*when))
+        self.assertIsNone(example_data.listening(*when, example="long"))
+        rows, truncated = example_data.listening(*when, example="rez")
+        self.assertGreater(rows["time"].nunique(), 25)
+        self.assertFalse(truncated)
 
     def test_nothing_is_returned_for_a_band_or_time_no_example_covers(self):
         self.assertIsNone(example_data.listening("40m", "2026-08-26 12:00", "2026-08-26 13:00"))

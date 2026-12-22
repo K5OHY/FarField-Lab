@@ -353,7 +353,7 @@ def _direction_page(p, ctx, q):
     take = _direction_takeaway(names, q)
     if not isinstance(take, str) and sum(len(t) for t, _ in take) > 52:  # too long for one big line: plain text wraps instead
         take = "  ·  ".join(t for t, _ in take if t.strip(" ·"))
-    y = p.frame("Where each antenna won", take,
+    y = p.frame("Where each antenna was stronger", take,
                 "Each wedge is a direction and distance where at least 3 stations heard both. "
                 "Colour = the louder antenna, number = dB louder.")
     if len(ctx.get("az_points", [])):
@@ -546,7 +546,7 @@ def compare_story_pdf(ctx):
             "footer": f"Made with FarField Lab by K5OHY  ·  generated {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC"}
     pages = [("The answer", _cover)]
     if (ctx["means_a"].notna().any() or ctx["means_b"].notna().any()) and (len(ctx.get("az_points", [])) or ctx["adv"]["n"].sum()):
-        pages.append(("Where each won", _direction_page))
+        pages.append(("Where each was stronger", _direction_page))
     if an["reach"]["a"] or an["reach"]["b"]:
         pages.append(("Who heard you", lambda p, c, q: _reach_page(p, c)))
     if an["strength"]["n"]:
