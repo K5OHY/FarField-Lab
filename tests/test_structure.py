@@ -8,7 +8,7 @@ import sys
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODULES = ["ui_common", "data_sources", "maps", "charts", "pdfs", "views.compare_view", "views.spots_view",
+MODULES = ["ui_common", "data_sources", "maps", "charts", "pdfs", "compare_reach", "compare_pdf", "views.compare_view", "views.spots_view",
            "views.conditions_view", "views.help_view", "web"]
 
 

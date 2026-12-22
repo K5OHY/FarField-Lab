@@ -36,7 +36,7 @@ For a long test with one antenna for 30 minutes or an hour at a time, or for a q
 3. Click **Load spots**.
 4. The page guesses how you switched. In **Check how this test was set up**, name your antennas if you like, then check **How did you switch antennas?**, **Transmissions in your test**, **Starting at (UTC)**, **Order** and the **Antenna** column against your notes. Fix any row that is wrong.
 5. Click **This matches what I did: show the result**.
-6. Read the **Summary** card first, then the three numbers above it.
+6. Read the **Quick look** card first. The full summary, in words, is folded under it.
 
 ## Read the result
 
@@ -49,11 +49,24 @@ Open the first example (a 40m loop against a 20m dipole, 12 transmissions on 20m
 
 A side is called ahead only when the whole range is on its side of zero and the gap is at least 1 dB. A smaller gap is called *no meaningful difference*. That does not prove the antennas are identical.
 
+### The Quick look
+
+The same answer as pictures, at the top of the result:
+
+- **One line:** the verdict, plus *but it depends on direction* when each antenna won somewhere.
+- **Who was louder, and where:** one bar per row. Blue to the left = A louder, orange to the right = B louder. Bar = average, line = 95% range. ✓ = sure (the range is clear of zero), ? = not sure.
+  - Rows: **Overall**, then the directions that stood out (or the front, sides and back of a directional antenna, if you set one), then **DX**.
+- **Compass rose:** the same colours by direction. A wire antenna is drawn as a dashed line, a beam as an arrow.
+- **Tiles:** A against B for *Heard you*, *Heard only one*, *DX stations* and *Farthest*. ✔ = clearly more.
+- **Best DX heard by one antenna only:** the farthest stations on another continent that heard just one side.
+
+Open **Full summary, for the details** for the summary in words.
+
 ## Look deeper
 
-The tabs under the Summary each answer a different question:
+The tabs under the result each answer a different question:
 
-- **Result:** a scoreboard for each side, who heard you, a timeline of every spot, **Download report (PDF)**, **Numbers at a glance** and **Data used** (both folded).
+- **Result:** a scoreboard for each side, who heard you, **Heard only one antenna**, **DX** by continent, a timeline of every spot, **Download report (PDF)**, **Numbers at a glance** and **Data used** (both folded).
 - **Direction & distance:** a world map centred on you, coloured by which antenna is stronger in each direction and distance.
 - **Receiver by receiver:** every station that heard both sides, with its relative gain, and the slider that sets how many reports a receiver needs on each antenna.
 - **Linear average:** the same comparison averaging power instead of dB, as a cross-check.
@@ -63,6 +76,7 @@ Other options:
 
 - **Each antenna sent under its own callsign:** type the second one in **Second callsign (optional)**.
 - **Different power on A and B:** the page corrects for it (**Correct for any power difference**).
+- **A beam, dipole or doublet:** in **Directional antenna (optional)**, say which side it is, what kind, and which way it points. The result is then also split by where that antenna should be best (see below).
 - **Share it:** the link in the sidebar carries the whole test, so the person you send it to sees the same summary.
 
 ## What it cannot tell you
@@ -188,7 +202,15 @@ A long test behaves differently. Because it runs for hours, the band can open or
 
 ### Reading the result
 
-- **The PDF report.** On the **Result** tab, *Download report (PDF)* starts with a **Test setup** section: the transmitter, date and band, how the antennas were switched, the power, and the block table or the list of transmissions, so someone else can repeat the analysis from the report alone. The averaging settings and filters are stated beside the receiver results. The tables can also be downloaded as CSV.
+- **The PDF report.** On the **Result** tab, *Download report (PDF)* gives a short report, one idea per page:
+  1. **The answer:** the Quick look.
+  2. **Where each antenna won:** the map and the compass rose, with the direction rows.
+  3. **Who heard you:** heard both or only one, a map and lists of the one-antenna stations, and DX by continent.
+  4. **Station by station:** every station that heard both, and the result by distance.
+  5. **The test, over time:** what was sent in order, the timeline, and round by round.
+  6. **Details:** the full summary in words, the test setup (so someone can repeat it) and the data used.
+
+  The full tables can be downloaded as CSV on their tabs.
 - **Result.** The tab under the summary: a scoreboard, who heard you on each side, and a timeline of every spot in the order it happened. **Download report (PDF)** is at the top of this tab, and a collapsed **Numbers at a glance** box lists the different gain figures side by side with how each is worked out. A collapsed **Data used** box says how many spots and receivers went in (loaded, in the test, compared, and how many have 5, 20 and 40 or more reports on each antenna) and what was left out and why; it is in the PDF too.
 - **Direction & distance.** A world map centred on your station (distance from the centre is true distance, angle is true compass bearing), coloured by direction and distance: which antenna is stronger, or the SNR with A or B, or just the receivers (filled where both antennas were heard, open where only one was), so you can see whether an antenna is getting out toward Europe, Asia or Oceania; zoom between nearby, half the world and the whole world. Then a rose chart of how much stronger one side is toward each direction (longer bar means a bigger difference; blue A, orange B; fainter or hatched for fewer receivers; pick 45, 30 or 15 degree sectors, or one direction to see its numbers), the average SNR by direction, and the same by distance range.
 - **Receiver by receiver.** Every station that heard both sides, as a chart and a table. The table gives each station's **relative gain** (B's SNR minus A's, so A is the reference and B the test), and two charts plot that gain against direction and against distance. The table also gives each station's own **95% range** (Welch, from its dB reports; needs 3 or more on each antenna) and **Clear?**: B ✓ or A ✓ when the whole range is on one side of 0, ? when it crosses 0. A **By direction** section starts with a round chart: each station at its direction from you, farther out the farther away it is, coloured by B minus A (faint when its range crosses 0), and two boxes naming the direction where each antenna gained most (only directions with at least 4 stations and a range clear of 0 count). Below it, a chart gives each station its own row, grouped by direction (N, NE, ... NW), with a dot for its gain and a bar for its 95% range, and a map shows the same stations coloured the same way. A beam's pattern shows as colour in front and grey or the other colour behind. Click a station's row or its dot on the map to show it in **One receiver over time**; point at a dot on the map for its numbers. You choose how each station's reports are averaged (SNR in dB, or linear power) and the minimum number of reports a station needs on each antenna, so you can watch the answer settle as the weak, thin stations drop out. Pick one station (sorted A to Z, by distance, by direction or by reports) to see every report from it against time for both antennas, with each antenna's average, the relative gain and its 95% range, which shows fading and band changes at a glance. Under the relative gain charts, a **summary table** gives the average gain by direction (eight octants or four quadrants) and by distance (Short, Medium and Long, with cut points you can change), with the number of receivers, a 95% range and a verdict for each (B better, A better, can't tell, or too few to call); it is in the PDF too. For a long-block test, a **Relative gain over time** view averages the gain in windows that are a few block lengths long (20 minutes with 10 minute blocks, 40 with 20 minute blocks) (all stations, with a 95% range, plus the picked station), so a band opening during the test shows up instead of being averaged away. The difference cancels each station's own noise level, so stations can be compared with each other.
@@ -196,6 +218,35 @@ A long test behaves differently. Because it runs for hours, the band can open or
 - **Maps.** A's map and B's map side by side.
 
 Differences are always shown as who is ahead and by how much (for example *B +2.0 dB*), never as a negative number.
+
+</details>
+
+<details>
+<summary><b>Heard only one antenna, DX, and directional antennas</b></summary>
+
+### Heard only one antenna
+
+The dB figures need a station that heard **both** antennas. Stations that heard only one are listed on the **Result** tab, farthest first, with distance, direction and continent. They are often the DX.
+
+### DX
+
+**DX** = a station on another continent than your callsign's. The **DX** table on the **Result** tab gives, for each continent:
+
+- how many stations heard A and B, and how many heard only one;
+- who was louder at the ones that heard both, with ✓ or ?.
+
+*DX stations* in the Quick look gets a ✔ only when the one-antenna DX stations split clearly enough not to be chance.
+
+### Directional antennas
+
+Set it in **Directional antenna (optional)**: which side (A or B), the kind, and the direction in degrees. The setting is kept in the page link.
+
+| Kind | Direction to enter | Groups |
+|---|---|---|
+| Wire dipole or doublet | Either end of the wire (for example 315 for a wire running NW–SE) | **Off the side** (within 30° of broadside), **In between** (30°–60°), **Off the ends** (within 30° of the wire) |
+| Beam | Where it points | **Front** (within 45°), **Sides** (45°–135°), **Back** (beyond 135°) |
+
+Each group shows who was louder there, from the stations that heard both, with ✓ or ?. A wire is usually best off the side and a vertical off the ends, so the overall figure can look close even when each wins its own directions.
 
 </details>
 

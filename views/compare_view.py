@@ -72,11 +72,8 @@ from compare_stats import (
     mostly_weak,
     EQUAL_DB,
     SLOT_NOISE_DB,
-    ALPHA,
-    MIN_DISCORDANT,
     analyze,
     build_verdict,
-    mcnemar_exact,
     count_pairs,
     default_labels,
     direction_advantage,
@@ -99,10 +96,10 @@ from compare_reach import (
     compass,
     continent_of,
     dx_breakdown,
-    best_one_side_dx,
-    direction_rows,
+    dx_call,
     dx_point,
     only_one,
+    quick_look,
 )
 from data_sources import load_listening
 from maps import ZOOM_HINT, build_map, compute_stats
@@ -716,63 +713,26 @@ def _shared_counts_note(an, noun):
     return text
 
 
-def _dx_call(dx):
-    """Which side was heard by more DX receivers, only when the one-sided ones split clearly enough not to be chance."""
-    t = dx["total"]
-    if t["only_a"] + t["only_b"] >= MIN_DISCORDANT and mcnemar_exact(t["only_a"], t["only_b"]) < ALPHA:
-        return "A" if t["only_a"] > t["only_b"] else "B"
-    return None
-
-
 def _quick_look(an, verdict, names, units, dx_info, aim, aim_table):
     """The answer at a glance, above the full summary: one line, who was louder where (overall, by where a directional antenna
     points or by the compass directions that stood out, and DX), a compass rose, and the counts side by side."""
-    s, r, far = an["strength"], an["reach"], an["dx"]
-    rows = [{"label": "Overall", "n": s["n"], "delta": s["mean"], "lo": s["lo"], "hi": s["hi"], "first": True}]
-    if aim_table is not None:
-        rows += [{"label": g["label"], "n": int(g["compared"]), "delta": g["delta"], "lo": g["lo"], "hi": g["hi"], "dir": True}
-                 for _, g in aim_table.iterrows()]
-    else:
-        called = [d["label"] for _, d in an["direction"].iterrows() if d["call"] and d["basis"] == "stronger"]
-        rows += [dict(x, dir=True) for x in direction_rows(an["shared"], called)]
-    if dx_info and dx_info["total"]["compared"]:
-        t = dx_info["total"]
-        rows.append({"label": "DX", "n": t["compared"], "delta": t["delta"], "lo": t["lo"], "hi": t["hi"]})
-
-    def sure_side(x):
-        if x["delta"] is None or math.isnan(x["lo"]) or not (x["lo"] > 0 or x["hi"] < 0):
-            return None
-        return "A" if x["delta"] > 0 else "B"
-    sides = {sure_side(x) for x in rows if x.get("dir")} | {c for c in an["direction"]["call"] if c in ("A", "B")}
-    mixed = {"A", "B"} <= sides
-    found = re.search(r"\*\*(.+?)\*\*", verdict["headline"])
-    text = found.group(1).strip().rstrip(".;:") if found else ""
-    winner = verdict.get("winner")
-    color = {"A": COLOR_A, "B": COLOR_B}.get(winner, "inherit")
-    sub = ("but not in every direction" if winner else "but it depends on direction") if mixed else ""
+    q = quick_look(an, verdict, dx_info, aim_table, KM_PER_MILE if units == "mi" else 1)
+    color = {"A": COLOR_A, "B": COLOR_B}.get(q["winner"], "inherit")
     with st.container(border=True):
         st.markdown(f'<div style="font-size:.72rem;letter-spacing:.1em;opacity:.65;font-weight:700">QUICK LOOK</div>'
                     f'<div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;margin:2px 0 8px 0">'
-                    f'<span style="font-size:1.9rem;font-weight:800;color:{color}">{"✔" if winner else "≈"} {esc(text)}</span>'
-                    f'<span style="font-size:1.15rem;opacity:.7">{sub}</span></div>', unsafe_allow_html=True)
-        st.markdown(quick_bars_html(rows, names), unsafe_allow_html=True)
-        tiles = [("Heard you", f"{r['a']:,}", f"{r['b']:,}", r["call"] if r["call"] in ("A", "B") else None),
-                 ("Heard only one", f"{r['only_a']:,}", f"{r['only_b']:,}", None)]
-        if dx_info:
-            tiles.append(("DX stations", f"{dx_info['total']['a']:,}", f"{dx_info['total']['b']:,}", _dx_call(dx_info)))
-        if far.get("a") and far.get("b"):
-            k = KM_PER_MILE if units == "mi" else 1
-            tiles.append((f"Farthest ({units})", f"{far['a']['km'] / k:,.0f}", f"{far['b']['km'] / k:,.0f}", far.get("call")))
+                    f'<span style="font-size:1.9rem;font-weight:800;color:{color}">{"✔" if q["winner"] else "≈"} {esc(q["text"])}</span>'
+                    f'<span style="font-size:1.15rem;opacity:.7">{q["sub"]}</span></div>', unsafe_allow_html=True)
+        st.markdown(quick_bars_html(q["rows"], names), unsafe_allow_html=True)
+        tiles = [(f"{label} ({units})" if label == "Farthest" else label, a, b, w) for label, a, b, w in q["tiles"]]
         rose, counts = st.columns([1, 2.2], vertical_alignment="center")
         _chart(rose, quick_rose, direction_advantage(an["shared"], 45), aim[2] if aim else None, aim[1] if aim else None)
         rose.caption("By compass" + (f" · {'arrow' if aim[1] == BEAM else 'dashed line'} = {names[aim[0]]}" if aim else ""))
         counts.markdown(quick_tiles_html(names, tiles), unsafe_allow_html=True)
-        best = best_one_side_dx(dx_info)
-        if best:
-            k = KM_PER_MILE if units == "mi" else 1
+        if q["best"]:
             st.markdown('<div style="font-size:.95rem"><span style="opacity:.7">Best DX heard by one antenna only:</span> ' + " · ".join(
-                f'<b style="color:{COLOR_A if side == "A" else COLOR_B}">{esc(rx)} {km / k:,.0f} {units}</b>'
-                for side, rx, km in best) + "</div>", unsafe_allow_html=True)
+                f'<b style="color:{COLOR_A if side == "A" else COLOR_B}">{esc(rx)} {dist:,.0f} {units}</b>'
+                for side, rx, dist in q["best"]) + "</div>", unsafe_allow_html=True)
         st.caption("✓ sure · ? not sure · bar = average, line = 95% range"
                    + ("" if aim else " · Beam or dipole? Say which way it points in *How this test was set up*."))
 
@@ -1881,7 +1841,7 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                 *([(f"DX {noun}s", f"on other continents · more is better",
                     (dx_info["total"]["a"], f"{dx_info['total']['only_a']} only this one"),
                     (dx_info["total"]["b"], f"{dx_info['total']['only_b']} only this one"),
-                    _dx_call(dx_info))] if dx_info else []),
+                    dx_call(dx_info))] if dx_info else []),
                 ("Typical distance", "half the stations were closer than this", typical(ta_all), typical(tb_all), None),
                 ("Strongest direction", "where your signal was best",
                  (best_direction(means_a), ""), (best_direction(means_b), ""), None),
@@ -1900,7 +1860,7 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                 adv=direction_advantage(an["shared"], 45), counts_note=_shared_counts_note(an, noun),
                 az_points=_azimuth_points(ta_all, tb_all, an), home=home, scale=scale,
                 method=_method_summary(spots_a, spots_b, an, names, noun, locs, home),
-                timeline=(map_a, map_b))
+                timeline=(map_a, map_b), dx=dx_info, aim=aim, aim_table=aim_table, rounds=rounds)
             st.download_button(":material/download: Download report (PDF)", data=lambda: compare_report_pdf(pdf_ctx),
                                file_name=f"FarFieldLab_compare_{callsign}_{file_date}.pdf", mime="application/pdf",
                                help="The summary, scoreboard and every chart and table, as a PDF you can keep or share.")

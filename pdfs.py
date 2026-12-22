@@ -7,22 +7,14 @@ import session_report as sr
 from charts import (
     COLOR_A,
     COLOR_B,
-    COLOR_TIE,
-    _breakdown_rows,
     _scorecard_display,
     bearing_chart,
-    direction_advantage_chart,
-    direction_chart,
-    distance_chart,
-    paired_scatter,
-    relative_gain_chart,
-    timeline_chart,
 )
-from compare_stats import BIN_MIN_SHARED, receiver_table
+from compare_stats import receiver_table
 from maps import _single_points, compute_stats
 from report_pdf import INK, build_pdf
-from ui_common import BAND_COLORS, KM_PER_MILE, _pretty_date, signed
-from world_map import MAX_KM, azimuth_map_figure, fit_radius_km
+from ui_common import BAND_COLORS, KM_PER_MILE, _pretty_date
+from world_map import azimuth_map_figure, fit_radius_km
 
 MAP_BACKDROP = "#0b1119"  # the maps are drawn for a dark page; on a white PDF page they get their own dark panel
 
@@ -38,97 +30,9 @@ def comparison_headline(names, bands):
 
 
 def compare_report_pdf(ctx):
-    """A/B comparison as a PDF: the summary, scoreboard, who heard you, direction and distance, receiver by receiver."""
-    names, an, verdict, noun, units = ctx["names"], ctx["an"], ctx["verdict"], ctx["noun"], ctx["units"]
-    colors = {"A": COLOR_A, "B": COLOR_B, None: COLOR_TIE}
-    r, s_ = an["reach"], an["strength"]
-    sub = [f"{ctx['callsign']} · {ctx['label']}", f"{ctx['source']} · {ctx['bands']} · {_pretty_date(ctx['file_date'])}", ctx["test"]]
-    if names["A"] != "A" or names["B"] != "B":
-        sub.append(f"A = {names['A']}  ·  B = {names['B']}")
-    setup = ctx.get("setup")
-    blocks = ([("heading", "Test setup"), ("table", ["Setting", "Value"], [[k, v] for k, v in setup["rows"]], [0.3, 0.7])]
-              + ([("heading", "Schedule"), ("table", *setup["table"])] if setup["table"] else [])
-              + ([("note", setup["note"])] if setup["note"] else []) if setup else [])
-    blocks += [("heading", "Result"), ("verdict", verdict, colors),
-              ("heading", "Scoreboard"), ("scoreboard", names, ctx["score_rows"], colors),
-              ("heading", f"Who heard you on each {'side' if ctx['time_based'] else 'frequency'}"),
-              ("bar", [r["only_a"], r["both"], r["only_b"]], [f"Only {names['A']}", "Heard both", f"Only {names['B']}"],
-               [COLOR_A, "#6b7280", COLOR_B]),
-              ("note", f"Each {noun} is counted once, however many times it spotted you."),
-              ("paragraph", ctx["counts_note"]),
-              ("heading", "Data used")]
-    flow = ctx["data_used"].get("flow")
-    if flow:
-        blocks += [("note", "Spots (single reports), from what was loaded to what the comparison used"),
-                   ("table", ["Step", "Spots", "Dropped", "Why"], flow["spots"], [0.28, 0.11, 0.11, 0.5]),
-                   ("note", f"{noun.capitalize()}s (each counted once), from everyone who heard both antennas to the strength result"),
-                   ("table", ["Step", noun.capitalize() + "s", "Dropped", "Why", "Used for"], flow["receivers"],
-                    [0.31, 0.09, 0.08, 0.31, 0.21])]
-    blocks += [("table", [""] + [names["A"], names["B"]], [[k] + v for k, v in ctx["data_used"]["rows"].items()], [0.5, 0.25, 0.25]),
-               ("bullets", ctx["data_used"]["lines"])]
-    cols = ["", "A", "B", "Both", "Stronger by", "Better"]
-    widths = [0.26, 0.09, 0.09, 0.09, 0.2, 0.27]
-    if ctx["means_a"].notna().any() or ctx["means_b"].notna().any():
-        if len(ctx["az_points"]):
-            radius = fit_radius_km(ctx["az_points"])  # zoomed to where the cells are, not the whole world
-            blocks += [("heading", "Where each antenna reached"),
-                       ("figure", azimuth_map_figure(ctx["home"][0], ctx["home"][1], ctx["az_points"], names, ctx["callsign"],
-                                                      units, radius, "advantage", False, ctx["scale"],
-                                                      label_min=3 if ctx["noun"] == "skimmer" else 5, backdrop=MAP_BACKDROP), 5.6),
-                       ("note", "The station is at the centre; distance and angle are the true distance and bearing from you. Each "
-                                "cell is a direction and a distance band where at least 3 receivers heard both antennas. Its "
-                                "colour says which antenna was stronger there (blue A, orange B), and the number is how many dB "
-                                "stronger, on average." + (" The map shows the part of the world that has data."
-                                                          if radius < MAX_KM else ""))]
-        if ctx["adv"]["n"].sum():
-            blocks += [("heading", "Which side is stronger, by direction"),
-                       ("figure", direction_advantage_chart(ctx["adv"], names, 45, ctx["callsign"]), 3.8),
-                       ("note", "A longer bar means a bigger difference; a more solid bar rests on more receivers; a hatched "
-                                "one has too few to trust.")]
-        blocks += [("heading", "Average SNR by direction"), ("figure", direction_chart(ctx["means_a"], ctx["means_b"], names["A"], names["B"]), 3.5),
-                   ("note", "Distance from the centre is the average SNR toward that direction."),
-                   ("table", ["Direction"] + cols[1:], _breakdown_rows(an["direction"], names), widths)]
-    if len(an["distance"]) and an["distance"][["a", "b"]].to_numpy().sum():
-        blocks += [("heading", "Distance"), ("figure", distance_chart(an["distance"], names), 4.0),
-                   ("table", ["Distance"] + cols[1:], _breakdown_rows(an["distance"], names), widths),
-                   ("note", "Longer paths usually mean a lower take-off angle.")]
-    if s_["n"]:
-        every = ctx.get("every", an["shared_all"])  # the table on screen, if the reader changed how it is averaged
-        k = KM_PER_MILE if units == "mi" else 1
-        order = every.sort_values("km_a", ascending=False)
-        rows = [[i, f"{row.km_a / k:,.0f}", signed(-row.gap), f"{row.snr_a:g}", f"{row.snr_b:g}",
-                 "A" if row.gap > 0 else "B" if row.gap < 0 else "Tie"]
-                for i, row in zip(order.index, order.itertuples())]
-        blocks += [("heading", f"{noun.capitalize()} by {noun}"),
-                   *([("paragraph", ctx["settings"])] if ctx.get("settings") else []),
-                   ("figure", paired_scatter(ctx.get("scatter_src", an["shared"]), names), 3.8),
-                   ("note", f"{len(every)} {noun}s heard both sides, shown farthest first (up to 40). "
-                            + ctx.get("rx_note", "Each SNR is the median of that station's spots.")),
-                   ("table", [noun.capitalize(), f"Distance ({units})", "Gain B\u2212A (dB)", "A SNR", "B SNR", "Stronger"],
-                    rows[:40], [0.24, 0.17, 0.19, 0.13, 0.13, 0.13]),
-                   ("heading", "Relative gain by direction and distance"),
-                   ("figure", relative_gain_chart(every, names, units, "direction"), 3.0),
-                   ("figure", relative_gain_chart(every, names, units, "distance"), 3.0),
-                   ("note", f"Relative gain is B's SNR minus A's SNR at the same {noun}: above zero the second antenna "
-                            "gave more signal. Treat A as the reference and B as the test."),
-                   *([("heading", "Average relative gain by direction and distance"),
-                      ("table", list(ctx["gain_summary"]["direction"].columns), ctx["gain_summary"]["direction"].astype(str).values.tolist(),
-                       [0.22, 0.14, 0.24, 0.22, 0.18]),
-                      ("table", list(ctx["gain_summary"]["distance"].columns), ctx["gain_summary"]["distance"].astype(str).values.tolist(),
-                       [0.3, 0.12, 0.22, 0.2, 0.16]),
-                      ("note", f"The average of B minus A at the {noun}s in each group, each {noun} counting once, with "
-                               f"a 95% range. A group with fewer than {BIN_MIN_SHARED} {noun}s is a hint, not a result.")]
-                     if ctx.get("gain_summary") else [])]
-    if ctx["method"]:
-        blocks += [("heading", "Linear average"), ("paragraph", ctx["method"]),
-                   ("note", "The default compares the same receiver in neighbouring transmissions, so it suits a short alternating test. "
-                            "The power average is a second measure for longer, well-balanced runs and needs many reports "
-                            "per receiver. If they disagree a lot, find out why before drawing a conclusion.")]
-    if ctx["timeline"] is not None:
-        blocks += [("heading", "Timeline"), ("figure", timeline_chart(*ctx["timeline"], names), 3.0)]
-    meta = {"title": "Antenna comparison report", "callsign": ctx["callsign"], "subtitle": sub,
-            "headline": comparison_headline(names, ctx["bands"])}
-    return build_pdf(meta, blocks)
+    """A/B comparison as a PDF, told as a short story with a page of details at the end (compare_pdf)."""
+    from compare_pdf import compare_story_pdf
+    return compare_story_pdf(ctx)
 
 
 def _session_pdf_blocks(spots, locs, home, noun, units):

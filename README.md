@@ -29,7 +29,7 @@ You can explore these without uploading a file or owning any equipment.
 | Your goal | Open | What you need | Start by looking at |
 |---|---|---|---|
 | See where your signal was decoded | **[My spots](https://farfieldlab.streamlit.app/)** ([guide](docs/my-spots.md)) | Your callsign and a day with RBN or WSPR reports (today works too, from a live feed) | The map, then the band buttons above it |
-| Compare two antennas, frequencies or power levels | **[Compare antennas](https://farfieldlab.streamlit.app/compare)** ([guide](docs/compare-antennas.md)) | Reports from a test where you switched between them, and how you switched | The coloured *Summary* card |
+| Compare two antennas, frequencies or power levels | **[Compare antennas](https://farfieldlab.streamlit.app/compare)** ([guide](docs/compare-antennas.md)) | Reports from a test where you switched between them, and how you switched | The *Quick look* card |
 | See which bands look open near you now | **[Band conditions](https://farfieldlab.streamlit.app/conditions)** ([guide](docs/band-conditions.md)) | A callsign or grid square, your power and your mode | The band tiles |
 | Make sense of an operating session, such as a POTA or SOTA activation | **[Log analysis](https://farfieldlab.streamlit.app/log)** ([guide](docs/log-analysis.md)) | An ADIF file (.adi or .adif) exported from your logging program, and the power you used | The row of findings under the numbers |
 | See how your contest went: run vs S&P, your class's top 5, your signal vs theirs | **[Log analysis](https://farfieldlab.streamlit.app/log)** ([guide](docs/log-analysis.md#reference-what-every-part-of-the-page-shows)) | A log that names its contest (N1MM does; so does a QRZ download of an N1MM upload) | The 🏁 *Contest* section |

@@ -6,11 +6,12 @@ Plain pandas / numpy, no Streamlit. Every function takes the receiver tables `an
 located receiver that heard each side, with `km` and `bearing`) and `shared` (the receivers compared, with `delta` = A minus B
 in dB and `bearing_a`)."""
 import math
+import re
 
 import numpy as np
 import pandas as pd
 
-from compare_stats import BIN_MIN_SHARED, KM_PER_MILE, SECTOR_NAMES, bootstrap_mean_ci
+from compare_stats import ALPHA, BIN_MIN_SHARED, KM_PER_MILE, MIN_DISCORDANT, SECTOR_NAMES, bootstrap_mean_ci, mcnemar_exact
 
 CONTINENTS = {"NA": "North America", "SA": "South America", "EU": "Europe", "AF": "Africa", "AS": "Asia", "OC": "Oceania",
               "AN": "Antarctica"}
@@ -193,3 +194,51 @@ def best_one_side_dx(dx, top=3):
         return []
     found = [(side, rx, float(t.loc[rx, "km"])) for side, t in (("A", dx["only_a"]), ("B", dx["only_b"])) for rx in t.index]
     return sorted(found, key=lambda x: -x[2])[:top]
+
+
+def dx_call(dx):
+    """Which side was heard by more DX receivers, only when the one-sided ones split clearly enough not to be chance."""
+    t = dx["total"]
+    if t["only_a"] + t["only_b"] >= MIN_DISCORDANT and mcnemar_exact(t["only_a"], t["only_b"]) < ALPHA:
+        return "A" if t["only_a"] > t["only_b"] else "B"
+    return None
+
+
+def sure_side(row):
+    """'A' or 'B' when a quick-look row's 95 % range leaves out zero, else None."""
+    d, lo, hi = row["delta"], row["lo"], row["hi"]
+    if d is None or lo is None or hi is None or math.isnan(d) or math.isnan(lo) or math.isnan(hi) or not (lo > 0 or hi < 0):
+        return None
+    return "A" if d > 0 else "B"
+
+
+def quick_look(an, verdict, dx, aim_table, km_per_unit):
+    """Everything the quick look shows, as plain data for the page and the PDF:
+    rows   who was louder where (Overall, then the aim groups or the compass directions that stood out, then DX)
+    text   the verdict in a few words, winner 'A'/'B'/None, sub ('but it depends on direction' when the directions split)
+    tiles  (label, A value, B value, winner) counts side by side
+    best   the farthest DX heard by one antenna only, [(side, receiver, distance in the units)]"""
+    s, r, far = an["strength"], an["reach"], an["dx"]
+    rows = [{"label": "Overall", "n": s["n"], "delta": s["mean"], "lo": s["lo"], "hi": s["hi"], "first": True}]
+    if aim_table is not None:
+        rows += [{"label": g["label"], "n": int(g["compared"]), "delta": g["delta"], "lo": g["lo"], "hi": g["hi"], "dir": True}
+                 for _, g in aim_table.iterrows()]
+    else:
+        called = [d["label"] for _, d in an["direction"].iterrows() if d["call"] and d["basis"] == "stronger"]
+        rows += [dict(x, dir=True) for x in direction_rows(an["shared"], called)]
+    if dx and dx["total"]["compared"]:
+        t = dx["total"]
+        rows.append({"label": "DX", "n": t["compared"], "delta": t["delta"], "lo": t["lo"], "hi": t["hi"]})
+    sides = {sure_side(x) for x in rows if x.get("dir")} | {c for c in an["direction"]["call"] if c in ("A", "B")}
+    winner = verdict.get("winner")
+    found = re.search(r"\*\*(.+?)\*\*", verdict["headline"])
+    text = found.group(1).strip().rstrip(".;:") if found else ""
+    sub = ("but not in every direction" if winner else "but it depends on direction") if {"A", "B"} <= sides else ""
+    tiles = [("Heard you", f"{r['a']:,}", f"{r['b']:,}", r["call"] if r["call"] in ("A", "B") else None),
+             ("Heard only one", f"{r['only_a']:,}", f"{r['only_b']:,}", None)]
+    if dx:
+        tiles.append(("DX stations", f"{dx['total']['a']:,}", f"{dx['total']['b']:,}", dx_call(dx)))
+    if far.get("a") and far.get("b"):
+        tiles.append(("Farthest", f"{far['a']['km'] / km_per_unit:,.0f}", f"{far['b']['km'] / km_per_unit:,.0f}", far.get("call")))
+    best = [(side, rx, km / km_per_unit) for side, rx, km in best_one_side_dx(dx)]
+    return {"rows": rows, "text": text, "winner": winner, "sub": sub, "tiles": tiles, "best": best}
