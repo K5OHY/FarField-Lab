@@ -108,7 +108,7 @@ class QuickLook(unittest.TestCase):
         self.assertIn("Doublet +1.0 dB", html)
         self.assertIn(charts.COLOR_A, html.split("Off the ends")[1].split("DX")[0])  # A (Vertical) louder there, so blue
         self.assertEqual(html.count("✓"), 1)
-        self.assertEqual(html.count("?"), 2)
+        self.assertNotIn("?", html)  # not sure = grey, no mark
 
     def test_direction_rows_use_45_degree_sectors(self):
         shared = _shared([(f"R{i}", 40 + i, -3.0 - 0.2 * i) for i in range(5)] + [("W1", 300, 5.0)])
@@ -162,6 +162,40 @@ class DirectionButtons(unittest.TestCase):
         for kind, deg in (("wire", 315), ("beam", 45)):
             self.assertIsNotNone(aim_preview_figure(31.98, -102.13, "K5OHY", deg, kind, charts.COLOR_B))
 
+
+
+class LeftOutStations(unittest.TestCase):
+    """Stations that heard both but the Receiver by receiver setting left out (too few reports) still show, faintly."""
+
+    def test_a_distance_range_only_they_heard_is_not_empty(self):
+        import compare_stats as cs
+        ta = _table([("R1", 1800, 45, -10), ("R2", 1900, 50, -12), ("VK6X", 15000, 250, -20)])
+        tb = _table([("R1", 1800, 45, -6), ("R2", 1900, 50, -8), ("VK6X", 15000, 250, -16)])
+        shared = pd.DataFrame({"delta": [-4.0, -4.0], "km_a": [1800, 1900], "bearing_a": [45, 50]}, index=["R1", "R2"])
+        left = pd.DataFrame({"delta": [-4.0], "km_a": [15000], "bearing_a": [250]}, index=["VK6X"])
+        dist = cs.distance_breakdown(ta, tb, shared, "km", left=left)
+        far = dist.iloc[-1]
+        self.assertEqual((far["shared"], far["left"]), (0, 1))
+        self.assertAlmostEqual(far["left_delta"], -4.0)
+        fig = charts.distance_chart(dist, NAMES)
+        texts = " ".join(t.get_text() for t in fig.axes[0].texts)
+        self.assertIn("1 heard both, few reports", texts)
+        self.assertNotIn("no receiver heard both", texts)
+        table = charts.breakdown_table(dist, NAMES, "Distance", "receiver").data
+        self.assertIn("(B +4.0, few reports)", list(table["Stronger by (dB)"]))
+
+    def test_dx_and_quick_look_show_them_marked_few(self):
+        ta = _table([("W1AW", 1500, 45, -10), ("VK6PVL", 15000, 250, -20)])
+        tb = _table([("W1AW", 1500, 45, -8), ("VK6PVL", 15000, 250, -17)])
+        shared = _shared([("W1AW", 45, -2.0)])
+        left = pd.DataFrame({"delta": [-3.0], "bearing_a": [250], "km_a": [15000]}, index=["VK6PVL"])
+        dx = cr.dx_breakdown(ta, tb, shared, "NA", continent=CONT.get, left=left)
+        self.assertEqual((dx["total"]["compared"], dx["total"]["left"]), (0, 1))
+        row = cr._group_row(dict(dx["total"], label="DX"))
+        self.assertTrue(row["few"])
+        html = charts.quick_bars_html([row], NAMES)
+        self.assertIn("(Doublet +3.0 dB)", html)
+        self.assertIn("dashed", html)
 
 if __name__ == "__main__":
     unittest.main()

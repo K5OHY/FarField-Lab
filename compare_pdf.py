@@ -166,14 +166,14 @@ def _signed_db(delta):
 
 
 def _lead(names, delta, lo, hi):
-    """Who was louder, e.g. ('Doublet +3.5 ✓', orange) or ('+1.0 ?', grey)."""
+    """Who was louder, e.g. ('Doublet +3.5 dB ✓', orange) or ('Doublet +1.0 dB', grey when not sure)."""
     if delta is None or math.isnan(delta):
         return "–", COLOR_TIE
     side = sure_side({"delta": delta, "lo": lo, "hi": hi})
     lead = "A" if delta > 0 else "B"
     if side:
         return f"{short(names[side])} {_signed_db(delta)} dB ✓", SIDE[side]
-    return f"{short(names[lead])} {_signed_db(delta)} dB ?", COLOR_TIE
+    return f"{short(names[lead])} {_signed_db(delta)} dB", COLOR_TIE
 
 
 # ------------------------------------------------------------------ the pictures made for the report
@@ -193,7 +193,10 @@ def quick_bars_figure(rows, names, width=7.3):
         v = -r["delta"]                         # B's side to the right
         side = sure_side(r)
         color = SIDE[side]
-        ax.barh(y, v, height=0.56, color=color, alpha=1 if side else 0.55, zorder=2)
+        if r.get("few"):  # only stations with too few reports heard both here: an outline, not a bar
+            ax.barh(y, v, height=0.56, facecolor="none", edgecolor=GREY, linestyle=(0, (3, 2)), lw=1.2, zorder=2)
+        else:
+            ax.barh(y, v, height=0.56, color=color, alpha=1 if side else 0.55, zorder=2)
         if not (math.isnan(r["lo"]) or math.isnan(r["hi"])):
             lo, hi = max(-r["hi"], -scale), min(-r["lo"], scale)
             ax.plot([lo, hi], [y, y], color=INK, lw=1.1, alpha=0.75, zorder=3)
@@ -202,10 +205,11 @@ def quick_bars_figure(rows, names, width=7.3):
                     ax.plot([e, e], [y - 0.13, y + 0.13], color=INK, lw=1.1, alpha=0.75, zorder=3)
         lab = ax.text(-scale * 1.06, y + 0.1, r["label"], ha="right", va="center", fontsize=11,
                       fontweight="bold" if r.get("first") else "normal", color=INK)
-        ax.text(-scale * 1.06, y - 0.24, f"{r['n']} stations", ha="right", va="center", fontsize=8, color=GREY)
+        ax.text(-scale * 1.06, y - 0.24, f"{r['n']} station{'' if r['n'] == 1 else 's'}" + (", few reports" if r.get("few") else ""),
+                ha="right", va="center", fontsize=8, color=GREY)
         lead = short(names["A"] if r["delta"] > 0 else names["B"], 13)
-        word = f"{'✓' if side else '?'}"
-        ax.text(scale * 1.06, y, f"{lead} {_signed_db(r['delta'])} dB {word}", ha="left", va="center", fontsize=11,
+        text = f"{lead} {_signed_db(r['delta'])} dB" + (" ✓" if side else "")
+        ax.text(scale * 1.06, y, f"({text})" if r.get("few") else text, ha="left", va="center", fontsize=11,
                 fontweight="bold", color=color if side else GREY)
         del lab
         if r.get("first") and n > 1:
@@ -317,7 +321,7 @@ def _cover(p, ctx, q):
             parts += [(f"{rx} {dist:,.0f} {ctx['units']}", SIDE[side]), ("   ·   ", GREY)]
         p.pieces(M, y + 0.2, parts[:-1], 11.5)
         y += 0.6
-    p.text(M, y, "✓ sure   ? not sure   bar = average, line = 95% range   ✔ = clearly more", 8, color=GREY)
+    p.text(M, y, "✓ sure   grey = not sure   bar = average, line = 95% range   ✔ = clearly more", 8, color=GREY)
 
     # what is inside
     p.rule(H - 1.35)

@@ -755,7 +755,9 @@ def _quick_look(an, verdict, names, units, dx_info, aim, aim_table, rounds=None)
             rose, counts = st.columns([1, 1.2], vertical_alignment="center", gap="small")
             _chart(rose, quick_rose, direction_advantage(an["shared"], 45), aim[2] if aim else None, aim[1] if aim else None)
             counts.markdown(quick_tiles_html(names, tiles), unsafe_allow_html=True)
-        st.caption("✓ sure · ? not sure · grey = not sure · bar = average, line = 95% range · rose = by compass"
+        few = any(r.get("few") for r in q["rows"])
+        st.caption("✓ sure · grey = not sure · bar = average, line = 95% range · rose = by compass"
+                   + (" · (dashed) = only stations with few reports heard both" if few else "")
                    + (f", {'arrow' if aim[1] == BEAM else 'dashed line'} = {esc(names[aim[0]])}" if aim else
                       " · Beam or dipole? Set it in *How this test was set up*."))
 
@@ -878,8 +880,9 @@ def _dx_table(dx, names, noun):
     rows = dx["rows"].to_dict("records") + ([t] if len(dx["rows"]) > 1 else [])
     st.dataframe(pd.DataFrame({
         "Where": [r["label"] for r in rows],
-        "Louder there": [_lead_cell(names, r["delta"], r["lo"], r["hi"]) for r in rows],
-        "Compared": [r["compared"] for r in rows],
+        "Louder there": [f"({_lead_cell(names, r['left_delta'], math.nan, math.nan).replace(', too few', '')}, few reports)"
+                         if not r["compared"] and r.get("left") else _lead_cell(names, r["delta"], r["lo"], r["hi"]) for r in rows],
+        "Compared": [f"{r['compared']} (+{r['left']} few)" if r.get("left") else r["compared"] for r in rows],
         "🔵 heard": [r["a"] for r in rows], "🟠 heard": [r["b"] for r in rows],
         "Only 🔵": [r["only_a"] for r in rows], "Only 🟠": [r["only_b"] for r in rows]}),
         hide_index=True, width="stretch", height=min(35 * (len(rows) + 1) + 3, 320))
@@ -1812,8 +1815,8 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                                                if close_in_time >= 1 else "a minute") +
                 " of each other, so they saw the same band conditions and the time of day is not a concern here.")
         home_cont = continent_of(callsign) if callsign else ""
-        dx_info = dx_breakdown(an["ta"], an["tb"], an["shared"], home_cont)
-        aim_table = aim_breakdown(an["ta"], an["tb"], an["shared"], aim[2], aim[1]) if aim else None
+        dx_info = dx_breakdown(an["ta"], an["tb"], an["shared"], home_cont, left=an.get("shared_left"))
+        aim_table = aim_breakdown(an["ta"], an["tb"], an["shared"], aim[2], aim[1], left=an.get("shared_left")) if aim else None
         icons = [icon for icon, _ in verdict["points"]]
         extra = [("\U0001F310", dx_point(dx_info, names, noun, units))] if dx_info else []
         if aim_table is not None:
@@ -1998,7 +2001,9 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                 table_col.dataframe(breakdown_table(an["distance"], names, "Distance", noun), width="stretch", hide_index=True,
                                     height=35 * (len(an["distance"]) + 1) + 3)
                 table_col.caption("Bars show how much stronger one side was at the stations that heard both; a faded bar "
-                                  "means fewer than 3 stations, so don't lean on it. "
+                                  "means fewer than 3 stations, so don't lean on it. A grey bar with a dashed edge, and *few* in the "
+                                  "table, = stations that heard both but had too few reports for the Receiver by receiver setting: "
+                                  "shown, not counted. "
                                   "Longer paths usually mean a lower take-off angle. If one antenna wins close in and the "
                                   "other wins far out, that's the signature of high-angle versus low-angle performance.")
 

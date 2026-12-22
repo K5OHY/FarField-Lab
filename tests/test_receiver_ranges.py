@@ -95,7 +95,7 @@ class RangeTableChartAndNote(unittest.TestCase):
         self.assertEqual(list(view.columns[1:4]), ["Gain B−A (dB)", charts.RANGE_COL, charts.CLEAR_COL])
         self.assertEqual(view.loc["R1", charts.CLEAR_COL], "B ✓")
         self.assertEqual(view.loc["R3", charts.CLEAR_COL], "A ✓")
-        self.assertEqual(view.loc["R2", charts.CLEAR_COL], "?")
+        self.assertEqual(view.loc["R2", charts.CLEAR_COL], "not clear")
         self.assertEqual(view.loc["R4", charts.CLEAR_COL], "few")
         self.assertEqual(view.loc["R4", charts.RANGE_COL], "")
         self.assertTrue(view.loc["R1", charts.RANGE_COL].startswith("+"))

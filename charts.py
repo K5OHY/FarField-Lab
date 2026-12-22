@@ -133,7 +133,7 @@ RANGE_COL, CLEAR_COL = "95% range (dB)", "Clear?"
 
 
 def _clear_word(clear):
-    return {"B": "B ✓", "A": "A ✓", "": "?"}.get(clear, "few")
+    return {"B": "B ✓", "A": "A ✓", "": "not clear"}.get(clear, "few")
 
 
 def head_to_head_table(shared, units, ranges=None):
@@ -229,8 +229,16 @@ def distance_chart(dist, names):
     reach = float(np.nanmax(np.abs(delta))) if len(delta) and np.isfinite(delta).any() else 1.0
     reach = max(reach * 1.45, 3.0)
     y = np.arange(len(rows))
+    left = rows["left"].fillna(0).astype(int) if "left" in rows else pd.Series(0, index=rows.index)
     for i, row in rows.iterrows():
         d, n = row["delta"], int(row["shared"])
+        if (pd.isna(d) or n == 0) and left[i] and not pd.isna(row["left_delta"]):
+            ld = row["left_delta"]  # only stations with too few reports heard both here: shown faint, not counted
+            ax.barh(i, -ld, height=0.56, color=COLOR_TIE, alpha=0.3, edgecolor=COLOR_TIE, linewidth=0.8, linestyle=(0, (3, 2)))
+            ax.annotate(f"{abs(ld):.1f} dB" if ld else "equal", (-ld, i), xytext=(6 if -ld >= 0 else -6, 0),
+                        textcoords="offset points", ha="left" if -ld >= 0 else "right", va="center", fontsize=8,
+                        color=COLOR_TIE, alpha=0.8)
+            continue
         if pd.isna(d) or n == 0:
             ax.text(0, i, "no receiver heard both", ha="center", va="center", fontsize=8, color=COLOR_TIE, alpha=0.7)
             continue
@@ -252,7 +260,9 @@ def distance_chart(dist, names):
     ax.text(1.0, 1.03, f"{short['B']}  ▶\nstronger", transform=ax.transAxes, ha="right", va="bottom",
             fontsize=9, color=COLOR_B, fontweight="bold", linespacing=1.15, multialignment="right")
     for i, row in rows.iterrows():
-        ax.text(1.03, i, f"heard by {short['A']} {int(row['a'])} · {short['B']} {int(row['b'])}\n{int(row['shared'])} heard both",
+        both = (f"{int(row['shared'])} heard both" + (f" (+{left[i]} few reports)" if left[i] else "")
+                if int(row["shared"]) or not left[i] else f"{left[i]} heard both, few reports")
+        ax.text(1.03, i, f"heard by {short['A']} {int(row['a'])} · {short['B']} {int(row['b'])}\n{both}",
                 transform=ax.get_yaxis_transform(), ha="left", va="center", fontsize=7.5, color=COLOR_TIE)
     if cut:     # a name that was cut short is written out in full under the chart
         key = f"A = {names['A']}  ·  B = {names['B']}"
@@ -702,13 +712,21 @@ def timeline_chart(spots_a, spots_b, names):
 
 def breakdown_table(df, names, first_col, noun):
     """Styled distance / direction table: receivers per side, those that heard both, the SNR gap, and who is better."""
+    left = df["left"].fillna(0).astype(int) if "left" in df else pd.Series(0, index=df.index)
+
+    def signed(v):
+        return "–" if pd.isna(v) or abs(v) < 0.05 else f"{'A' if v > 0 else 'B'} +{abs(v):.1f}"
+    # stations the Receiver by receiver setting left out (too few reports) are counted after a +, and where they alone heard
+    # both, their figure is shown in brackets: there, but not part of the result
+    both = [f"{int(n)} (+{k} few)" if k else f"{int(n)}" for n, k in zip(df["shared"], left)]
+    stronger = [f"({signed(ld)}, few reports)" if not n and k and not pd.isna(ld) else signed(v)
+                for n, k, v, ld in zip(df["shared"], left, df["delta"], df["left_delta"] if "left_delta" in df else [math.nan] * len(df))]
     better = df["call"].map({"A": names["A"], "B": names["B"]}).fillna("–")
     better = better + np.where(df["basis"] == "more receivers", f" (more {noun}s)", "")
     view = pd.DataFrame({
         first_col: df["label"],
-        names["A"]: df["a"], names["B"]: df["b"], "Both": df["shared"],
-        "Stronger by (dB)": df["delta"].map(lambda v: "–" if pd.isna(v) or abs(v) < 0.05
-                                            else f"{'A' if v > 0 else 'B'} +{abs(v):.1f}"),
+        names["A"]: df["a"], names["B"]: df["b"], "Both": both,
+        "Stronger by (dB)": stronger,
         "Better": better,
     })
 
@@ -847,11 +865,14 @@ def quick_bars_html(rows, names):
             whisker = (f'<div style="position:absolute;left:{a:.2f}%;width:{b - a:.2f}%;top:calc(50% - 4px);height:8px;'
                        f'border-left:1.5px solid currentColor;border-right:1.5px solid currentColor;opacity:.7">'
                        f'<div style="position:absolute;left:0;right:0;top:3px;border-top:1.5px solid currentColor"></div></div>')
-        mark = "✓" if sure else "?"
+        mark = "✓" if sure else ""                # not sure: the grey says it
         if abs(d) < 0.05:
             value = "±0 dB"
         else:
             value = f'{esc(_short(names["A" if d > 0 else "B"]))} +{abs(d):.1f} dB'
+        if r.get("few"):                         # only stations the Receiver by receiver setting left out heard both here
+            value = f"({value})"
+            bar = bar.replace("border-radius:2px", "border-radius:2px;background:none;border:1.5px dashed " + COLOR_TIE)
         first = r.get("first")
         stations = "station" if r["n"] == 1 else "stations"
         body.append(

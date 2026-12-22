@@ -659,10 +659,16 @@ def _bin_of(series, inner_edges):
     return pd.Series(np.searchsorted(inner_edges, series.to_numpy(), side="right"), index=series.index)
 
 
-def _breakdown(ta, tb, shared, bin_a, bin_b, bin_shared, labels, widen=0.0, allow_counts=True):
+def _breakdown(ta, tb, shared, bin_a, bin_b, bin_shared, labels, widen=0.0, allow_counts=True, left=None, bin_left=None):
+    """One row per bin. `left` are the stations that heard both but that the Receiver by receiver setting left out (too few
+    reports): each row counts them (`left`) and gives their average (`left_delta`), so a bin they alone fill is not shown as
+    empty. They never change the row's own figures or its call."""
     rows = []
     for i, label in enumerate(labels):
         na, nb = int((bin_a == i).sum()), int((bin_b == i).sum())
+        lf = left[bin_left == i] if left is not None and len(left) else None
+        n_left = 0 if lf is None else len(lf)
+        left_delta = float(lf["delta"].mean()) if n_left else math.nan
         sh = shared[bin_shared == i]
         delta = float(sh["delta"].mean()) if len(sh) else math.nan
         call, basis = "", ""  # "" not None: pandas turns a missing string into NaN, which is truthy
@@ -676,22 +682,27 @@ def _breakdown(ta, tb, shared, bin_a, bin_b, bin_shared, labels, widen=0.0, allo
                 call, basis = ("A" if na > nb else "B"), "more receivers"
             else:
                 hint = "A" if na > nb else "B"
-        rows.append({"label": label, "a": na, "b": nb, "shared": len(sh), "delta": delta, "call": call, "basis": basis, "hint": hint})
+        rows.append({"label": label, "a": na, "b": nb, "shared": len(sh), "delta": delta, "call": call, "basis": basis, "hint": hint,
+                     "left": n_left, "left_delta": left_delta})
     return pd.DataFrame(rows)
 
 
-def distance_breakdown(ta, tb, shared, units, widen=0.0, allow_counts=True):
+def distance_breakdown(ta, tb, shared, units, widen=0.0, allow_counts=True, left=None):
     edges_km, labels = distance_bins(units)
     inner = edges_km[1:-1]
+    has_left = left is not None and len(left)
     return _breakdown(ta, tb, shared, _bin_of(ta["km"], inner), _bin_of(tb["km"], inner),
-                      _bin_of(shared["km_a"], inner), labels, widen, allow_counts)
+                      _bin_of(shared["km_a"], inner), labels, widen, allow_counts,
+                      left if has_left else None, _bin_of(left["km_a"], inner) if has_left else None)
 
 
-def direction_breakdown(ta, tb, shared, widen=0.0, allow_counts=True):
+def direction_breakdown(ta, tb, shared, widen=0.0, allow_counts=True, left=None):
     def sector(bearing):
         return ((bearing + 22.5) % 360 // 45).astype(int)
+    has_left = left is not None and len(left)
     return _breakdown(ta, tb, shared, sector(ta["bearing"]), sector(tb["bearing"]),
-                      sector(shared["bearing_a"]), SECTOR_NAMES, widen, allow_counts)
+                      sector(shared["bearing_a"]), SECTOR_NAMES, widen, allow_counts,
+                      left if has_left else None, sector(left["bearing_a"]) if has_left else None)
 
 
 # ------------------------------------------------------------------ who was actually listening
@@ -769,6 +780,7 @@ def analyze(spots_a, spots_b, locs, home, power_a=None, power_b=None, normalize=
     if how == "linear":
         ta_s, tb_s = receiver_table(spots_a, locs, home, how), receiver_table(spots_b, locs, home, how)
         tb_s = tb_s.assign(snr=tb_s["snr"] + offset)
+    ta_l, tb_l = ta_s, tb_s  # before the Receiver by receiver setting, to find the stations it leaves out
     if leave_out:
         cut_a, cut_b, kept = apply_leave_out(spots_a, spots_b, locs, home, **leave_out)
         cut_info = {"kept": kept, "total": len(station_gains(spots_a, spots_b, locs, home))}
@@ -783,6 +795,14 @@ def analyze(spots_a, spots_b, locs, home, power_a=None, power_b=None, normalize=
         shared = ta_s.join(tb_s, how="inner", lsuffix="_a", rsuffix="_b")
         shared["delta"] = shared["snr_a"] - shared["snr_b"]
 
+    shared_left = shared.iloc[0:0]  # stations that heard both but the Receiver by receiver setting left out (too few reports)
+    if cut_a is not spots_a:
+        if paired:
+            loose, _ = paired_shared(spots_a, spots_b, locs, home, offset)
+        else:
+            loose = ta_l.join(tb_l, how="inner", lsuffix="_a", rsuffix="_b")
+            loose["delta"] = loose["snr_a"] - loose["snr_b"]
+        shared_left = loose[~loose.index.isin(shared.index)]
     shared_all = shared  # every skimmer that heard both; each one is its own station and counts on its own
     shared = shared_all
     # What the dots, the table and the win counts show: A's median minus B's median, the two numbers on screen. The result
@@ -858,7 +878,7 @@ def analyze(spots_a, spots_b, locs, home, power_a=None, power_b=None, normalize=
             dx_call = "A" if far_a["km"] > far_b["km"] else "B"
 
     return {
-        "ta": ta, "tb": tb, "shared": shared, "shared_all": shared_all,
+        "ta": ta, "tb": tb, "shared": shared, "shared_all": shared_all, "shared_left": shared_left,
         "reach": {"a": len(heard_a), "b": len(heard_b), "only_a": only_a, "only_b": only_b, "both": both,
                   "p": reach_p, "call": reach_call, "rounds": reach_rounds, "lead": reach_lead, "chance": reach_chance, "spots_a": len(spots_a), "spots_b": len(spots_b),
                   "spots_all_a": n_all_a, "spots_all_b": n_all_b},
@@ -867,9 +887,9 @@ def analyze(spots_a, spots_b, locs, home, power_a=None, power_b=None, normalize=
                      "wins_a": wins_a, "wins_b": wins_b, "ties": n - wins_a - wins_b,
                      "p_sign": mcnemar_exact(wins_a, wins_b), "call": strength_call, "lean": lean},
         "dx": {"a": far_a, "b": far_b, "call": dx_call},
-        "distance": (distance_breakdown(ta, tb, shared, units, widen, not few_pairs)
+        "distance": (distance_breakdown(ta, tb, shared, units, widen, not few_pairs, shared_left)
                      if n or len(ta) or len(tb) else pd.DataFrame()),
-        "direction": direction_breakdown(ta, tb, shared, widen, not few_pairs),
+        "direction": direction_breakdown(ta, tb, shared, widen, not few_pairs, shared_left),
         "power": {"a": power_a, "b": power_b, "offset": offset,
                   "applied": bool(offset), "mismatch": power_a is not None and power_b is not None
                   and abs(power_a - power_b) >= 0.5, "normalize": normalize},

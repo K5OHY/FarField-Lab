@@ -69,7 +69,15 @@ def only_one(ta, tb, continent=continent_of):
 
 # ------------------------------------------------------------------ DX: receivers on other continents
 
-def dx_breakdown(ta, tb, shared, home_continent, continent=continent_of):
+def _left_in(left, members=None, mask=None):
+    """How many of the stations the Receiver by receiver setting left out (too few reports) are in a group, and their average."""
+    if left is None or not len(left):
+        return 0, math.nan
+    picked = left[left.index.isin(members)] if members is not None else left[mask]
+    return len(picked), (float(picked["delta"].mean()) if len(picked) else math.nan)
+
+
+def dx_breakdown(ta, tb, shared, home_continent, continent=continent_of, left=None):
     """How each side did with DX, a receiver on a continent other than `home_continent`. Returns None when the home continent
     is not known, else {'rows': one row per DX continent (heard A, heard B, only A, only B, compared, A-minus-B average and
     95 % range), 'total': the same for all DX together, 'only_a' / 'only_b': the DX receivers that heard only that side}."""
@@ -82,13 +90,15 @@ def dx_breakdown(ta, tb, shared, home_continent, continent=continent_of):
         a, b = set(ta.index) & members, set(tb.index) & members
         compared = shared[shared.index.isin(members)]
         mean, lo, hi = _range(compared["delta"])
+        n_left, left_delta = _left_in(left, members)
         return {"label": label, "a": len(a), "b": len(b), "only_a": len(a - b), "only_b": len(b - a), "both": len(a & b),
-                "compared": len(compared), "delta": mean, "lo": lo, "hi": hi}
+                "compared": len(compared), "delta": mean, "lo": lo, "hi": hi, "left": n_left, "left_delta": left_delta}
 
     rows = [row(CONTINENTS.get(c, c), {rx for rx in dx if cont[rx] == c}) for c in sorted({cont[rx] for rx in dx})]
     rows.sort(key=lambda r: -(r["a"] + r["b"]))
     a_only, b_only = only_one(ta[ta.index.isin(dx)], tb[tb.index.isin(dx)], continent)
-    return {"rows": pd.DataFrame(rows, columns=["label", "a", "b", "only_a", "only_b", "both", "compared", "delta", "lo", "hi"]),
+    return {"rows": pd.DataFrame(rows, columns=["label", "a", "b", "only_a", "only_b", "both", "compared", "delta", "lo", "hi",
+                                                "left", "left_delta"]),
             "total": row("All DX", dx), "only_a": a_only, "only_b": b_only, "home": home_continent}
 
 
@@ -140,7 +150,7 @@ def _in(off, lo, hi):
     return (off >= lo) & (off < hi)
 
 
-def aim_breakdown(ta, tb, shared, aim_deg, kind):
+def aim_breakdown(ta, tb, shared, aim_deg, kind, left=None):
     """The comparison split by where a directional antenna is best. One row per group (front / sides / back, or broadside /
     in between / off the ends): how many receivers heard each side, only one side, were compared, and the A-minus-B average
     with its 95 % range."""
@@ -151,8 +161,11 @@ def aim_breakdown(ta, tb, shared, aim_deg, kind):
         a, b = set(ta.index[_in(off_a, lo, hi)]), set(tb.index[_in(off_b, lo, hi)])
         compared = shared[_in(off_s, lo, hi)] if len(shared) else shared
         mean, rlo, rhi = _range(compared["delta"]) if len(compared) else (math.nan, math.nan, math.nan)
+        n_left, left_delta = (_left_in(left, mask=_in(off_aim(left["bearing_a"], aim_deg, kind), lo, hi))
+                              if left is not None and len(left) else (0, math.nan))
         rows.append({"label": label, "note": AIM_NOTES[kind][label], "a": len(a), "b": len(b), "only_a": len(a - b),
-                     "only_b": len(b - a), "compared": len(compared), "delta": mean, "lo": rlo, "hi": rhi})
+                     "only_b": len(b - a), "compared": len(compared), "delta": mean, "lo": rlo, "hi": rhi,
+                     "left": n_left, "left_delta": left_delta})
     return pd.DataFrame(rows)
 
 
@@ -212,6 +225,15 @@ def sure_side(row):
     return "A" if d > 0 else "B"
 
 
+def _group_row(g, **extra):
+    """A quick-look row from a group (an aim group or all DX). When only stations the Receiver by receiver setting left out
+    (too few reports) heard both there, their average is shown, marked `few`: there, but not sure and not part of the result."""
+    if not int(g["compared"]) and g.get("left"):
+        return {"label": g["label"], "n": int(g["left"]), "delta": g["left_delta"], "lo": math.nan, "hi": math.nan, "few": True,
+                **extra}
+    return {"label": g["label"], "n": int(g["compared"]), "delta": g["delta"], "lo": g["lo"], "hi": g["hi"], **extra}
+
+
 def quick_look(an, verdict, dx, aim_table, km_per_unit):
     """Everything the quick look shows, as plain data for the page and the PDF:
     rows   who was louder where (Overall, then the aim groups or the compass directions that stood out, then DX)
@@ -221,14 +243,12 @@ def quick_look(an, verdict, dx, aim_table, km_per_unit):
     s, r, far = an["strength"], an["reach"], an["dx"]
     rows = [{"label": "Overall", "n": s["n"], "delta": s["mean"], "lo": s["lo"], "hi": s["hi"], "first": True}]
     if aim_table is not None:
-        rows += [{"label": g["label"], "n": int(g["compared"]), "delta": g["delta"], "lo": g["lo"], "hi": g["hi"], "dir": True}
-                 for _, g in aim_table.iterrows()]
+        rows += [_group_row(g, dir=True) for _, g in aim_table.iterrows()]
     else:
         called = [d["label"] for _, d in an["direction"].iterrows() if d["call"] and d["basis"] == "stronger"]
         rows += [dict(x, dir=True) for x in direction_rows(an["shared"], called)]
-    if dx and dx["total"]["compared"]:
-        t = dx["total"]
-        rows.append({"label": "DX", "n": t["compared"], "delta": t["delta"], "lo": t["lo"], "hi": t["hi"]})
+    if dx and (dx["total"]["compared"] or dx["total"].get("left")):
+        rows.append(_group_row(dict(dx["total"], label="DX")))
     sides = {sure_side(x) for x in rows if x.get("dir")} | {c for c in an["direction"]["call"] if c in ("A", "B")}
     winner = verdict.get("winner")
     found = re.search(r"\*\*(.+?)\*\*", verdict["headline"])
