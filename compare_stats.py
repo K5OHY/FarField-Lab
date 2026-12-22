@@ -970,6 +970,21 @@ def _dirs(analysis, side):
     return [r["label"] for _, r in d.iterrows() if r["call"] == side]
 
 
+def _dir_details(analysis, side, receiver_word):
+    """'NE (3.7 dB stronger, 81 receivers)' for each direction called for `side`; 'NE (heard by 11 receivers against 2)' when the
+    call rests on how many receivers heard each side."""
+    out = []
+    for _, r in analysis["direction"].iterrows():
+        if r["call"] != side:
+            continue
+        if r["basis"] == "stronger":
+            out.append(f"{r['label']} ({abs(r['delta']):.1f} dB stronger, {r['shared']} {receiver_word}s)")
+        else:
+            more, fewer = (r["a"], r["b"]) if side == "A" else (r["b"], r["a"])
+            out.append(f"{r['label']} (heard by {more} {receiver_word}s against {fewer})")
+    return out
+
+
 def _hint_text(breakdown, names, receiver_word, where):
     """'A was heard by 11 receivers at 3,000-6,000 km against 2', for each range a short test could not call."""
     if "hint" not in breakdown:
@@ -999,7 +1014,7 @@ def build_verdict(an, names, exposure=None, rounds=None, receiver_word="receiver
     dirs = {side: _dirs(an, side) for side in ("A", "B")}
     if dirs["A"] and dirs["B"]:
         dir_note = (f" It depends on direction: {nA} is better toward {', '.join(dirs['A'])}; "
-                    f"{nB} toward {', '.join(dirs['B'])}.")
+                    f"{nB} toward {', '.join(dirs['B'])}, and the overall figure mixes the two.")
     elif dirs["A"] or dirs["B"]:
         side = "A" if dirs["A"] else "B"
         dir_note = f" {names[side]} is better toward {', '.join(dirs[side])}."
@@ -1170,11 +1185,13 @@ def build_verdict(an, names, exposure=None, rounds=None, receiver_word="receiver
 
     dir_bits = []
     for side in ("A", "B"):
-        ds = _dirs(an, side)
+        ds = _dir_details(an, side, receiver_word)
         if ds:
             dir_bits.append(f"{names[side]} toward {', '.join(ds)}")
     if dir_bits:
-        points.append(("\U0001F9ED", "**By direction:** " + "; ".join(dir_bits) + "."))
+        mixed = (" The overall figure averages every direction together, so where the receivers happened to be decides how "
+                 "close it looks." if len(dir_bits) == 2 else "")
+        points.append(("\U0001F9ED", "**By direction:** " + "; ".join(dir_bits) + "." + mixed))
     else:
         hints = _hint_text(an["direction"], names, receiver_word, "toward ")
         points.append(("\U0001F9ED", "**By direction:** " + (

@@ -6,6 +6,8 @@ from ui_common import WSPR_SOURCE, clean_name
 
 BLOCKS = "In long blocks"
 ORDERS = {"abab": "A, B, A, B …", "abba": "A, B, B, A …"}
+AIM_KINDS = {"wire": "Wire dipole or doublet (best off the side)", "beam": "Beam (best in one direction)"}
+_AIM = re.compile(r"^([AB])-(wire|beam)-(\d{1,3})$")
 _TIME = re.compile(r"^(\d{1,2} [A-Za-z]{3} )?\d{2}:\d{2}$")
 _EDIT = re.compile(r"^(\d{1,3})([ABX])$")
 _SLOT = re.compile(r"^\d{1,2} [A-Za-z]{3} \d{2}:\d{2}$")
@@ -61,6 +63,9 @@ def read(ss, q):
     reports = _int(q.get("mr"), 1, 60)
     if reports:
         ss["rx_min_reports_blk" if blocks else "rx_min_reports_pair"] = reports
+    aim = _AIM.match(q.get("aim", "")[:12])
+    if aim and int(aim[3]) < 360:
+        ss["cmp_aim_side"], ss["cmp_aim_kind"], ss["cmp_aim_deg"] = aim[1], AIM_KINDS[aim[2]], int(aim[3])
     if q.get("fl") == "1":
         ss["avg_floor"] = True
     if q.get("uv") in ("0", "1"):
@@ -144,6 +149,9 @@ def params(ss, units):
     reports = ss.get("rx_min_reports_blk" if blocks else "rx_min_reports_pair")
     if reports:
         out["mr"] = str(reports)
+    kinds = {text: code for code, text in AIM_KINDS.items()}
+    if ss.get("cmp_aim_side") in ("A", "B") and ss.get("cmp_aim_kind") in kinds:
+        out["aim"] = f"{ss['cmp_aim_side']}-{kinds[ss['cmp_aim_kind']]}-{int(ss.get('cmp_aim_deg') or 0) % 360}"
     if ss.get("avg_floor"):
         out["fl"] = "1"
     if not ss.get("leave_apply", True):

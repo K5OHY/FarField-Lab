@@ -1,4 +1,5 @@
 """Comparing two antennas: separating the A and B sides, setting up the test, and showing the summary and its evidence."""
+import math
 import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -22,6 +23,9 @@ from charts import (
     gain_over_time_chart,
     head_to_head_table,
     paired_scatter,
+    quick_bars_html,
+    quick_rose,
+    quick_tiles_html,
     reach_bar_html,
     receiver_time_chart,
     RANGE_PICK,
@@ -68,8 +72,11 @@ from compare_stats import (
     mostly_weak,
     EQUAL_DB,
     SLOT_NOISE_DB,
+    ALPHA,
+    MIN_DISCORDANT,
     analyze,
     build_verdict,
+    mcnemar_exact,
     count_pairs,
     default_labels,
     direction_advantage,
@@ -83,6 +90,19 @@ from compare_stats import (
     _lead_text,
     round_consistency,
     split_by_labels,
+)
+from compare_reach import (
+    BEAM,
+    CONTINENTS,
+    aim_breakdown,
+    aim_point,
+    compass,
+    continent_of,
+    dx_breakdown,
+    best_one_side_dx,
+    direction_rows,
+    dx_point,
+    only_one,
 )
 from data_sources import load_listening
 from maps import ZOOM_HINT, build_map, compute_stats
@@ -694,6 +714,164 @@ def _shared_counts_note(an, noun):
     if n != both:
         text += f" The strength result rests on {n}."
     return text
+
+
+def _dx_call(dx):
+    """Which side was heard by more DX receivers, only when the one-sided ones split clearly enough not to be chance."""
+    t = dx["total"]
+    if t["only_a"] + t["only_b"] >= MIN_DISCORDANT and mcnemar_exact(t["only_a"], t["only_b"]) < ALPHA:
+        return "A" if t["only_a"] > t["only_b"] else "B"
+    return None
+
+
+def _quick_look(an, verdict, names, units, dx_info, aim, aim_table):
+    """The answer at a glance, above the full summary: one line, who was louder where (overall, by where a directional antenna
+    points or by the compass directions that stood out, and DX), a compass rose, and the counts side by side."""
+    s, r, far = an["strength"], an["reach"], an["dx"]
+    rows = [{"label": "Overall", "n": s["n"], "delta": s["mean"], "lo": s["lo"], "hi": s["hi"], "first": True}]
+    if aim_table is not None:
+        rows += [{"label": g["label"], "n": int(g["compared"]), "delta": g["delta"], "lo": g["lo"], "hi": g["hi"], "dir": True}
+                 for _, g in aim_table.iterrows()]
+    else:
+        called = [d["label"] for _, d in an["direction"].iterrows() if d["call"] and d["basis"] == "stronger"]
+        rows += [dict(x, dir=True) for x in direction_rows(an["shared"], called)]
+    if dx_info and dx_info["total"]["compared"]:
+        t = dx_info["total"]
+        rows.append({"label": "DX", "n": t["compared"], "delta": t["delta"], "lo": t["lo"], "hi": t["hi"]})
+
+    def sure_side(x):
+        if x["delta"] is None or math.isnan(x["lo"]) or not (x["lo"] > 0 or x["hi"] < 0):
+            return None
+        return "A" if x["delta"] > 0 else "B"
+    sides = {sure_side(x) for x in rows if x.get("dir")} | {c for c in an["direction"]["call"] if c in ("A", "B")}
+    mixed = {"A", "B"} <= sides
+    found = re.search(r"\*\*(.+?)\*\*", verdict["headline"])
+    text = found.group(1).strip().rstrip(".;:") if found else ""
+    winner = verdict.get("winner")
+    color = {"A": COLOR_A, "B": COLOR_B}.get(winner, "inherit")
+    sub = ("but not in every direction" if winner else "but it depends on direction") if mixed else ""
+    with st.container(border=True):
+        st.markdown(f'<div style="font-size:.72rem;letter-spacing:.1em;opacity:.65;font-weight:700">QUICK LOOK</div>'
+                    f'<div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;margin:2px 0 8px 0">'
+                    f'<span style="font-size:1.9rem;font-weight:800;color:{color}">{"✔" if winner else "≈"} {esc(text)}</span>'
+                    f'<span style="font-size:1.15rem;opacity:.7">{sub}</span></div>', unsafe_allow_html=True)
+        st.markdown(quick_bars_html(rows, names), unsafe_allow_html=True)
+        tiles = [("Heard you", f"{r['a']:,}", f"{r['b']:,}", r["call"] if r["call"] in ("A", "B") else None),
+                 ("Heard only one", f"{r['only_a']:,}", f"{r['only_b']:,}", None)]
+        if dx_info:
+            tiles.append(("DX stations", f"{dx_info['total']['a']:,}", f"{dx_info['total']['b']:,}", _dx_call(dx_info)))
+        if far.get("a") and far.get("b"):
+            k = KM_PER_MILE if units == "mi" else 1
+            tiles.append((f"Farthest ({units})", f"{far['a']['km'] / k:,.0f}", f"{far['b']['km'] / k:,.0f}", far.get("call")))
+        rose, counts = st.columns([1, 2.2], vertical_alignment="center")
+        _chart(rose, quick_rose, direction_advantage(an["shared"], 45), aim[2] if aim else None, aim[1] if aim else None)
+        rose.caption("By compass" + (f" · {'arrow' if aim[1] == BEAM else 'dashed line'} = {names[aim[0]]}" if aim else ""))
+        counts.markdown(quick_tiles_html(names, tiles), unsafe_allow_html=True)
+        best = best_one_side_dx(dx_info)
+        if best:
+            k = KM_PER_MILE if units == "mi" else 1
+            st.markdown('<div style="font-size:.95rem"><span style="opacity:.7">Best DX heard by one antenna only:</span> ' + " · ".join(
+                f'<b style="color:{COLOR_A if side == "A" else COLOR_B}">{esc(rx)} {km / k:,.0f} {units}</b>'
+                for side, rx, km in best) + "</div>", unsafe_allow_html=True)
+        st.caption("✓ sure · ? not sure · bar = average, line = 95% range"
+                   + ("" if aim else " · Beam or dipole? Say which way it points in *How this test was set up*."))
+
+
+def _aim_inputs(names):
+    """Optional: which side is a directional antenna and which way it points, so the result can be split by front, side and back
+    (a beam) or off the side and off the ends (a wire dipole or doublet). Returns (side, kind, degrees) or None."""
+    with _box("Directional antenna (optional)"):
+        st.caption("Say which way it points and the result is also split by where that antenna should be best.")
+        c1, c2, c3 = st.columns([1.3, 1.7, 1])
+        side = c1.radio("Which one is directional?", ["Neither", "A", "B"], horizontal=True, key="cmp_aim_side",
+                        format_func=lambda x: x if x == "Neither" else f"{x}: {names[x]}")
+        kinds = list(test_link.AIM_KINDS.values())
+        kind = c2.radio("What kind", kinds, key="cmp_aim_kind", disabled=side == "Neither")
+        beam = kind == test_link.AIM_KINDS["beam"]
+        deg = c3.number_input("Points toward (°)" if beam else "Wire runs (°)", min_value=0, max_value=359, step=5,
+                              key="cmp_aim_deg", disabled=side == "Neither",
+                              help=("Where the beam points: 0 = N, 90 = E, 180 = S, 270 = W." if beam else
+                                    "The direction the wire runs, either end: a wire running NW–SE is 315 (or 135). "
+                                    "It is best broadside, at right angles to the wire."))
+        if side == "Neither":
+            return None
+        return side, BEAM if beam else "wire", int(deg)
+
+
+def _lead_cell(names, delta, lo, hi):
+    """'Doublet +3.3 dB, sure' for a table cell: who was louder, and whether the whole 95 % range is on that side."""
+    if delta is None or math.isnan(delta):
+        return "–"
+    if abs(delta) < 0.05:
+        return "no difference"
+    text = f"{names['A' if delta > 0 else 'B']} +{abs(delta):.1f} dB"
+    if math.isnan(lo):
+        return text + ", too few"
+    return text + (", sure" if lo > 0 or hi < 0 else ", not sure")
+
+
+def _only_one_section(an, names, noun, units):
+    """Who heard only A and who heard only B, farthest first: these receivers are not in the dB figure."""
+    only_a, only_b = only_one(an["ta"], an["tb"])
+    if not len(only_a) and not len(only_b):
+        return
+    k = KM_PER_MILE if units == "mi" else 1
+    st.markdown("##### Heard only one antenna")
+    st.caption(f"These {noun}s heard one side and not the other, so they are not in the dB figure: that needs a {noun} that "
+               "heard both. The farthest of them are often the DX.")
+    cols = st.columns(2)
+    for col, side, t in ((cols[0], "A", only_a), (cols[1], "B", only_b)):
+        col.markdown(f"{'🔵' if side == 'A' else '🟠'} **Only {names[side]}: {len(t)}**")
+        if not len(t):
+            continue
+        best = t.iloc[0]
+        col.caption(f"Farthest: **{t.index[0]}**, {best['km'] / k:,.0f} {units} {best['compass']}"
+                    + (f", {CONTINENTS.get(best['continent'], best['continent'])}" if best["continent"] else ""))
+        col.dataframe(pd.DataFrame({
+            noun.capitalize(): t.index, units: (t["km"] / k).round().astype(int), "Dir": t["compass"],
+            "Cont.": [c or "?" for c in t["continent"]], "SNR": t["snr"].round().astype(int)}),
+            hide_index=True, width="stretch", height=min(35 * (len(t) + 1) + 3, 250))
+
+
+def _dx_section(dx, names, noun):
+    """How each antenna did with receivers on other continents: heard by how many, and louder at the ones that heard both."""
+    if dx is None:
+        return
+    home = CONTINENTS.get(dx["home"], dx["home"])
+    st.markdown(f"##### DX: {noun}s outside {home}")
+    t = dx["total"]
+    if not t["a"] and not t["b"]:
+        st.caption(f"No {noun} on another continent heard either side.")
+        return
+    rows = dx["rows"].to_dict("records") + ([t] if len(dx["rows"]) > 1 else [])
+    st.dataframe(pd.DataFrame({
+        "Where": [r["label"] for r in rows],
+        "Louder there": [_lead_cell(names, r["delta"], r["lo"], r["hi"]) for r in rows],
+        "Compared": [r["compared"] for r in rows],
+        "🔵 heard": [r["a"] for r in rows], "🟠 heard": [r["b"] for r in rows],
+        "Only 🔵": [r["only_a"] for r in rows], "Only 🟠": [r["only_b"] for r in rows]}),
+        hide_index=True, width="stretch", height=min(35 * (len(rows) + 1) + 3, 320))
+    st.caption(f"DX = a {noun} on a continent other than yours, from its callsign. *Louder there* is the average difference at "
+               f"the DX {noun}s that heard both (*Compared*); *sure* means its whole 95% range is on that side. 🔵 = {names['A']}, "
+               f"🟠 = {names['B']}. Only {noun}s counted in the comparison are here.")
+
+
+def _aim_section(table, names, noun, aim):
+    """The result split by where the directional antenna should be best."""
+    side, kind, deg = aim
+    title = "Front, sides and back" if kind == BEAM else "Off the side and off the ends"
+    st.markdown(f"##### {title}")
+    what = (f"{names[side]} points {deg}° ({compass(deg)})" if kind == BEAM else
+            f"{names[side]}'s wire runs {deg}°–{(deg + 180) % 360}° ({compass(deg)}–{compass(deg + 180)}), so it is best toward "
+            f"{(deg + 90) % 360}° and {(deg + 270) % 360}° ({compass(deg + 90)} and {compass(deg + 270)})")
+    st.caption(f"{what}. " + "; ".join(f"*{l}* = {n}" for l, n in zip(table["label"], table["note"]))
+               + f". 🔵 = {names['A']}, 🟠 = {names['B']}. Change it in *How this test was set up*.")
+    st.dataframe(pd.DataFrame({
+        "Where": table["label"],
+        "Louder there": [_lead_cell(names, d, lo, hi) for d, lo, hi in zip(table["delta"], table["lo"], table["hi"])],
+        "Compared": table["compared"], "🔵 heard": table["a"], "🟠 heard": table["b"],
+        "Only 🔵": table["only_a"], "Only 🟠": table["only_b"]}),
+        hide_index=True, width="stretch", height=min(35 * (len(table) + 1) + 3, 200))
 
 
 @st.cache_data(show_spinner=False, max_entries=12, ttl=3600)
@@ -1549,6 +1727,7 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                 watts_b = c2.number_input(f"Power for {names['B']} (watts)", min_value=0.0, value=0.0, step=5.0)
                 pa, pb = db_from_watts(watts_a), db_from_watts(watts_b)
                 normalize = True
+        aim = _aim_inputs(names)
 
         full_a, full_b = spots_a, spots_b  # the Receiver by receiver tab always starts from these
         lin = bool(sep.get("blocks"))  # a long test: each receiver's average power, not the middle of its reports
@@ -1617,6 +1796,15 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                 "A and B were sent within " + (f"{close_in_time:.0f} minute{'s' if round(close_in_time) != 1 else ''}"
                                                if close_in_time >= 1 else "a minute") +
                 " of each other, so they saw the same band conditions and the time of day is not a concern here.")
+        home_cont = continent_of(callsign) if callsign else ""
+        dx_info = dx_breakdown(an["ta"], an["tb"], an["shared"], home_cont)
+        aim_table = aim_breakdown(an["ta"], an["tb"], an["shared"], aim[2], aim[1]) if aim else None
+        icons = [icon for icon, _ in verdict["points"]]
+        extra = [("\U0001F310", dx_point(dx_info, names, noun, units))] if dx_info else []
+        if aim_table is not None:
+            extra.append(("\U0001F3AF", aim_point(aim_table, names, aim[0], aim[1], aim[2], noun)))
+        at = icons.index("\U0001F30D") + 1 if "\U0001F30D" in icons else len(icons)
+        verdict["points"][at:at] = [x for x in extra if x[1]]
         picked = verdict.setdefault("selection", [])   # how the receivers were chosen: folded under the summary, not warnings
         if listening_note and listening_note["kept"] < listening_note["total"]:
             picked.append(
@@ -1661,9 +1849,11 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
         means_a, means_b = sector_means(ta_all), sector_means(tb_all)
     with top:
         st.markdown(_headline_html(names, ", ".join(sorted(set(map_a["band"]) | set(map_b["band"])))), unsafe_allow_html=True)
-        st.markdown(_summary_tiles_html(an, names, rounds, noun), unsafe_allow_html=True)
+        _quick_look(an, verdict, names, units, dx_info, aim, aim_table)
         st.caption(_setup_line(sep, names, kind))
-        st.markdown(verdict_card_html(verdict), unsafe_allow_html=True)
+        with st.expander("Full summary, for the details", key="full_summary"):
+            st.markdown(_summary_tiles_html(an, names, rounds, noun), unsafe_allow_html=True)
+            st.markdown(verdict_card_html(verdict), unsafe_allow_html=True)
 
     with details:
         st.markdown(_TABS_CSS, unsafe_allow_html=True)
@@ -1688,6 +1878,10 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                  r["call"] if r["call"] in ("A", "B") else None),
                 ("Average SNR", snr_note, (avg_a, ""), (avg_b, ""), s_["call"] if s_["call"] in ("A", "B") else None),
                 (f"Farthest {noun}", "your longest path", far(dx["a"]), far(dx["b"]), dx["call"]),
+                *([(f"DX {noun}s", f"on other continents · more is better",
+                    (dx_info["total"]["a"], f"{dx_info['total']['only_a']} only this one"),
+                    (dx_info["total"]["b"], f"{dx_info['total']['only_b']} only this one"),
+                    _dx_call(dx_info))] if dx_info else []),
                 ("Typical distance", "half the stations were closer than this", typical(ta_all), typical(tb_all), None),
                 ("Strongest direction", "where your signal was best",
                  (best_direction(means_a), ""), (best_direction(means_b), ""), None),
@@ -1719,6 +1913,13 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
             st.caption(f"Each {noun} is counted once, however many times it spotted you. A *spot* is one report, so "
                        "spots always outnumber stations.")
             st.markdown(_shared_counts_note(an, noun))
+            _only_one_section(an, names, noun, units)
+            _dx_section(dx_info, names, noun)
+            if aim_table is not None:
+                _aim_section(aim_table, names, noun, aim)
+            else:
+                st.caption("Is one of them a beam or a dipole? Say which way it points in *How this test was set up* and the "
+                           "result is also split into front, side and back.")
 
             st.subheader("Timeline")
             _chart(st, timeline_chart, map_a, map_b, names)

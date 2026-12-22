@@ -804,3 +804,102 @@ def _scorecard_display(card, noun, units, multi_day):
         if col.startswith("Receivers beyond"):
             shown[col.replace("Receivers", f"{noun.capitalize()}s")] = card[col]
     return shown
+
+
+# ------------------------------------------------------------------ the Compare page's quick look
+
+def quick_bars_html(rows, names):
+    """'Who was louder where' as one diverging bar chart in HTML: a row per group, A's side to the left (blue) and B's to the
+    right (orange), the bar at the average and a thin line across its 95 % range. rows: dicts with label, n, delta (A minus B,
+    dB), lo, hi (its range, nan when too few) and first (a line under it)."""
+    def x(v):  # dB, B's side positive, as a percentage across the track
+        return max(0.0, min(100.0, 50 + 50 * v / scale))
+
+    spans = [abs(v) for r in rows for v in (r["delta"], r["lo"], r["hi"]) if v is not None and not math.isnan(v)]
+    scale = max(4.0, min(12.0, 2 * math.ceil(max(spans + [0]) / 2)))
+    ticks = list(range(-int(scale), int(scale) + 1, 2))
+    grid = "".join(f'<div style="position:absolute;left:{x(t):.2f}%;top:0;bottom:0;border-left:1px solid rgba(128,128,128,'
+                   f'{.7 if t == 0 else .18})"></div>' for t in ticks)
+    cols = "display:grid;grid-template-columns:minmax(5.5rem,8.5rem) minmax(8rem,1fr) 5.2rem;align-items:center;column-gap:10px"
+    head = (f'<div style="{cols};margin-bottom:2px"><div></div><div style="display:flex;justify-content:space-between;'
+            f'font-weight:700;font-size:.9rem"><span style="color:{COLOR_A}">◀ {esc(names["A"])} louder</span>'
+            f'<span style="color:{COLOR_B}">{esc(names["B"])} louder ▶</span></div><div></div></div>')
+    body = []
+    for r in rows:
+        d, lo, hi = r["delta"], r["lo"], r["hi"]
+        if d is None or math.isnan(d):
+            continue
+        v = -d                                   # B's side to the right
+        has_range = not (math.isnan(lo) or math.isnan(hi))
+        sure = has_range and (lo > 0 or hi < 0)
+        color = (COLOR_B if v > 0 else COLOR_A) if sure else COLOR_TIE
+        left, right = sorted((x(0), x(v)))
+        bar = (f'<div style="position:absolute;left:{left:.2f}%;width:{max(right - left, 0.6):.2f}%;top:22%;bottom:22%;'
+               f'background:{color};opacity:{1 if sure else .55};border-radius:2px"></div>')
+        whisker = ""
+        if has_range:
+            a, b = x(-hi), x(-lo)
+            whisker = (f'<div style="position:absolute;left:{a:.2f}%;width:{b - a:.2f}%;top:calc(50% - 6px);height:12px;'
+                       f'border-left:1.5px solid currentColor;border-right:1.5px solid currentColor;opacity:.75">'
+                       f'<div style="position:absolute;left:0;right:0;top:5px;border-top:1.5px solid currentColor"></div></div>')
+        mark = "✓" if sure else "?"
+        value = "±0" if abs(d) < 0.05 else f"+{abs(d):.1f}"
+        weight = 700 if r.get("first") else 400
+        body.append(
+            f'<div style="{cols};padding:5px 0;{"border-bottom:1px solid rgba(128,128,128,.3);margin-bottom:4px" if r.get("first") else ""}">'
+            f'<div style="text-align:right;line-height:1.15"><div style="font-weight:{weight}">{esc(r["label"])}</div>'
+            f'<div style="font-size:.75rem;opacity:.6">{r["n"]} stations</div></div>'
+            f'<div style="position:relative;height:34px">{grid}{bar}{whisker}</div>'
+            f'<div style="font-weight:700;font-size:1.1rem;color:{color}">{value} dB '
+            f'<span style="opacity:{1 if sure else .7}">{mark}</span></div></div>')
+    axis = "".join(f'<span style="position:absolute;left:{x(t):.2f}%;transform:translateX(-50%)">{abs(t)}</span>' for t in ticks)
+    foot = (f'<div style="{cols};font-size:.72rem;opacity:.6"><div></div><div style="position:relative;height:1.1em">{axis}</div>'
+            f'<div>dB</div></div>')
+    return f'<div style="margin:4px 0 6px 0">{head}{"".join(body)}{foot}</div>'
+
+
+def quick_tiles_html(names, tiles):
+    """Small tiles, each one count for A (blue) against B (orange). tiles: (label, value_a, value_b, winner 'A'/'B'/None)."""
+    def num(side, value, winner):
+        color = COLOR_A if side == "A" else COLOR_B
+        tick = " ✔" if winner == side else ""
+        return f'<span style="color:{color};font-size:1.45rem;font-weight:700;margin-right:14px">{esc(value)}{tick}</span>'
+    cells = "".join(
+        f'<div style="flex:1 1 140px;border:1px solid rgba(128,128,128,.3);border-radius:10px;padding:8px 12px">'
+        f'<div style="font-size:.8rem;opacity:.7">{esc(label)}</div>{num("A", a, w)}{num("B", b, w)}</div>'
+        for label, a, b, w in tiles)
+    return f'<div style="display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 4px 0">{cells}</div>'
+
+
+def quick_rose(adv, aim_deg=None, aim_kind=None):
+    """A small compass rose for the quick look: each 45° sector's bar as long as one side was stronger that way (blue A, orange B;
+    hatched = fewer than BIN_MIN_SHARED receivers). A wire antenna is drawn as a dashed line along it, a beam as an arrow."""
+    fig = Figure(figsize=(3.0, 3.0))
+    ax = _themed_axes(fig, polar=True)
+    ax.set_theta_zero_location("N")
+    ax.set_theta_direction(-1)
+    top = float(adv["delta"].abs().max()) if adv["delta"].notna().any() else 0.0
+    scale = max(4.0, float(np.ceil(top / 2) * 2))
+    theta = np.linspace(0, 2 * np.pi, 240)
+    for frac in (0.5, 1.0):
+        ax.plot(theta, [frac] * len(theta), linewidth=0.7, color=COLOR_TIE, alpha=0.45)
+    for _, row in adv.iterrows():
+        if row["n"] == 0 or pd.isna(row["delta"]):
+            continue
+        thin = row["n"] < BIN_MIN_SHARED
+        color = COLOR_A if row["delta"] > 0 else COLOR_B
+        ax.bar(np.radians(row["center"]), max(min(abs(row["delta"]) / scale, 1.0), 0.03), width=np.radians(40), bottom=0,
+               color=color, alpha=0.3 if thin else 0.9, hatch="///" if thin else None, edgecolor=color, linewidth=0.5, zorder=2)
+    if aim_deg is not None:
+        a = np.radians(aim_deg)
+        if aim_kind == "beam":
+            ax.annotate("", xy=(a, 1.0), xytext=(a, 0), arrowprops=dict(arrowstyle="-|>", color=COLOR_TIE, lw=2), zorder=3)
+        else:
+            ax.plot([a, 0, a + np.pi], [1.0, 0, 1.0], color=COLOR_TIE, lw=2, ls=(0, (4, 3)), zorder=3)
+    ax.set_ylim(0, 1.05)
+    ax.set_yticks([])
+    ax.set_xticks(np.radians(np.arange(0, 360, 45)))
+    ax.set_xticklabels(SECTOR_NAMES, color=COLOR_TIE, fontsize=10)
+    ax.grid(color=COLOR_TIE, alpha=0.2)
+    ax.spines["polar"].set_alpha(0.3)
+    return fig
