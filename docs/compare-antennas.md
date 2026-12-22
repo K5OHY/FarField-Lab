@@ -36,7 +36,7 @@ For a long test with one antenna for 30 minutes or an hour at a time, or for a q
 3. Click **Load spots**.
 4. The page guesses how you switched. In **Check how this test was set up**, name your antennas if you like, then check **How did you switch antennas?**, **Transmissions in your test**, **Starting at (UTC)**, **Order** and the **Antenna** column against your notes. Fix any row that is wrong. A beam, dipole or doublet? Set **Directional antenna (optional)** too.
 5. Click **This matches what I did: show the result**.
-6. Read the **Quick look** card first. The full summary, in words, is folded under it.
+6. Read the **Quick look** card first. Every number, in words, is in **📋 Full summary** under it.
 
 ## Read the result
 
@@ -51,16 +51,15 @@ A side is called ahead only when the whole range is on its side of zero and the 
 
 ### The Quick look
 
-The same answer as pictures, at the top of the result:
+The same answer as pictures, at the top of the result, in one small card:
 
-- **One line:** the verdict, plus *but it depends on direction* when each antenna won somewhere.
-- **Who was louder, and where:** one bar per row. Blue to the left = A louder, orange to the right = B louder. Bar = average, line = 95% range. ✓ = sure (the range is clear of zero), ? = not sure.
-  - Rows: **Overall**, then the directions that stood out (or the front, sides and back of a directional antenna, if you set one), then **DX**.
+- **One line:** the verdict, plus *but it depends on direction* when each antenna won somewhere. Under it, the main numbers: the dB with its 95% range, how many stations it rests on, and rounds won.
+- **Who was louder, and where:** one thin bar per row. Blue to the left = A louder, orange to the right = B louder. Bar = average, line = 95% range. The number names the winner (*Doublet +3.5 dB*). ✓ = sure (the range is clear of zero), ? = not sure, and the row is grey.
+  - Rows: **Overall**, then the directions that stood out (or the front, sides and back of a directional antenna, if you set one), then **DX**. The number after each row's name is how many stations.
 - **Compass rose:** the same colours by direction. A wire antenna is drawn as a dashed line, a beam as an arrow.
-- **Tiles:** A against B for *Heard you*, *Heard only one*, *DX stations* and *Farthest*. ✔ = clearly more.
-- **Best DX heard by one antenna only:** the farthest stations on another continent that heard just one side.
+- **Counts:** A against B for *Heard you*, *Only one*, *DX stations* and *Farthest*. ✔ = clearly more.
 
-Open **Full summary, for the details** for the summary in words.
+Open **📋 Full summary** under the card for every number, in words, and how sure each one is.
 
 ## Look deeper
 

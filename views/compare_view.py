@@ -712,28 +712,52 @@ def _shared_counts_note(an, noun):
     return text
 
 
-def _quick_look(an, verdict, names, units, dx_info, aim, aim_table):
-    """The answer at a glance, above the full summary: one line, who was louder where (overall, by where a directional antenna
-    points or by the compass directions that stood out, and DX), a compass rose, and the counts side by side."""
+_FOLD_CSS = ("<style>.st-key-full_summary details{border:1.5px solid rgba(128,128,128,.55)}"
+             ".st-key-full_summary summary:hover{background:rgba(128,128,128,.12)}</style>")
+
+
+def _main_line(an, names, rounds):
+    """The full summary's main numbers in one line for the top of the Quick look: the dB with its range, how many stations it
+    rests on, and the rounds, e.g. '+4.4 dB (95% range 2.7–6.0) · 40 stations compared · Doublet won 4 of 4 rounds'."""
+    s = an["strength"]
+    if not s["n"]:
+        return ""
+    side = "A" if s["mean"] > 0 else "B"
+    lo, hi = (s["lo"], s["hi"]) if side == "A" else (-s["hi"], -s["lo"])
+    parts = ["±0 dB" if abs(s["mean"]) < 0.05 else f"+{abs(s['mean']):.1f} dB (95% range {lo:.1f}–{hi:.1f})",
+             f"{s['n']} station{'s' if s['n'] != 1 else ''} compared"]
+    if rounds is not None and len(rounds) >= 3:
+        a_r, b_r = int((rounds["delta"] > 0).sum()), int((rounds["delta"] < 0).sum())
+        lead, won = ("A", a_r) if a_r >= b_r else ("B", b_r)
+        parts.append(f"{esc(names[lead])} won {won} of {len(rounds)} rounds")
+    return " · ".join(parts)
+
+
+def _quick_look(an, verdict, names, units, dx_info, aim, aim_table, rounds=None):
+    """The answer at a glance, above the full summary, kept to about a third of a screen: one line with the full summary's main
+    numbers under it, who was louder where (overall, by where a directional antenna points or by the compass directions that
+    stood out, and DX), and beside it a small compass rose and the counts."""
     q = quick_look(an, verdict, dx_info, aim_table, KM_PER_MILE if units == "mi" else 1)
     color = {"A": COLOR_A, "B": COLOR_B}.get(q["winner"], "inherit")
-    with st.container(border=True):
-        st.markdown(f'<div style="font-size:.72rem;letter-spacing:.1em;opacity:.65;font-weight:700">QUICK LOOK</div>'
-                    f'<div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;margin:2px 0 8px 0">'
-                    f'<span style="font-size:1.9rem;font-weight:800;color:{color}">{"✔" if q["winner"] else "≈"} {esc(q["text"])}</span>'
-                    f'<span style="font-size:1.15rem;opacity:.7">{q["sub"]}</span></div>', unsafe_allow_html=True)
-        st.markdown(quick_bars_html(q["rows"], names), unsafe_allow_html=True)
-        tiles = [(f"{label} ({units})" if label == "Farthest" else label, a, b, w) for label, a, b, w in q["tiles"]]
-        rose, counts = st.columns([1, 2.2], vertical_alignment="center")
-        _chart(rose, quick_rose, direction_advantage(an["shared"], 45), aim[2] if aim else None, aim[1] if aim else None)
-        rose.caption("By compass" + (f" · {'arrow' if aim[1] == BEAM else 'dashed line'} = {names[aim[0]]}" if aim else ""))
-        counts.markdown(quick_tiles_html(names, tiles), unsafe_allow_html=True)
-        if q["best"]:
-            st.markdown('<div style="font-size:.95rem"><span style="opacity:.7">Best DX heard by one antenna only:</span> ' + " · ".join(
-                f'<b style="color:{COLOR_A if side == "A" else COLOR_B}">{esc(rx)} {dist:,.0f} {units}</b>'
-                for side, rx, dist in q["best"]) + "</div>", unsafe_allow_html=True)
-        st.caption("✓ sure · ? not sure · bar = average, line = 95% range"
-                   + ("" if aim else " · Beam or dipole? Say which way it points in *How this test was set up*."))
+    with st.container(border=True, key="quick_look"):
+        main = _main_line(an, names, rounds)
+        st.markdown(f'<div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px">'
+                    f'<span style="font-size:.68rem;letter-spacing:.1em;opacity:.6;font-weight:700">QUICK LOOK</span>'
+                    f'<span style="font-size:1.35rem;font-weight:800;color:{color}">{"✔" if q["winner"] else "≈"} {esc(q["text"])}</span>'
+                    f'<span style="font-size:.95rem;opacity:.75">{q["sub"]}</span></div>'
+                    + (f'<div style="font-size:.88rem;opacity:.75;margin-top:-2px">{main}</div>' if main else ""),
+                    unsafe_allow_html=True)
+        tiles = [(f"{label} ({units})" if label == "Farthest" else ("Only one" if label == "Heard only one" else label), a, b, w)
+                 for label, a, b, w in q["tiles"]]
+        bars, side = st.columns([1.6, 1.15], vertical_alignment="center")
+        bars.markdown(quick_bars_html(q["rows"], names), unsafe_allow_html=True)
+        with side:
+            rose, counts = st.columns([1, 1.2], vertical_alignment="center", gap="small")
+            _chart(rose, quick_rose, direction_advantage(an["shared"], 45), aim[2] if aim else None, aim[1] if aim else None)
+            counts.markdown(quick_tiles_html(names, tiles), unsafe_allow_html=True)
+        st.caption("✓ sure · ? not sure · grey = not sure · bar = average, line = 95% range · rose = by compass"
+                   + (f", {'arrow' if aim[1] == BEAM else 'dashed line'} = {esc(names[aim[0]])}" if aim else
+                      " · Beam or dipole? Set it in *How this test was set up*."))
 
 
 WIRE_PICKS = {"N–S": 0, "NE–SW": 45, "E–W": 90, "SE–NW": 135}  # anything in between: the degrees box
@@ -1840,9 +1864,10 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
         means_a, means_b = sector_means(ta_all), sector_means(tb_all)
     with top:
         st.markdown(_headline_html(names, ", ".join(sorted(set(map_a["band"]) | set(map_b["band"])))), unsafe_allow_html=True)
-        _quick_look(an, verdict, names, units, dx_info, aim, aim_table)
-        st.caption(_setup_line(sep, names, kind))
-        with st.expander("Full summary, for the details", key="full_summary"):
+        _quick_look(an, verdict, names, units, dx_info, aim, aim_table, rounds)
+        st.markdown(_FOLD_CSS, unsafe_allow_html=True)
+        with st.expander("📋 **Full summary**: every number, and how sure it is", key="full_summary"):
+            st.caption(_setup_line(sep, names, kind))
             st.markdown(_summary_tiles_html(an, names, rounds, noun), unsafe_allow_html=True)
             st.markdown(verdict_card_html(verdict), unsafe_allow_html=True)
 

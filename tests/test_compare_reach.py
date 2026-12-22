@@ -104,7 +104,8 @@ class QuickLook(unittest.TestCase):
         html = charts.quick_bars_html(rows, NAMES)
         self.assertIn("Vertical louder", html)
         self.assertIn("Doublet louder", html)
-        self.assertIn("+4.2 dB", html)
+        self.assertIn("Vertical +4.2 dB", html)  # each row names its winner
+        self.assertIn("Doublet +1.0 dB", html)
         self.assertIn(charts.COLOR_A, html.split("Off the ends")[1].split("DX")[0])  # A (Vertical) louder there, so blue
         self.assertEqual(html.count("✓"), 1)
         self.assertEqual(html.count("?"), 2)
