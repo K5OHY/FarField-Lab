@@ -48,7 +48,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 const D = window.DATA, CUT_MIN = 3, NICE = { "Fed. Rep. of Germany": "Germany" }, out = document.getElementById("out"), g = out.getContext("2d");
-const KM = 100, RE = 6371 / KM, RI = 56, RO = 160, MI = 1.609344, EX = .20, RB = 185;       // RB: how gently the Earth is curved here
+const KM = 100, RE = 6371 / KM, RI = 56, RO = 186, MI = 1.609344, EX = .20, RB = 185;       // RB: how gently the Earth is curved here
 const INK = "#f6f8fd", DIM = "#b4bfd6", GOLD = "#ffd27a", clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), rad = d => d * Math.PI / 180, deg = a => a * 180 / Math.PI, F = n => n.toFixed(3);
 const START = Date.parse(D.start), DX_KM = 4000;
 const [LA0, LO0] = D.home.map(v => v * Math.PI / 180);
@@ -106,7 +106,7 @@ const HEIGHT = `
 
 function land() {
   const NA = 1300, NR = 1000, pos = new Float32Array((NA + 1) * (NR + 1) * 3), idx = new Uint32Array(NA * NR * 6); let k = 0, q = 0;
-  for (let j = 0; j <= NR; j++) { const r = 190 * Math.pow(j / NR, 1.6); for (let i = 0; i <= NA; i++) { const a = i / NA * Math.PI * 2; pos[k++] = r * Math.sin(a); pos[k++] = 0; pos[k++] = -r * Math.cos(a); } }
+  for (let j = 0; j <= NR; j++) { const r = 205 * Math.pow(j / NR, 1.6); for (let i = 0; i <= NA; i++) { const a = i / NA * Math.PI * 2; pos[k++] = r * Math.sin(a); pos[k++] = 0; pos[k++] = -r * Math.cos(a); } }
   for (let j = 0; j < NR; j++) for (let i = 0; i < NA; i++) { const a = j * (NA + 1) + i, b = a + NA + 1; idx.set([a, a + 1, b, b, a + 1, b + 1], q); q += 6; }
   const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
   const m = new THREE.ShaderMaterial({ uniforms: U, side: THREE.DoubleSide,
@@ -124,7 +124,7 @@ function land() {
         vec3 amb=mix(vec3(.010,.018,.050),vec3(.13,.19,.34),smoothstep(-.22,.35,su));
         vec3 land=alb*(sc*max(dot(N,L),0.)*(.70/(max(su,0.)+.30))*lite*mix(.12,1.,sh)+amb*(.7+.3*N.y)*1.15);
         vec3 R=reflect(-V,vec3(0,1,0)); float gl=max(dot(R,normalize(L+vec3(0,1e-4,0))),0.), fr=pow(clamp(1.-vu,0.,1.),4.);
-        vec3 sea=(alb*.35+vec3(.003,.011,.028))*(sc*.42*max(su,0.)+amb*1.3)+sc*(pow(gl,26.)*.10+pow(gl,220.)*.28)*smoothstep(-.02,.12,su);
+        vec3 sea=(alb*.35+vec3(.003,.011,.028))*(sc*.42*max(su,0.)+amb*1.3)+sc*(pow(gl,26.)*.10+pow(gl,220.)*.28)*smoothstep(-.02,.12,su)*mix(1.,.12,smoothstep(.15,.45,su));
         vec3 c=mix(land,sea,wat);
         float night=1.-smoothstep(-.14,.03,su), ct=smoothstep(.16,1.,li.x); c+=mix(vec3(1.,.52,.20),vec3(1.,.80,.52),ct)*(ct*.35+ct*ct*2.4)*night*city*(1.-.85*wat);
         c+=mix(vec3(.45,.58,.90)*.055,vec3(1.)*.05,lite)*li.y*(1.-smoothstep(60.,170.,dist));
@@ -201,18 +201,20 @@ const sunUpAt = m => deg(Math.asin(sunAt(START + realMin(m) * 6e4).z));
 
 // ---- where the camera must stand to hold these points: the nearest place that does it ----
 const BOX = [.13, .9, .17, .78];
-function look(pts, az, el, dmin, dmax) {
+function look(pts, az, el, dmin, dmax, over = .12) {          // over: how well the far ends must be seen from above, not from the side
   const fits = d => { let tx = 0, tz = 0; for (const p of pts) { tx += p[0] / pts.length; tz += p[2] / pts.length; } const a = rad(az), e = rad(el), k = 2 * d * Math.tan(rad(17)); let ok = false;
     for (let i = 0; i < 7; i++) { aim(tx, tz, d, az, el, 34, 0); let x0 = 9, x1 = -9, y0 = 9, y1 = -9, face = 1; for (const p of pts) { const w = bend(...p), v = w.clone().project(cam), x = (v.x + 1) / 2, y = (1 - v.y) / 2; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); if (p[3]) { const qx = p[0] - MID.x, qz = p[2] - MID.y, r = Math.hypot(qx, qz) || 1e-6, t = r / RB, up = new THREE.Vector3(qx / r * Math.sin(t), Math.cos(t), qz / r * Math.sin(t)); face = Math.min(face, up.dot(cam.position.clone().sub(w).normalize())); } }
-      ok = x0 >= BOX[0] && x1 <= BOX[1] && y0 >= BOX[2] && y1 <= BOX[3] && face > .12; if (ok) break;
+      ok = x0 >= BOX[0] && x1 <= BOX[1] && y0 >= BOX[2] && y1 <= BOX[3] && face > over; if (ok) break;
       const dx = ((x0 + x1) / 2 - (BOX[0] + BOX[1]) / 2) * k * W / H * .9, dy = ((y0 + y1) / 2 - (BOX[2] + BOX[3]) / 2) * k / Math.sin(e) * .9; tx += dx * Math.cos(a) - dy * Math.sin(a); tz += dx * Math.sin(a) + dy * Math.cos(a); }
     return ok ? [tx, tz, d, az, el, 34, 0] : null; };
   let best = fits(dmax); if (!best) return null; const near = fits(dmin); if (near) return near; let lo = dmin, hi = dmax; for (let i = 0; i < 11; i++) { const d = (lo + hi) / 2, v = fits(d); if (v) { best = v; hi = d; } else lo = d; } return best;
 }
 const dots = L => L.flatMap(c => [[c.p.x, .1, c.p.z, 1], ...(c.dx ? [[...arc(c, .5), 0]] : [])]), turn = a => ((a + 180) % 360 + 360) % 360 - 180;
-function bestLook(L, pref, spread, dmin = 60, dmax = 190) {
-  let top = null; const pts = [[0, .1, 0, 1], ...dots(L)]; for (let k = -spread; k <= spread; k += 8) for (const el of [40, 44, 48, 53, 58, 64]) { const v = look(pts, pref + k, el, dmin, dmax); if (!v) continue; const s = v[2] + 1.1 * Math.abs(el - 44) + .22 * Math.abs(k); if (!top || s < top.s) top = { v, s }; } return top && top.v;
+function bestLook(L, pref, spread, dmin = 60, dmax = 190, over = .12) {
+  let top = null; const pts = [[0, .1, 0, 1], ...dots(L)]; for (let k = -spread; k <= spread; k += 8) for (const el of [40, 44, 48, 53, 58, 64]) { const v = look(pts, pref + k, el, dmin, dmax, over); if (!v) continue; const s = v[2] + 1.1 * Math.abs(el - 44) + .22 * Math.abs(k); if (!top || s < top.s) top = { v, s }; } return top && top.v;
 }
+const upAt = p => { const x = p.x - MID.x, z = p.z - MID.y, r = Math.hypot(x, z) || 1e-6, t = r / RB; return new THREE.Vector3(x / r * Math.sin(t), Math.cos(t), z / r * Math.sin(t)); };
+const inPicture = c => { const w = bend(c.p.x, c.p.y, c.p.z), [x, y] = scr(c.p); return x > W * .06 && x < W * .94 && y > H * .08 && y < H * .82 && upAt(c.p).dot(cam.position.clone().sub(w).normalize()) > .05; };
 const inGroups = gs => { const s = new Set(gs.flatMap(k => k.q)); return C.filter(c => s.has(c.q)); };
 const sideways = b => { const a = turn(b - 60), c = turn(b + 60); return Math.abs(a) <= Math.abs(c) ? a : c; };         // the path runs across the picture, with north as near the top as it can be
 
@@ -221,22 +223,26 @@ const thin = L => L.length > 160 ? L.filter((c, i) => i % Math.ceil(L.length / 1
 function planStory() {
   const tidy = L => { const s = [...L].sort((a, b) => a.L - b.L); return thin(s.slice(0, Math.max(1, Math.ceil(s.length * .97)))); }, FIRST = C[0].q[0];
   // the views: all the main DX directions in one if it can be done, else the biggest alone and one more for the next
-  let views = [], used = MAIN.slice();
+  const few = DXQ.length >= 4 ? MAIN.filter((k, i) => i && k.n === 1) : []; let views = [], used = MAIN.filter(k => !few.includes(k));
   const around = thin(C.filter(c => !c.dx).sort((a, b) => a.L - b.L).slice(0, Math.floor(C.filter(c => !c.dx).length * .85)));
   if (!MAIN.length) views = [{ v: bestLook(thin([...C].sort((a, b) => a.L - b.L)), 0, 24, 62) || [0, -6, 90, 0, 48, 34, 0], gs: [] }];
   else { while (used.length) { const go = more => bestLook([...tidy(inGroups(used)), ...more], used.length > 1 ? 0 : sideways(used[0].bearing), used.length > 1 ? 40 : 16, 108, used.length > 1 ? 165 : 190), v = go(around) || go([]); if (v) { views.push({ v, gs: used }); break; } used = used.slice(0, -1); }
     if (!views.length) { used = [MAIN[0]]; const b = sideways(MAIN[0].bearing), q = spotXZ(MAIN[0].km * .45, MAIN[0].bearing); views.push({ v: [q.x, q.z, 175, b, 52, 34, 0], gs: used }); }
     const rest = MAIN.filter(k => !used.includes(k) && k.n >= .25 * DXQ.length); if (rest.length) { const v = bestLook(tidy(inGroups([rest[0]])), sideways(rest[0].bearing), 16, 108); if (v) views.push({ v, gs: [rest[0]] }); }
     const when = w => w.gs.reduce((a, k) => a + k.when * k.n, 0) / w.gs.reduce((a, k) => a + k.n, 0); views.sort((a, b) => when(a) - when(b)); views.forEach(w => w.when = when(w)); }
+  // the camera visits up to two far contacts that no view holds: the log's farthest, and one nearly as far. It goes out with the line, and comes back
+  const FARL = Math.max(...C.map(c => c.L)), seen = c => views.some(w => { aim(...w.v); return inPicture(c); }), visits = [];
+  for (const c of C.filter(c => c.dx && c.L > .7 * FARL && !seen(c)).sort((a, b) => b.L - a.L)) { if (visits.length > 1) break; if (visits.some(u => u.p.distanceTo(c.p) < 12 || Math.abs(u.q[0] - c.q[0]) < 2)) continue; let v = null; for (const [over, spread] of [[.42, 24], [.3, 24], [.3, 56], [.12, 56]]) v = v || bestLook([c], views[0].v[3], spread, 60, 215, over); if (v) { c.view = v; visits.push(c); } }
   // the opening: the real sunrise when the log starts near it
   let rise = null; if (!D.oneDay) for (let m = FIRST - 15; m <= Math.min(FIRST + 25, LAST); m += .25) if (sunUpAt(m - .25) < -.833 && sunUpAt(m) >= -.833) { rise = m; break; }
-  const O = rise === null ? 6 : 8.2, m0 = rise === null ? FIRST - 1.5 : Math.min(FIRST, rise - 19), mO = Math.ceil(4 * Math.min(LAST - .5, rise === null ? FIRST + Math.min((LAST - FIRST) * .05, 3) : Math.max(FIRST, rise + 6.5))) / 4;
+  const O = rise === null ? 6 : 8.2, m0 = rise === null ? FIRST - 1.5 : Math.min(FIRST, rise - 19), mO = Math.ceil(4 * Math.min(LAST - .5, rise === null ? FIRST + Math.min((LAST - FIRST) * .05, 3) : Math.max(FIRST, rise + 6.5), ...visits.slice(0, 1).map(c => Math.max(c.q[0] - .3, rise === null ? FIRST - .5 : rise + .5)))) / 4;
   // openings: four or more DX contacts on one band with one continent, close together. The two biggest get time of their own
   const runs = [], open = {}; for (const c of C) { if (!c.dx) continue; const k = c.q[2] + "|" + contOf(c.q); if (open[k] && c.q[0] - open[k].b <= 20) { open[k].c.push(c); open[k].b = c.q[0]; } else { open[k] = { k, c: [c], a: c.q[0], b: c.q[0] }; runs.push(open[k]); } }
-  const lists = []; for (const u of runs.filter(u => u.c.length >= 4 && u.a > mO).sort((p, q) => q.c.length - p.c.length)) { if (lists.length < 2 && lists.every(v => u.a > v.b + 3 || u.b < v.a - 3) && !lists.some(v => v.k === u.k && lists.length > 0 && runs.some(w => w !== u && w.k !== u.k && w.c.length >= 4))) lists.push(u); }
+  const lists = []; for (const u of runs.filter(u => u.c.length >= 4 && u.a > mO && !(visits[0] && visits[0].q[0] >= u.a - 1.5 && visits[0].q[0] <= u.b + 1.5)).sort((p, q) => q.c.length - p.c.length)) { if (lists.length < 2 && lists.every(v => u.a > v.b + 3 || u.b < v.a - 3) && !lists.some(v => v.k === u.k && lists.length > 0 && runs.some(w => w !== u && w.k !== u.k && w.c.length >= 4))) lists.push(u); }
   lists.sort((a, b) => a.a - b.a); lists.forEach(u => { const first = !C.some(c => c.dx && c.q[2] + "|" + contOf(c.q) === u.k && c.q[0] < u.a); u.sec = Math.min(11, 2.2 + u.c.length * 1.02); u.title = `${u.c[0].q[2]} ${first && u.a > FIRST + 20 ? "opens to" : "to"} ${CONT_NAMES[contOf(u.c[0].q)] || "DX"}`; });
   // one or two single contacts that fly slowly: the first DX, and the farthest
-  const free = C.filter(c => c.dx && c.q[0] > mO && !lists.some(u => c.q[0] >= u.a - 1 && c.q[0] <= u.b + 1)), solo = [], seen = c => views.some(w => { aim(...w.v); const [x, y] = scr(c.p); return x > W * .06 && x < W * .94 && y > H * .08 && y < H * .82; }); for (const c of [free.filter(c => !lists.length || c.q[0] < lists[0].a)[0], [...free].filter(seen).sort((a, b) => b.L - a.L)[0]]) if (c && !solo.includes(c) && solo.every(d => Math.abs(d.q[0] - c.q[0]) > (LAST - FIRST) * .04)) solo.push(c);
+  const free = C.filter(c => c.dx && c.q[0] > mO && !lists.some(u => c.q[0] >= u.a - 1 && c.q[0] <= u.b + 1)), solo = []; for (const c of [free.filter(c => (!lists.length || c.q[0] < lists[0].a) && !visits.includes(c))[0], [...free].filter(seen).sort((a, b) => b.L - a.L)[0]]) if (c && !solo.includes(c) && solo.every(d => Math.abs(d.q[0] - c.q[0]) > (LAST - FIRST) * .04)) solo.push(c);
+  const near2 = (a, b) => Math.abs(a.q[0] - b.q[0]) <= (LAST - FIRST) * .04, trips = visits.filter((c, i) => !i || !lists.some(u => c.q[0] >= u.a - 1.5 && c.q[0] <= u.b + 1.5)), stay = solo.filter(c => !trips.some(v => near2(c, v))); solo.length = 0; solo.push(...stay, ...trips); solo.sort((a, b) => a.q[0] - b.q[0]);
   // time: a wait between contacts is skipped in half a second (a night in one), a list goes at the pace of its contacts, and the rest is shared by the
   // contacts and the clock. The video is as long as that takes, at most a minute
   const S = .25, n = Math.max(1, Math.ceil((LAST - mO) / S)), w = new Float64Array(n), mid = i => mO + (i + .5) * S, cell = m => clamp(Math.ceil((m - mO) / S - 1e-6) - 1, 0, n - 1), inList = m => lists.find(u => m >= u.a - .5 && m <= u.b + .5);
@@ -248,9 +254,9 @@ function planStory() {
   const rest = clamp(5 + .17 * nc, Math.min(7, 2 + nc), 22), quiet = i => kind[i] < 0 ? nightSec * nights / size.get(-1) : kind[i] ? waitSec / size.get(kind[i]) : 0;
   for (let i = 0; i < n; i++) w[i] = quiet(i) + (inList(mid(i)) ? 0 : rest * ((kind[i] ? 0 : .35 / Math.max(1, nt)) + .65 * (nc ? cnt[i] / nc : 0)));
   for (const u of lists) { const L = []; for (let i = cell(u.a - .5); i <= cell(u.b + .5); i++) L.push(i); const live = L.filter(i => !kind[i]).length || 1; for (const i of L) if (!kind[i]) w[i] += u.sec * .3 / live; for (const c of u.c) w[cell(c.q[0])] += u.sec * .7 / u.c.length; }
-  for (const c of solo) { const i = cell(c.q[0]); for (let k = 0; k < 4; k++) w[Math.max(0, i - k)] += soloSec / 4; }
+  for (const c of solo) { const i = cell(c.q[0]); for (let k = 0; k < 4; k++) w[Math.max(0, i - k)] += (trips.includes(c) ? 4.4 : soloSec) / 4; }
   // the camera gets time to arrive before the first DX that is shown
-  const feat = [solo[0] && solo[0].q[0], lists[0] && lists[0].a].filter(v => v != null).sort((a, b) => a - b)[0], sunAz = rise === null ? 0 : (q => deg(Math.atan2(q.x, q.y)) - 19)(sunAt(START + realMin(rise) * 6e4)), LEAD = rise !== null ? clamp(Math.abs(turn(sunAz - views[0].v[3])) / 7.2, 12, 17) : Math.min(12, 2.4 + .32 * C.filter(c => c.q[0] > mO && c.q[0] < feat).length);
+  const feat = [stay[0] && Math.min(...stay.map(c => c.q[0])), lists[0] && lists[0].a].filter(v => v != null).sort((a, b) => a - b)[0], sunAz = rise === null ? 0 : (q => deg(Math.atan2(q.x, q.y)) - 19)(sunAt(START + realMin(rise) * 6e4)), LEAD = rise !== null ? clamp(Math.abs(turn(sunAz - views[0].v[3])) / 7.2, 12, 17) : Math.min(12, 2.4 + .32 * C.filter(c => c.q[0] > mO && c.q[0] < feat).length);
   const sum = (a, b) => { let v = 0; for (let i = a; i < b; i++) v += w[i]; return v; };
   if (feat != null) { const k = cell(feat) + 1, a = sum(0, k); if (a < LEAD) { let c = 0; for (let i = 0; i < k; i++) c += cnt[i]; for (let i = 0; i < k; i++) w[i] += (LEAD - a) * (c ? cnt[i] / c : 1 / k); } }
   T.end = Math.round(Math.min(60, O + sum(0, n) + 6.5)); const E = T.end - 6.5; { const k = feat != null ? cell(feat) + 1 : 0, a = sum(0, k), b = sum(k, n), f = b > 0 ? Math.max(.2, (E - O - a) / b) : 1; for (let i = k; i < n; i++) w[i] *= f; }
@@ -270,6 +276,12 @@ function planStory() {
   const drift = (v, k) => [v[0] * .97, v[1] * .97, v[2] * (1 + .06 * k), v[3] + (v[3] > 0 ? 4 : -4) * k, v[4] + 2 * k, 34, 0];
   if (views[1]) { const v2 = views[1].v, a = v1[3], b2 = a + turn(v2[3] - a), tb = clamp(videoTime((views[0].when + views[1].when) / 2), tv + 6, E - 9); KEYS.push([tb - 4.5, ...drift(v1, .4)]); KEYS.push([tb + 4.5, v2[0], v2[1], v2[2], b2, v2[4], 34, 0]); KEYS.push([T.end, ...drift([v2[0], v2[1], v2[2], b2, v2[4]], .6)]); } else KEYS.push([T.end, ...drift(v1, 1)]);
   CAM = [1, 2, 3, 4, 5, 6, 7].map(i => curve(KEYS.map(k => [k[0], k[i]])));
+  // a visit: out with the line, a moment there, and back to where the camera would have been. One that lands at the very end is where the video ends
+  let free0 = 0; for (const c of trips.sort((a, b) => a.at - b.at)) {
+    const a = Math.max(.4, free0, c.at - 6.4), out1 = Math.max(a + .5, c.at - 1.3), hold = c.at + 2.7, b = Math.min(T.end - .3, c.at + 8.2), at = t => CAM.map(f => f(t)); if (c !== visits[0] && (out1 - a < 3.6 || trips.includes(visits[0]) && Math.abs(c.at - visits[0].at) < 14.7)) { solo.splice(solo.indexOf(c), 1); continue; }
+    const from = at(a), v = c.view.slice(); v[3] = from[3] + turn(v[3] - from[3]); const back = at(b); back[3] = v[3] + turn(back[3] - v[3]); const gone = b - hold < 3.4, end = back[3] - at(b)[3];
+    KEYS = [...KEYS.filter(k => k[0] < a - .05), [a, ...from], [out1, ...v], [hold, v[0] * .985, v[1] * .985, v[2] * 1.02, ...v.slice(3)], ...(gone ? [[T.end, v[0] * .97, v[1] * .97, v[2] * 1.05, v[3], v[4] + 1, 34, 0]] : [[b, ...back], ...KEYS.filter(k => k[0] > b + .05).map(k => k.map((x, i) => i === 4 ? x + end : x))])];
+    CAM = [1, 2, 3, 4, 5, 6, 7].map(i => curve(KEYS.map(k => [k[0], k[i]]))); free0 = b; }
   // which upper corner is the emptier one for the words, for each list and for the ending
   const corner = t => { aim(...CAM.map(f => f(t))); let l = 0, r = 0; for (const c of C) { const n = c.dx ? 24 : 4; for (let i = 1; i <= n; i++) { const [x, y] = scr(new THREE.Vector3(...arc(c, i / n))); if (y < 590 && y > 0) { if (x < 600 && x > 0) l += c.dx ? 1 : .2; if (x > W - 640 && x < W) r += c.dx ? 1 : .2; } } } return [r < l * .7 ? 1 : 0, Math.min(l, r) > 2]; };
   lists.forEach(u => { u.from = u.c[0].at; u.to = Math.min(E + .1, u.c[u.c.length - 1].at + 1.9); [u.right, u.busy] = corner((u.from + u.to) / 2); });
@@ -294,7 +306,7 @@ function words(t, m) {
   A = seg(t, .5, 1.6) * (1 - seg(t, O - .2, O + .8)); if (A > 0) { const up = rise === null ? 0 : 54; text(D.call, x, H - 142 - up, 132, INK, 800, "left", 1, -2); text(`${who}  ·  ${D.dates}`, x + 4, H - 84 - up, 38, GOLD, 600); if (up) { A *= seg(t, 4.8, 5.7); text(`${/POTA/.test(D.ref) ? "Sunrise at the park" : "Sunrise"}, ${hhmm(Math.ceil(rise))} UTC`, x + 4, H - 84, 30, DIM, 500); } }
   A = seg(t, O + .8, O + 1.8) * (1 - fin); if (A > 0) hud(m, done);
   A = seg(t, O + 1.8, O + 3) * (1 - fin); if (A > 0) { const s = PLAN.homeRight ? 1 : -1; label(home, (D.ref || D.call).replace(/^(POTA|SOTA) /, ""), "", 46 * s, -34, s > 0 ? "left" : "right", 26); }
-  for (const c of solo) { A = seg(t, c.at - 2.6, c.at - 1.7) * (1 - seg(t, c.at + 2.2, c.at + 3)) * (1 - fin); if (A > 0) { const [px, py] = scr(c.p), left = px > W * .74; label(c.p, `${c.q[1]}, ${c.q[6]}`, `${D.bands.length > 1 ? c.q[2] + "  ·  " : ""}${miles(c)}`, left ? -30 : 30, py > 230 ? -128 : 90, left ? "right" : "left", 34); } }
+  for (const c of solo) { A = seg(t, c.at - 2.6, c.at - 1.7) * (1 - seg(t, c.at + 2.2, c.at + 3)) * (1 - fin); if (A > 0) { const [px, py] = scr(c.p), left = px > W * .74; { const wide = measure(`${c.q[1]}, ${c.q[6]}`, 34, 700), X = px + (left ? -30 - wide : 30), Y = py + (py > 230 ? -128 : 90); shade(X - 24, Y - 40, wide + 60, 92, .62); } label(c.p, `${c.q[1]}, ${c.q[6]}`, `${D.bands.length > 1 ? c.q[2] + "  ·  " : ""}${miles(c)}`, left ? -30 : 30, py > 230 ? -128 : 90, left ? "right" : "left", 34); } }
   for (const u of lists) { const a = seg(t, u.from - .9, u.from - .1) * (1 - seg(t, u.to, u.to + .7)); if (a <= 0) continue; const n = u.c.filter(c => t >= c.at - 1e-3).length, X = u.right ? rx : x; A = a; if (u.busy) shade(X - 30, 76, 500, 120 + 38 * Math.min(9, n) + 24, .72); text(u.title, X, 128, 46, INK, 700); if (n) { const mins = Math.round(u.c[n - 1].q[0] - u.c[0].q[0]); text(`${n} contact${n > 1 ? "s" : ""}${n > 1 && mins ? ` in ${mins} minute${mins > 1 ? "s" : ""}` : ""}`, X, 172, 28, GOLD, 600); } rows(u.c, t, X, 226, 9, a); }
   if (more.length) { const on = Math.max(...more.map(c => seg(t, c.at - .3, c.at + .3) * (1 - seg(t, c.at + 4, c.at + 5)))) * (1 - fin) * Math.min(1, ...solo.map(c => 1 - seg(t, c.at - 3.4, c.at - 2.6) * (1 - seg(t, c.at + 3, c.at + 3.6)))); if (on > 0) { const L = more.filter(c => t < c.at + 5.2 || more.some(d => d.at > c.at && d.at - c.at < 5 && t < d.at + 5.2)), X = PLAN.moreRight ? rx - 60 : x; A = on; if (PLAN.moreBusy) shade(X - 30, 76, 560, 100 + 38 * Math.min(4, L.length) + 10, .72); text("More DX", X, 128, 46, INK, 700); rows(L, t, X, 178, 4, on, true); } }
   A = seg(t, E + 1, E + 2); if (A > 0) { const own = C.filter(c => ["United States", "Canada"].includes(c.q[6])), st = new Set(own.map(c => c.q[8]).filter(Boolean)).size, known = own.filter(c => c.q[8]).length >= own.length * .9, p2p = C.filter(c => c.q[5]).length, far = C.reduce((p, q) => q.q[3] > p.q[3] ? q : p), L = [], farT = `Farthest: ${new Set(C.map(c => c.q[6])).size > 1 ? far.q[6] : far.q[1] + (far.q[8] ? `, ${far.q[8]}` : "")}`, total = String(C.length), unit = C.length === 1 ? "contact" : "contacts", X = PLAN.endRight ? Math.min(rx + 20, W - x - measure(farT, 30, 600), W - x - measure(total, 150, 800) - 14 - measure(unit, 44, 600)) : x;
@@ -316,7 +328,8 @@ renderer.setPixelRatio(1); renderer.setSize(W, H, false); U.res.value.set(W, H);
 size(1); await Promise.all([500, 600, 700, 800].map(w => document.fonts.load(`${w} 40px Inter`))).catch(() => {}); const status = $("status"), controls = ["play", "seek", "quality", "save"];
 // how fast this computer draws: timed small first, and larger only when that went well, so a slow one is never asked for more than it can do
 const ms = {}, trial = (k, n) => { detail(k); draw(3); sync(); const L = []; for (let i = 1; i <= n; i++) { const a = performance.now(); draw(T.end * i / (n + 1)); sync(); L.push(performance.now() - a); } return ms[k] = L.sort((a, b) => a - b)[n >> 1]; };
-const slow = trial(.5, 1) > 600; if (slow) { no3d("Too slow for 3D on this computer"); throw new Error("too slow"); }
+let slow = true; for (let i = 0; i < 3 && slow; i++) slow = trial(.5, 1) > 600;          // a computer that is only busy for a moment gets another chance
+if (slow) { no3d("Too slow for 3D on this computer"); throw new Error("too slow"); }
 trial(.5, 5); if (ms[.5] < 120) trial(1, 5); else ms[1] = ms[.5] * 4; if (ms[1] < 45) trial(2, 3); else ms[2] = ms[1] * 4;
 BEST = ms[2] < 130 ? 2 : 1; PLAY = ms[2] < 24 ? 2 : ms[1] < 40 ? 1 : .5; if (BEST < 2) $("quality").options[1].remove();
 const saveMin = () => T.end * FPS * (ms[BEST] + 8) / 6e4, about = () => { const m = saveMin(); return m < 2 ? "" : ` · saving ≈ ${Math.round(m)} min here${m > 4 ? " (Flat is quicker)" : ""}`; };
@@ -375,5 +388,5 @@ $("save").onclick = async () => {
   busy = false; controls.forEach(i => $(i).disabled = false); $("save").textContent = "Save video"; detail(PLAY); show(at); status.textContent = msg; };
 renderer.domElement.addEventListener("webglcontextlost", () => { stop(); cancel = true; status.textContent = "The graphics card ran out of room → load the page again, or choose Flat"; });
 detail(PLAY); show(3); last = T.end; $("seek").value = 0; status.textContent = `${T.end} s${about()}`; controls.forEach(i => $(i).disabled = false); window.ready3d = true; fitFrame();
-window.film3d = { C, T, PLAN, KEYS, U, cam, draw, show, minute, makeVideo, detail, size, speed: () => ({ BEST, PLAY, ms: [.5, 1, 2].map(k => Math.round(ms[k])), saveMin: +saveMin().toFixed(1) }) };          // for the checks
+window.film3d = { inPicture, C, T, PLAN, get KEYS() { return KEYS; }, U, cam, draw, show, minute, makeVideo, detail, size, speed: () => ({ BEST, PLAY, ms: [.5, 1, 2].map(k => Math.round(ms[k])), saveMin: +saveMin().toFixed(1) }) };          // for the checks
 </script></body></html>
