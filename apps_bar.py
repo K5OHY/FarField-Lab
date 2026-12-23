@@ -3,8 +3,8 @@
 The other apps load it from https://k5ohy.github.io/bar.js, which Streamlit does not allow, so this is a copy: change both. Its links open a
 new tab, so a loaded log or test is not lost."""
 APPS = (("Antenna Bench", "", "https://k5ohy.github.io/antenna-bench/"),
-        ("FarField Lab", "", ""),
-        ("HFTA", " Terrain Lab", "https://hfta-lab.web.app/"),
+        ("FarField", " Lab", ""),
+        ("HF Terrain", " Lab", "https://hfta-lab.web.app/"),
         ("POTA", " map", "https://k5ohy.github.io/pota-terrain/"))
 CSS = """
 <style>
@@ -16,13 +16,13 @@ CSS = """
   .k5bar a:hover { background: #1b2c27; color: #f2a978 !important; }
   .k5bar b { color: #f2a978 !important; box-shadow: inset 0 -3px #e8834a; }
   .k5bar .home { margin-right: auto; font-weight: 700; font-size: 17px; }
-  @media (max-width: 600px) { .k5bar { padding: 0 3px; } .k5bar span { display: none; } .k5bar a, .k5bar b { padding: 0 6px; font-size: 13.5px; } .k5bar .home { font-size: 16px; } }
+  @media (max-width: 600px) { .k5bar { padding: 0 3px; } .k5bar span { display: none; } .k5bar a, .k5bar b { padding: 0 5px; font-size: 13.5px; } .k5bar .home { font-size: 16px; } }
   @media print { .k5bar { display: none; } .stApp { top: 0; } }
 </style>
 """
 
 
 def bar_html():
-    links = "".join(f'<a href="{url}" target="_blank" rel="noopener">{name}<span>{more}</span></a>' if url else f'<b aria-current="page">{name}</b>'
+    links = "".join(f'<a href="{url}" target="_blank" rel="noopener">{name}<span>{more}</span></a>' if url else f'<b aria-current="page">{name}<span>{more}</span></b>'
                     for name, more, url in APPS)
     return f'<nav class="k5bar" aria-label="K5OHY apps"><a class="home" href="https://k5ohy.github.io/" target="_blank" rel="noopener">K5OHY</a>{links}</nav>'
