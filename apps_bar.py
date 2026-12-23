@@ -4,7 +4,7 @@ The other apps load it from https://k5ohy.github.io/bar.js, which Streamlit does
 new tab, so a loaded log or test is not lost."""
 APPS = (("Antenna Bench", "", "https://k5ohy.github.io/antenna-bench/"),
         ("FarField Lab", "", ""),
-        ("HFTA", " Terrain Lab", "https://hfta-terrain-lab-912545390947.us-central1.run.app/"),
+        ("HFTA", " Terrain Lab", "https://hfta-lab.web.app/"),
         ("POTA", " map", "https://k5ohy.github.io/pota-terrain/"))
 CSS = """
 <style>
