@@ -2019,7 +2019,7 @@ def _video_section(log, spots, skimmers, home, call, grid, digest, units):
     parts = (f" · {sv.one_day_note(log)}: each contact at its time of day (UTC) · night side = equinox (20 Mar)" if one
              else f" · {len(labels)} stretches → the clock jumps over the hours between" if len(labels) > 1 and pick is None else "")
     if look == "3d":
-        st.caption("Contacts only · wide 16:9 · waits over 5 min skipped · real day and night · line height is for looks, not the signal's path" + parts)
+        st.caption("Contacts only · wide or tall · waits over 5 min skipped · real day and night · line height is for looks, not the signal's path" + parts)
     else:
         st.caption("Contacts or RBN → **Play** or **Save video** (keep the window in front while it records) · made in your browser"
                    + ("" if has_rbn else " · no CW spots → no RBN video") + parts)

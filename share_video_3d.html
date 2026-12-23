@@ -24,7 +24,8 @@
 <div id="bar">
   <button id="play" class="primary" disabled>Play</button>
   <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Place in the video" disabled>
-  <select id="quality" aria-label="Video size" disabled><option value="1">1080p</option><option value="2">4K</option></select>
+  <select id="shape" aria-label="Video shape" autocomplete="off" disabled><option value="wide">Wide 16:9</option><option value="tall">Tall 9:16 (Shorts, Reels)</option></select>
+  <select id="quality" aria-label="Video size" autocomplete="off" disabled><option value="1">1080p</option><option value="2">4K</option></select>
   <button id="save" disabled>Save video</button>
   <span id="status" role="status">Loading the 3D map…</span>
 </div>
@@ -32,8 +33,9 @@
 <script>
 // the page sets its own height and the app's frame follows it
 function fitFrame() {
-  const w = document.documentElement.clientWidth || innerWidth; let avail = 760; try { avail = window.top.innerHeight - 150; } catch (e) {}
-  document.body.style.height = Math.round(Math.min(Math.max(420, avail) - 54, w * 9 / 16) + document.getElementById("bar").offsetHeight) + "px";
+  const w = document.documentElement.clientWidth || innerWidth, o = document.getElementById("out"); let avail = 760; try { avail = window.top.innerHeight - 150; } catch (e) {}
+  const h = Math.round(Math.min(Math.max(420, avail) - 54, w * o.height / o.width) + document.getElementById("bar").offsetHeight); document.body.style.height = h + "px";
+  if (parent !== window) parent.postMessage({ type: "streamlit:iframe:setSize", width: w, height: h }, "*");          // by itself the app's frame grows with the page but does not shrink (from tall back to wide)
 }
 fitFrame(); addEventListener("resize", fitFrame);
 // said in the page when 3D cannot run here, in place of an empty picture
@@ -66,6 +68,8 @@ function sunAt(ms) {
 }
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance", preserveDrawingBuffer: true }); renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(32, 16 / 9, .5, 900); let W = 1920, H = 1080, S4 = 2, composer;
+// tall (a YouTube Short, an Instagram Reel): the words stay inside SAFE, clear of the buttons and the caption those apps lay over the video, as in the flat one
+let TALL = false; const SAFE = { l: 66, r: 910, t: 236, b: 1476 };
 // ---- map pictures ----
 const WORLD = new URL("app/static/world3d/", document.baseURI.replace(/\/+(\?|#|$)/, "$1")).href;
 const img = src => new Promise((ok, no) => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => ok(i); i.onerror = () => no(new Error("no map picture " + src)); i.src = src; });
@@ -84,10 +88,10 @@ const DXQ = Q.filter(q => q[3] >= DX_KM), GROUPS = (() => {
 })(), MAIN = GROUPS;
 const FAR = MAIN.reduce((v, k) => v.add(spotXZ(k.km, k.bearing).multiplyScalar(k.n / MAIN.reduce((a, j) => a + j.n, 0))), new THREE.Vector3()), MID = new THREE.Vector2(FAR.x * .45, FAR.z * .45);          // the curve's top is over the North Atlantic side of the path
 const bend = (x, y, z) => { const qx = x - MID.x, qz = z - MID.y, r = Math.hypot(qx, qz) || 1e-6, a = r / RB, s = Math.sin(a), c = Math.cos(a), R = RB + y; return new THREE.Vector3(MID.x + qx / r * R * s, R * c - RB, MID.y + qz / r * R * s); };
-const U = { sun: { value: new THREE.Vector3() }, ctr: { value: new THREE.Vector2(MID.x * .32, MID.y * .32) }, res: { value: new THREE.Vector2(1920, 1080) }, m: { value: 0 }, dim: { value: new THREE.Vector2(1, 1) }, px: { value: 1 }, fin: { value: 0 }, sunDir: { value: new THREE.Vector3(0, 0, 1) }, sunAmt: { value: 0 }, sunUp: { value: 1 }, city: { value: 1 },
+const U = { sun: { value: new THREE.Vector3() }, ctr: { value: new THREE.Vector2(MID.x * .32, MID.y * .32) }, res: { value: new THREE.Vector2(1920, 1080) }, m: { value: 0 }, dim: { value: new THREE.Vector2(1, 1) }, px: { value: 1 }, fin: { value: 0 }, sunDir: { value: new THREE.Vector3(0, 0, 1) }, sunAmt: { value: 0 }, sunUp: { value: 1 }, city: { value: 1 }, tall: { value: 0 },
   day: { value: null }, lit: { value: null }, bor: { value: null }, hgt: { value: null } };
 const COMMON = `
-  uniform vec3 sun; const float RE=${F(RE)}, RB=${F(RB)}; const vec2 MID=vec2(${F(MID.x)},${F(MID.y)});
+  uniform vec3 sun; uniform float tall; const float RE=${F(RE)}, RB=${F(RB)}; const vec2 MID=vec2(${F(MID.x)},${F(MID.y)});
   vec3 bend(vec3 p){ vec2 q=p.xz-MID; float r=max(length(q),1e-5),a=r/RB,R=RB+p.y; return vec3(MID.x+q.x/r*R*sin(a),R*cos(a)-RB,MID.y+q.y/r*R*sin(a)); }
   vec3 upAt(vec2 p){ vec2 q=p-MID; float r=max(length(q),1e-5),a=r/RB; return vec3(q.x/r*sin(a),cos(a),q.y/r*sin(a)); }
   vec3 sunLocal(vec2 p){ float r=max(length(p),1e-4),c=min(r/RE,2.9); vec2 d=vec2(p.x,-p.y)/r; float sc=sin(c),cc=cos(c),h=d.y*sun.y+d.x*sun.x;
@@ -121,10 +125,11 @@ function land() {
         // colour of the ground, a little calmer than the raw satellite picture
         float lum=dot(alb,vec3(.3,.6,.1)); alb=mix(vec3(lum)*vec3(1.02,1.,.96),alb,.68); alb=pow(alb*1.28+.004,vec3(1.04));
         vec3 sc=mix(vec3(1.,.40,.14),vec3(1.,.74,.46),smoothstep(.0,.20,su)); sc=mix(sc,vec3(1.,.94,.84),smoothstep(.15,.55,su))*4.0;
-        vec3 amb=mix(vec3(.010,.018,.050),vec3(.13,.19,.34),smoothstep(-.22,.35,su));
+        vec3 amb=mix(mix(vec3(.010,.018,.050),vec3(.022,.042,.110),tall),vec3(.13,.19,.34),smoothstep(-.22,.35,su));
         vec3 land=alb*(sc*max(dot(N,L),0.)*(.70/(max(su,0.)+.30))*lite*mix(.12,1.,sh)+amb*(.7+.3*N.y)*1.15);
         vec3 R=reflect(-V,vec3(0,1,0)); float gl=max(dot(R,normalize(L+vec3(0,1e-4,0))),0.), fr=pow(clamp(1.-vu,0.,1.),4.);
-        vec3 sea=(alb*.35+vec3(.003,.011,.028))*(sc*.42*max(su,0.)+amb*1.3)+sc*(pow(gl,26.)*.10+pow(gl,220.)*.28)*smoothstep(-.02,.12,su)*mix(1.,.12,smoothstep(.15,.45,su));
+        vec3 sea=(alb*.35+vec3(.003,.011,.028))*(sc*.42*max(su,0.)+amb*1.3)+sc*(pow(gl,26.)*.10+pow(gl,220.)*.28)*smoothstep(-.02,.12,su)*mix(1.,.12*(1.-tall),smoothstep(mix(.15,.12,tall),mix(.45,.32,tall),su));
+        sea+=tall*vec3(.0022,.0062,.0165)*(1.-smoothstep(-.12,.22,su));          // tall shows much more sea: deep blue at night, not black
         vec3 c=mix(land,sea,wat);
         float night=1.-smoothstep(-.14,.03,su), ct=smoothstep(.16,1.,li.x); c+=mix(vec3(1.,.52,.20),vec3(1.,.80,.52),ct)*(ct*.35+ct*ct*2.4)*night*city*(1.-.85*wat);
         c+=mix(vec3(.45,.58,.90)*.055,vec3(1.)*.05,lite)*li.y*(1.-smoothstep(60.,170.,dist));
@@ -138,7 +143,7 @@ function sky() {
     vertexShader: `varying vec3 d; void main(){ d=position; gl_Position=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.); }`,
     fragmentShader: `${COMMON} varying vec3 d; uniform vec3 sunDir; uniform float sunAmt,sunUp; float hs(vec3 p){ return fract(sin(dot(p,vec3(12.9898,78.233,37.719)))*43758.5453); }
       void main(){ vec3 v=normalize(d), C=vec3(MID.x,-RB,MID.y), o=cameraPosition-C; float t=max(-dot(o,v),0.); vec3 q=o+v*t; float b=length(q), alt=max(b-RB,0.)/5.; vec3 n=q/b; float a=acos(clamp(n.y,-1.,1.)); vec2 h=length(n.xz)>1e-4?normalize(n.xz):vec2(0,1); vec2 p=MID+h*a*RB; float su=sunLocal(p).y;
-        vec3 c=vec3(.0016,.003,.009)+air(su,alt)*.95;
+        vec3 c=vec3(.0016,.003,.009)+air(su,alt)*.95*mix(1.,smoothstep(RB-9.,RB-2.,b),tall);          // tall looks past the edge of the map: nothing there
         float sd=max(dot(v,sunDir),0.), off=acos(min(sd,1.)); vec3 gold=vec3(1.,.62,.28); c=mix(c,vec3(1.25,.46,.11)*exp(-alt*1.7)+vec3(.34,.10,.05)*exp(-alt*.75),sunAmt*exp(-pow(off/.62,2.))*.93); c+=sunAmt*sunUp*(gold*(exp(-off*9.)*.42+exp(-off*28.)*.9)+vec3(1.,.90,.70)*(1.-smoothstep(.0125,.0155,off))*9.);
         vec3 g3=floor(v*260.); float st=step(.9988,hs(g3)); vec3 f=fract(v*260.)-.5; c+=vec3(.8,.88,1.)*st*exp(-dot(f,f)*26.)*(.4+hs(g3+3.))*(1.-smoothstep(.0,.05,dot(c,vec3(1.))*.4))*smoothstep(1.,3.,alt);
         gl_FragColor=vec4(c,1.); }` })); m.frustumCulled = false; m.renderOrder = -1; return m;
@@ -174,16 +179,24 @@ const num = (s, xr, y, size) => { const w = measure("0", size, 700); for (const 
 const measure = (s, size, w) => { g.font = `${w} ${size}px Inter,"Segoe UI",sans-serif`; return g.measureText(s).width; };
 const scr = p => { const v = bend(p.x, p.y, p.z).project(cam); return [(v.x + 1) / 2 * W, (1 - v.y) / 2 * H]; };
 const UNIT = D.units === "km" ? "km" : "mi", miles = c => { const v = c.q[3] / (UNIT === "km" ? 1 : MI); return `${c.q[7] ? "about " : ""}${(c.q[7] ? Math.round(v / 100) * 100 : Math.round(v)).toLocaleString("en-US")} ${UNIT}`; }, hhmm = m => new Date(START + realMin(m) * 6e4).toISOString().slice(11, 16);
-function frame(k = 1) { const v = g.createRadialGradient(W / 2, H / 2, H * .55, W / 2, H / 2, H * 1.15); v.addColorStop(0, "rgba(0,2,8,0)"); v.addColorStop(1, `rgba(0,2,8,${.55 * k})`); g.fillStyle = v; g.fillRect(0, 0, W, H); const b = g.createLinearGradient(0, H, 0, H - 260); b.addColorStop(0, "rgba(0,3,10,.72)"); b.addColorStop(1, "rgba(0,3,10,0)"); g.fillStyle = b; g.fillRect(0, H - 260, W, 260); }
+// the dark ground under the words, at the top and the bottom of a tall video. On a visit home stands high, so the top is darker: its lines end below the count
+function frameTall(t) {
+  const v = Math.max(0, ...PLAN.solo.filter(c => c.view).map(c => seg(t, c.at - 6, c.at - 3) * (1 - seg(t, c.at + 6, c.at + 9))));
+  for (const [y0, y1, L] of [[0, 620, [[0, .74 + .2 * v], [.55, .46 + .46 * v], [.74, .27 + .55 * v], [1, 0]]], [H, H - 620, [[0, .45], [.55, .28], [1, 0]]]]) { const b = g.createLinearGradient(0, y0, 0, y1); for (const [p, a] of L) b.addColorStop(p, `rgba(0,3,10,${a})`); g.fillStyle = b; g.fillRect(0, Math.min(y0, y1), W, Math.abs(y1 - y0)); } }
+function frame(k, t) { if (TALL) return frameTall(t); const v = g.createRadialGradient(W / 2, H / 2, H * .55, W / 2, H / 2, H * 1.15); v.addColorStop(0, "rgba(0,2,8,0)"); v.addColorStop(1, `rgba(0,2,8,${.55 * k})`); g.fillStyle = v; g.fillRect(0, 0, W, H); const b = g.createLinearGradient(0, H, 0, H - 260); b.addColorStop(0, "rgba(0,3,10,.72)"); b.addColorStop(1, "rgba(0,3,10,0)"); g.fillStyle = b; g.fillRect(0, H - 260, W, 260); }
 function hud(m, done) {
   const x = 84, by = H - 74; const w = measure("0", 76, 700) * 4.5; num(hhmm(m), x + w, by, 76); text(SEGS.length > 1 ? `UTC  ·  ${dayName(m)}` : "UTC", x + w + 14, by, 26, DIM, 600); text(`${D.call}  ·  ${D.ref || D.grid}`, x, by - 82, 26, GOLD, 600);
   const nc = new Set(done.map(c => c.q[6])).size; const xl = num(String(done.length), W - x, by, 76); text("contacts", xl - 14, by, 26, DIM, 600, "right"); text(`${nc} ${nc === 1 ? "country" : "countries"}`, W - x, by - 82, 26, DIM, 600, "right");
   bandRow(done, by);
 }
-function bandRow(done, by) {                // the bands so far, made smaller when there are many, so they stay between the clock and the count
-  const L = D.bands.map(b => [b, done.filter(c => c.q[2] === b).length]).filter(b => b[1]), room = W - 2 * 470; let z = 26, w, tot;
-  for (;;) { w = L.map(([b, n]) => z + measure(b, z, 700) + z * .4 + measure(String(n), z, 500) + z * 1.5); tot = w.reduce((a, b) => a + b, -z * 1.5); if (tot <= room || z <= 14) break; z--; }
-  let x = W / 2 - tot / 2; L.forEach(([b, n], i) => { g.globalAlpha = A; g.fillStyle = D.colors[b]; g.shadowColor = D.colors[b]; g.shadowBlur = 14 * S4; g.beginPath(); g.arc(x + z * .3, by - z * .35, z * .3, 0, 7); g.fill(); g.shadowBlur = 0; const a = text(b, x + z, by, z, INK, 700); text(String(n), x + z + a + z * .4, by, z, DIM, 500); x += w[i]; }); }
+// the bands so far: in one row, made smaller when there are many, so they stay between the clock and the count (tall: from the left, in as many rows as it takes)
+const bandCounts = done => D.bands.map(b => [b, done.filter(c => c.q[2] === b).length]).filter(b => b[1]), chipW = ([b, n], z) => z + measure(b, z, 700) + z * .4 + measure(String(n), z, 500);
+function chip([b, n], x, y, z) { g.globalAlpha = A; g.fillStyle = D.colors[b]; g.shadowColor = D.colors[b]; g.shadowBlur = 14 * S4; g.beginPath(); g.arc(x + z * .3, y - z * .35, z * .3, 0, 7); g.fill(); g.shadowBlur = 0; const a = text(b, x + z, y, z, INK, 700); text(String(n), x + z + a + z * .4, y, z, DIM, 500); }
+function bandRow(done, by) {
+  const L = bandCounts(done), room = W - 2 * 470; let z = 26, w, tot;
+  for (;;) { w = L.map(c => chipW(c, z) + z * 1.5); tot = w.reduce((a, b) => a + b, -z * 1.5); if (tot <= room || z <= 14) break; z--; }
+  let x = W / 2 - tot / 2; L.forEach((c, i) => { chip(c, x, by, z); x += w[i]; }); }
+function bandRowsTall(done, y) { const z = 32; let x = SAFE.l; for (const c of bandCounts(done)) { const w = chipW(c, z); if (x + w > SAFE.r) { x = SAFE.l; y += 46; } chip(c, x, y, z); x += w + z * .8; } }
 function label(p, a, b, dx, dy, al = "left", size = 30) { const [x, y] = scr(p), X = x + dx, Y = y + dy, s = al === "left" ? 1 : -1; g.globalAlpha = A; g.strokeStyle = "rgba(255,255,255,.55)"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x + dx * .12, y + dy * .12); g.lineTo(X - 10 * s, Y - size * .3); g.stroke(); text(a, X, Y, size, INK, 700, al); if (b) text(b, X, Y + size * .95, size * .72, DIM, 500, al); }
 
 // ---- the camera: a place on the map it looks at, how far off, which way and how steeply down ----
@@ -200,9 +213,9 @@ function curve(K) { const n = K.length, d = [], m = []; for (let i = 0; i < n - 
 const sunUpAt = m => deg(Math.asin(sunAt(START + realMin(m) * 6e4).z));
 
 // ---- where the camera must stand to hold these points: the nearest place that does it ----
-const BOX = [.13, .9, .17, .78];
+const BOX_WIDE = [.13, .9, .17, .78], BOX_TALL = [.08, .83, .285, .55], BOX_VISIT = [[.1, .82, .35, .76], [.1, .82, .32, .73], [.1, .82, .29, .7]]; let BOX = BOX_WIDE;          // where the Earth's points may be, clear of the words. A visit in tall has no list under it: as low as it can be, so no line runs behind the count
 function look(pts, az, el, dmin, dmax, over = .12) {          // over: how well the far ends must be seen from above, not from the side
-  const fits = d => { let tx = 0, tz = 0; for (const p of pts) { tx += p[0] / pts.length; tz += p[2] / pts.length; } const a = rad(az), e = rad(el), k = 2 * d * Math.tan(rad(17)); let ok = false;
+  if (TALL) { dmin *= 1.15; dmax *= 2.3; } const fits = d => { let tx = 0, tz = 0; for (const p of pts) { tx += p[0] / pts.length; tz += p[2] / pts.length; } const a = rad(az), e = rad(el), k = 2 * d * Math.tan(rad(17)); let ok = false;
     for (let i = 0; i < 7; i++) { aim(tx, tz, d, az, el, 34, 0); let x0 = 9, x1 = -9, y0 = 9, y1 = -9, face = 1; for (const p of pts) { const w = bend(...p), v = w.clone().project(cam), x = (v.x + 1) / 2, y = (1 - v.y) / 2; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); if (p[3]) { const qx = p[0] - MID.x, qz = p[2] - MID.y, r = Math.hypot(qx, qz) || 1e-6, t = r / RB, up = new THREE.Vector3(qx / r * Math.sin(t), Math.cos(t), qz / r * Math.sin(t)); face = Math.min(face, up.dot(cam.position.clone().sub(w).normalize())); } }
       ok = x0 >= BOX[0] && x1 <= BOX[1] && y0 >= BOX[2] && y1 <= BOX[3] && face > over; if (ok) break;
       const dx = ((x0 + x1) / 2 - (BOX[0] + BOX[1]) / 2) * k * W / H * .9, dy = ((y0 + y1) / 2 - (BOX[2] + BOX[3]) / 2) * k / Math.sin(e) * .9; tx += dx * Math.cos(a) - dy * Math.sin(a); tz += dx * Math.sin(a) + dy * Math.cos(a); }
@@ -214,14 +227,14 @@ function bestLook(L, pref, spread, dmin = 60, dmax = 190, over = .12) {
   let top = null; const pts = [[0, .1, 0, 1], ...dots(L)]; for (let k = -spread; k <= spread; k += 8) for (const el of [40, 44, 48, 53, 58, 64]) { const v = look(pts, pref + k, el, dmin, dmax, over); if (!v) continue; const s = v[2] + 1.1 * Math.abs(el - 44) + .22 * Math.abs(k); if (!top || s < top.s) top = { v, s }; } return top && top.v;
 }
 const upAt = p => { const x = p.x - MID.x, z = p.z - MID.y, r = Math.hypot(x, z) || 1e-6, t = r / RB; return new THREE.Vector3(x / r * Math.sin(t), Math.cos(t), z / r * Math.sin(t)); };
-const inPicture = c => { const w = bend(c.p.x, c.p.y, c.p.z), [x, y] = scr(c.p); return x > W * .06 && x < W * .94 && y > H * .08 && y < H * .82 && upAt(c.p).dot(cam.position.clone().sub(w).normalize()) > .05; };
+const inPicture = c => { const w = bend(c.p.x, c.p.y, c.p.z), [x, y] = scr(c.p); return x > W * .06 && x < W * .94 && y > H * (TALL ? .24 : .08) && y < H * (TALL ? .77 : .82) && upAt(c.p).dot(cam.position.clone().sub(w).normalize()) > .05; };
 const inGroups = gs => { const s = new Set(gs.flatMap(k => k.q)); return C.filter(c => s.has(c.q)); };
-const sideways = b => { const a = turn(b - 60), c = turn(b + 60); return Math.abs(a) <= Math.abs(c) ? a : c; };         // the path runs across the picture, with north as near the top as it can be
+const sideways = b => { const o = TALL ? 30 : 60, a = turn(b - o), c = turn(b + o); return Math.abs(a) <= Math.abs(c) ? a : c; };         // the path runs across the picture (tall: up it), with north as near the top as it can be
 
 // a few hundred points say where the camera must stand as well as thousands do
 const thin = L => L.length > 160 ? L.filter((c, i) => i % Math.ceil(L.length / 160) === 0 || i >= L.length - 8) : L;
 function planStory() {
-  const tidy = L => { const s = [...L].sort((a, b) => a.L - b.L); return thin(s.slice(0, Math.max(1, Math.ceil(s.length * .97)))); }, FIRST = C[0].q[0];
+  const tidy = L => { const s = [...L].sort((a, b) => a.L - b.L); return thin(s.slice(0, Math.max(1, Math.ceil(s.length * .97)))); }, FIRST = C[0].q[0], SUN = TALL ? 4 : 19;          // SUN: how far beside the middle the sun rises
   // the views: all the main DX directions in one if it can be done, else the biggest alone and one more for the next
   const few = DXQ.length >= 4 ? MAIN.filter((k, i) => i && k.n === 1) : []; let views = [], used = MAIN.filter(k => !few.includes(k));
   const around = thin(C.filter(c => !c.dx).sort((a, b) => a.L - b.L).slice(0, Math.floor(C.filter(c => !c.dx).length * .85)));
@@ -231,8 +244,9 @@ function planStory() {
     const rest = MAIN.filter(k => !used.includes(k) && k.n >= .25 * DXQ.length); if (rest.length) { const v = bestLook(tidy(inGroups([rest[0]])), sideways(rest[0].bearing), 16, 108); if (v) views.push({ v, gs: [rest[0]] }); }
     const when = w => w.gs.reduce((a, k) => a + k.when * k.n, 0) / w.gs.reduce((a, k) => a + k.n, 0); views.sort((a, b) => when(a) - when(b)); views.forEach(w => w.when = when(w)); }
   // the camera visits up to two far contacts that no view holds: the log's farthest, and one nearly as far. It goes out with the line, and comes back
+  const TRIES = [[[.42, 24, 215], [.3, 24, 215], [.3, 56, 215], [.12, 56, 215]], [[.3, 40, 150], [.3, 40, 175], [.2, 56, 175], [.3, 96, 150], [.12, 96, 150], [.12, 96, 215]]];          // how well it is seen from above, how far to turn, how far off: the best that works
   const FARL = Math.max(...C.map(c => c.L)), seen = c => views.some(w => { aim(...w.v); return inPicture(c); }), visits = [];
-  for (const c of C.filter(c => c.dx && c.L > .7 * FARL && !seen(c)).sort((a, b) => b.L - a.L)) { if (visits.length > 1) break; if (visits.some(u => u.p.distanceTo(c.p) < 12 || Math.abs(u.q[0] - c.q[0]) < 2)) continue; let v = null; for (const [over, spread] of [[.42, 24], [.3, 24], [.3, 56], [.12, 56]]) v = v || bestLook([c], views[0].v[3], spread, 60, 215, over); if (v) { c.view = v; visits.push(c); } }
+  for (const c of C.filter(c => c.dx && c.L > .7 * FARL && !seen(c)).sort((a, b) => b.L - a.L)) { if (visits.length > 1) break; if (visits.some(u => u.p.distanceTo(c.p) < 12 || Math.abs(u.q[0] - c.q[0]) < 2)) continue; let v = null; for (const [over, spread, far] of TRIES[+TALL]) for (const box of TALL ? BOX_VISIT : [BOX]) { BOX = box; v = v || bestLook([c], views[0].v[3], spread, 60, far, over); } BOX = TALL ? BOX_TALL : BOX_WIDE; if (v) { c.view = v; visits.push(c); } }
   // the opening: the real sunrise when the log starts near it
   let rise = null; if (!D.oneDay) for (let m = FIRST - 15; m <= Math.min(FIRST + 25, LAST); m += .25) if (sunUpAt(m - .25) < -.833 && sunUpAt(m) >= -.833) { rise = m; break; }
   const O = rise === null ? 6 : 8.2, m0 = rise === null ? FIRST - 1.5 : Math.min(FIRST, rise - 19), mO = Math.ceil(4 * Math.min(LAST - .5, rise === null ? FIRST + Math.min((LAST - FIRST) * .05, 3) : Math.max(FIRST, rise + 6.5), ...visits.slice(0, 1).map(c => Math.max(c.q[0] - .3, rise === null ? FIRST - .5 : rise + .5)))) / 4;
@@ -241,7 +255,7 @@ function planStory() {
   const lists = []; for (const u of runs.filter(u => u.c.length >= 4 && u.a > mO && !(visits[0] && visits[0].q[0] >= u.a - 1.5 && visits[0].q[0] <= u.b + 1.5)).sort((p, q) => q.c.length - p.c.length)) { if (lists.length < 2 && lists.every(v => u.a > v.b + 3 || u.b < v.a - 3) && !lists.some(v => v.k === u.k && lists.length > 0 && runs.some(w => w !== u && w.k !== u.k && w.c.length >= 4))) lists.push(u); }
   lists.sort((a, b) => a.a - b.a); lists.forEach(u => { const first = !C.some(c => c.dx && c.q[2] + "|" + contOf(c.q) === u.k && c.q[0] < u.a); u.sec = Math.min(7.5, 1.5 + u.c.length * .62); u.title = `${u.c[0].q[2]} ${first && u.a > FIRST + 20 ? "opens to" : "to"} ${CONT_NAMES[contOf(u.c[0].q)] || "DX"}`; });
   // one or two single contacts with their name: the first DX, and the farthest. Only the log's farthest flies slowly, for a moment
-  const free = C.filter(c => c.dx && c.q[0] > mO && !lists.some(u => c.q[0] >= u.a - 1 && c.q[0] <= u.b + 1)), solo = []; for (const c of [free.filter(c => (!lists.length || c.q[0] < lists[0].a) && !visits.includes(c))[0], [...free].filter(seen).sort((a, b) => b.L - a.L)[0]]) if (c && !solo.includes(c) && solo.every(d => Math.abs(d.q[0] - c.q[0]) > (LAST - FIRST) * .04)) solo.push(c);
+  const free = C.filter(c => c.dx && c.q[0] > mO && !lists.some(u => c.q[0] >= u.a - 1 && c.q[0] <= u.b + 1)), solo = []; for (const c of [free.filter(c => (!lists.length || c.q[0] < lists[0].a) && !visits.includes(c) && (!TALL || seen(c)))[0], [...free].filter(seen).sort((a, b) => b.L - a.L)[0]]) if (c && !solo.includes(c) && solo.every(d => Math.abs(d.q[0] - c.q[0]) > (LAST - FIRST) * .04)) solo.push(c);
   const near2 = (a, b) => Math.abs(a.q[0] - b.q[0]) <= (LAST - FIRST) * .04, trips = visits.filter((c, i) => !i || !lists.some(u => c.q[0] >= u.a - 1.5 && c.q[0] <= u.b + 1.5)), stay = solo.filter(c => !trips.some(v => near2(c, v))); solo.length = 0; solo.push(...stay, ...trips); solo.sort((a, b) => a.q[0] - b.q[0]); const star = solo.find(c => c.L >= FARL - .01);
   // time: a wait between contacts is skipped in half a second (a night in one), a list goes at the pace of its contacts, and the rest is shared by the
   // contacts and the clock. The video is as long as that takes, at most a minute
@@ -269,16 +283,18 @@ function planStory() {
   for (const c of C) { c.at = videoTime(c.q[0]); c.dur = c === star ? 2.5 : c.dx ? 1.8 : .9; }
   // the camera: the opening, back to the first view by the time the DX comes, a slow turn if there is a second view, and a slow drift to the end
   const v1 = views[0].v, tv = Math.max(8, Math.min(E - 3, clamp(feat != null ? videoTime(feat) + .6 : O + 10, O + 2.8, O + 17))), tk = rise !== null ? O - .4 : Math.max(.5, Math.min(O - .4, tv - 9)), near = C.filter(c => !c.dx).slice(0, 400);
-  let op, op0; if (rise !== null) { const s = sunAt(START + realMin(rise) * 6e4), az = v1[3] + turn(deg(Math.atan2(s.x, s.y)) - 19 - v1[3]), f = az * Math.PI / 180; op = [8 * Math.sin(f), -8 * Math.cos(f), 50.5, az, 16.5, 34, 5]; op0 = [7 * Math.sin(f), -7 * Math.cos(f), 48, az + 3, 14.5, 34, 5]; }
+  let op, op0; if (rise !== null) { const s = sunAt(START + realMin(rise) * 6e4), az = v1[3] + turn(deg(Math.atan2(s.x, s.y)) - SUN - v1[3]), f = az * Math.PI / 180; op = [8 * Math.sin(f), -8 * Math.cos(f), 50.5, az, 16.5, 34, 5]; op0 = [7 * Math.sin(f), -7 * Math.cos(f), 48, az + 3, 14.5, 34, 5]; }
   else { const az = v1[3] + (v1[3] > 0 ? -26 : 26), h = look([[0, .1, 0, 1], ...dots(tidy(near).slice(0, Math.ceil(near.length * .8)))], az, 32, 52, 150) || [0, -6, 70, az, 32, 34, 0]; op = h; op0 = [h[0], h[1], h[2] * .95, az + (v1[3] > 0 ? -4 : 4), 30, 34, 0]; }
   const haz = v1[3] + (op[3] - v1[3]) * .5, half = near.length > 2 ? look([[0, .1, 0, 1], ...dots(tidy(near))], haz, Math.max(28, op[4] + (v1[4] - op[4]) * .58), Math.sqrt(op[2] * v1[2]), 190) : null;
   KEYS = tk > 3 ? [[0, ...op0], [tk, ...op]] : [[0, ...op]]; if (half && half[2] < v1[2] * 1.02 && Math.abs(op[3] - v1[3]) > 30) KEYS.push([tk + (tv - tk) * .5, ...half]); KEYS.push([tv, ...v1]);
   const drift = (v, k) => [v[0] * .97, v[1] * .97, v[2] * (1 + .06 * k), v[3] + (v[3] > 0 ? 4 : -4) * k, v[4] + 2 * k, 34, 0];
-  if (views[1]) { const v2 = views[1].v, a = v1[3], b2 = a + turn(v2[3] - a), tb = clamp(videoTime((views[0].when + views[1].when) / 2), tv + 6, E - 9); KEYS.push([tb - 4.5, ...drift(v1, .4)]); KEYS.push([tb + 4.5, v2[0], v2[1], v2[2], b2, v2[4], 34, 0]); KEYS.push([T.end, ...drift([v2[0], v2[1], v2[2], b2, v2[4]], .6)]); } else KEYS.push([T.end, ...drift(v1, 1)]);
+  if (views[1]) { const v2 = views[1].v, a = v1[3], b2 = a + turn(v2[3] - a), tb = clamp(videoTime((views[0].when + views[1].when) / 2), tv + 6, E - 9); KEYS.push([tb - 4.5, ...drift(v1, .4)]); KEYS.push([tb + 4.5, v2[0], v2[1], v2[2], b2, v2[4], 34, 0]); 
+    const dxIn = w => w.gs.reduce((a, k) => a + k.n, 0), w2 = [v2[0], v2[1], v2[2], b2, v2[4]]; if (TALL && dxIn(views[0]) > dxIn(views[1])) KEYS.push([E - .5, ...drift(w2, .4)], [T.end - .4, ...drift([v1[0], v1[1], v1[2], b2 + turn(v1[3] - b2), v1[4]], .3)]);          // tall holds less: it ends on the view with the most DX
+    else KEYS.push([T.end, ...drift(w2, .6)]); } else KEYS.push([T.end, ...drift(v1, 1)]);
   CAM = [1, 2, 3, 4, 5, 6, 7].map(i => curve(KEYS.map(k => [k[0], k[i]])));
   // a visit: out with the line, a moment there, and back to where the camera would have been. One that lands at the very end is where the video ends
   let free0 = 0; for (const c of trips.sort((a, b) => a.at - b.at)) {
-    const a = Math.max(.4, free0, c.at - 5.6), out1 = Math.max(a + .5, c.at - .9), hold = c.at + 1.9, b = Math.min(T.end - .3, c.at + 7.2), at = t => CAM.map(f => f(t)); if (c !== visits[0] && (out1 - a < 3.6 || trips.includes(visits[0]) && Math.abs(c.at - visits[0].at) < 12.8)) { solo.splice(solo.indexOf(c), 1); continue; }
+    const a = Math.max(.4, free0, c.at - (TALL ? 9 : 5.6), ...(TALL ? lists.filter(u => u.to < c.at - 5).map(u => u.to) : [])), out1 = Math.max(a + .5, c.at - .9), hold = c.at + 1.9, b = Math.min(T.end - .3, c.at + (TALL ? 10 : 7.2)), at = t => CAM.map(f => f(t)); if (c !== visits[0] && (out1 - a < 3.6 || trips.includes(visits[0]) && Math.abs(c.at - visits[0].at) < 12.8)) { solo.splice(solo.indexOf(c), 1); continue; }
     const from = at(a), v = c.view.slice(); v[3] = from[3] + turn(v[3] - from[3]); const back = at(b); back[3] = v[3] + turn(back[3] - v[3]); const gone = b - hold < 3.4, end = back[3] - at(b)[3];
     KEYS = [...KEYS.filter(k => k[0] < a - .05), [a, ...from], [out1, ...v], [hold, v[0] * .985, v[1] * .985, v[2] * 1.02, ...v.slice(3)], ...(gone ? [[T.end, v[0] * .97, v[1] * .97, v[2] * 1.05, v[3], v[4] + 1, 34, 0]] : [[b, ...back], ...KEYS.filter(k => k[0] > b + .05).map(k => k.map((x, i) => i === 4 ? x + end : x))])];
     CAM = [1, 2, 3, 4, 5, 6, 7].map(i => curve(KEYS.map(k => [k[0], k[i]]))); free0 = b; }
@@ -294,23 +310,65 @@ function sunOnEdge(up) { const az = Math.atan2(U.sun.value.x, U.sun.value.y), o 
 function draw(t) {
   const m = minute(t), { rise, O, E } = PLAN; aim(...CAM.map(f => f(t))); U.m.value = t; U.fin.value = seg(t, E - .4, E + 1.8); U.sun.value.copy(sunAt(START + realMin(m) * 6e4));
   if (rise !== null) { const up = (m - rise) * .32 - .7; U.sunAmt.value = (.5 + .5 * seg(t, 0, 5)) * (1 - seg(t, O + 4, O + 6.6)); U.sunUp.value = .25 + .75 * seg(up, -1.6, .9); if (U.sunAmt.value > 0) sunOnEdge(up); } else U.sunAmt.value = 0;
-  composer.render(); g.setTransform(S4, 0, 0, S4, 0, 0); g.globalAlpha = 1; g.fillStyle = "#000"; g.fillRect(0, 0, W, H); g.imageSmoothingQuality = "high"; g.drawImage(renderer.domElement, 0, 0, W, H); frame(rise === null ? 1 : seg(t, O + 4, O + 9)); if (t < .9) { g.globalAlpha = 1 - seg(t, 0, .9); g.fillStyle = "#000"; g.fillRect(0, 0, W, H); g.globalAlpha = 1; } words(t, m); A = 1; g.globalAlpha = 1; last = t;
+  composer.render(); g.setTransform(S4, 0, 0, S4, 0, 0); g.globalAlpha = 1; g.fillStyle = "#000"; g.fillRect(0, 0, W, H); g.imageSmoothingQuality = "high"; g.drawImage(renderer.domElement, 0, 0, W, H); frame(rise === null ? 1 : seg(t, O + 4, O + 9), t); if (t < .9) { g.globalAlpha = 1 - seg(t, 0, .9); g.fillStyle = "#000"; g.fillRect(0, 0, W, H); g.globalAlpha = 1; } words(t, m); A = 1; g.globalAlpha = 1; last = t;
 }
 function rows(L, t, x, y0, max, a, far) {      // a list that fills from the top; when it is full the oldest row moves out
-  const n = L.filter(c => t >= c.at - .05).length, push = Math.max(0, n - max), e = n ? seg(t, L[n - 1].at - .05, L[n - 1].at + .35) : 1, off = n > max ? push - 1 + e : 0;
-  L.slice(0, n).forEach((c, i) => { const k = i - off, s = seg(t, c.at - .05, c.at + .35); if (k < -.99) return; A = a * s * clamp(1 + 2.6 * k); if (A <= 0) return; const y = y0 + k * 38 + (1 - s) * 8; text(hhmm(c.q[0]), x, y, 24, DIM, 500); text(c.q[1], x + 88, y, 24, INK, 700); text(far ? `${c.q[6]}, ${miles(c)}` : c.q[6], x + 226, y, 24, DIM, 500); });
+  const n = L.filter(c => t >= c.at - .05).length, push = Math.max(0, n - max), e = n ? seg(t, L[n - 1].at - .05, L[n - 1].at + .35) : 1, off = n > max ? push - 1 + e : 0, [z, step, x1, x2] = TALL ? [32, 46, 118, 318] : [24, 38, 88, 226];
+  L.slice(0, n).forEach((c, i) => { const k = i - off, s = seg(t, c.at - .05, c.at + .35); if (k < -.99) return; A = a * s * clamp(1 + 2.6 * k); if (A <= 0) return; const y = y0 + k * step + (1 - s) * 8; text(hhmm(c.q[0]), x, y, z, DIM, 500); text(c.q[1], x + x1, y, z, INK, 700); text(far ? `${c.q[6]}, ${miles(c)}` : c.q[6], x + x2, y, z, DIM, 500); });
 }
 function shade(x, y, w, h, a) { const k = g.createRadialGradient(0, 0, .25, 0, 0, 1); [[0, 1], [.35, .8], [.7, .3], [1, 0]].forEach(([p, v]) => k.addColorStop(p, `rgba(1,4,12,${v})`)); g.save(); g.globalAlpha = Math.min(1, A * a * 1.2); g.translate(x + w * .42, y + h * .45); g.scale(w * .95, h * .95); g.fillStyle = k; g.fillRect(-1, -1, 2, 2); g.restore(); }
+// what is on now, the same for both shapes: a list's second line, the other DX, and the totals at the end
+const listLine = (u, n) => { const mins = Math.round(u.c[n - 1].q[0] - u.c[0].q[0]); return `${n} contact${n > 1 ? "s" : ""}${n > 1 && mins ? ` in ${mins} minute${mins > 1 ? "s" : ""}` : ""}`; };
+const riseLine = () => `${/POTA/.test(D.ref) ? "Sunrise at the park" : "Sunrise"}, ${hhmm(Math.ceil(PLAN.rise))} UTC`, soloLine = c => `${D.bands.length > 1 ? c.q[2] + "  ·  " : ""}${miles(c)}`, shortRef = () => (D.ref || D.call).replace(/^(POTA|SOTA) /, "");
+const listOn = (u, t) => seg(t, u.from - .9, u.from - .1) * (1 - seg(t, u.to, u.to + .7)), soloOn = (c, t) => seg(t, c.at - 1.6, c.at - .8) * (1 - seg(t, c.at + 2, c.at + 2.7));
+function moreOn(t) {
+  const { more, solo } = PLAN; if (!more.length) return [0, []];
+  return [Math.max(...more.map(c => seg(t, c.at - .3, c.at + .3) * (1 - seg(t, c.at + 4, c.at + 5)))) * Math.min(1, ...solo.map(c => { const [a, b] = TALL && c.view ? [6, 8] : [3.4, 3]; return 1 - seg(t, c.at - a, c.at - a + .8) * (1 - seg(t, c.at + b, c.at + b + .6)); })), more.filter(c => t < c.at + 5.2 || more.some(d => d.at > c.at && d.at - c.at < 5 && t < d.at + 5.2))];
+}
+function totals() {
+  const own = C.filter(c => ["United States", "Canada"].includes(c.q[6])), st = new Set(own.map(c => c.q[8]).filter(Boolean)).size, known = own.filter(c => c.q[8]).length >= own.length * .9, p2p = C.filter(c => c.q[5]).length, far = C.reduce((p, q) => q.q[3] > p.q[3] ? q : p), nations = new Set(C.map(c => c.q[6])).size, L = [];
+  if (known && st > 1) L.push([st, "states and provinces"]); if (nations > 1) L.push([nations, "countries"]); if (p2p) L.push([p2p, "park to park"]);
+  return { L, far, farT: `Farthest: ${nations > 1 ? far.q[6] : far.q[1] + (far.q[8] ? `, ${far.q[8]}` : "")}`, total: String(C.length), unit: C.length === 1 ? "contact" : "contacts" };
+}
+// tall: where the name of a single contact stands, as an offset from it: the place that covers the fewest lines, judged once, as the camera stands when it lands
+function nameSpot(c, wide, t) {
+  const pts = []; aim(...CAM.map(f => f(c.at + .5))); const [px, py] = scr(c.p); let best = null;
+  for (const q of C) if (q.at <= c.at + 2) for (let i = 1; i <= 30; i++) pts.push([...scr(new THREE.Vector3(...arc(q, i / 30))), q.dx ? 1 : .3]);
+  for (const [dx, dy] of [[34, 118], [-34 - wide, 118], [60, 34], [-60 - wide, 34], [34, 210], [-34 - wide, 210], [40, -110], [-40 - wide, -110], [-wide / 2, 260], [-wide / 2, -130]]) {
+    const X = clamp(px + dx, SAFE.l, SAFE.r - wide), Y = py + dy; if (Y < 540 || Y > 1300 || (X < px + 20 && X + wide > px - 20 && Math.abs(Y - py) < 60)) continue;
+    let n = Math.hypot(X - px - dx, dy) / 260; for (const [x, y, w] of pts) if (x > X - 16 && x < X + wide + 16 && y > Y - 46 && y < Y + 56) n += w; if (!best || n < best.n) best = { n, d: [dx, dy] }; }
+  aim(...CAM.map(f => f(t))); return best ? best.d : [34, 118];
+}
+// tall: the clock and the count over the sky, the Earth in the middle, and the lists and the totals over the sea below home
+function wordsTall(t, m) {
+  const fit = (s, y, z, w = R - x) => text(s, x, y, z * Math.min(1, w / measure(s, z, 600)), GOLD, 600);          // a long line is made smaller
+  const x = SAFE.l, R = SAFE.r, LY = 1184, Z = C.length < 1000 ? 104 : 84, { O, E, rise, lists, solo } = PLAN, done = C.filter(c => t >= c.at - 1e-3), fin = seg(t, E + .5, E + 1.1), who = D.ref || D.grid;
+  A = seg(t, .5, 1.6) * (1 - seg(t, O - .2, O + .8)); if (A > 0) { text(D.call, x - 6, 360, 168, INK, 800, "left", 1, -3); fit(`${who}  ·  ${D.dates}`, 428, 42); if (rise !== null) { A *= seg(t, 4.8, 5.7); text(riseLine(), x, 484, 36, DIM, 500); } }
+  A = seg(t, O + .8, O + 1.8) * (1 - fin); if (A > 0) {
+    const nc = new Set(done.map(c => c.q[6])).size, w = measure("0", Z, 700) * 4.5; fit(`${D.call}  ·  ${who}`, 268, 34, 600); num(hhmm(m), x + w, 376, Z); text(SEGS.length > 1 ? dayName(m) : "UTC", x + w + 16, 376, 32, DIM, 600);
+    const xl = num(String(done.length), R, 376, Z); text("contacts", xl - 14, 376, 32, DIM, 600, "right"); text(`${nc} ${nc === 1 ? "country" : "countries"}`, R, 268, 34, DIM, 600, "right"); bandRowsTall(done, 442); }
+  // the station's name, under it: it slides from one side to the other as home nears the left edge, and gives way to a list
+  A = seg(t, O + 1.8, O + 3) * (1 - fin) * (1 - Math.max(0, ...lists.map(u => listOn(u, t)))); if (A > 0) {
+    const [hx, hy] = scr(home), s = shortRef(), w = measure(s, 32, 700), X = hx + 40 - (84 + w) * seg(hx, 230, 470); g.globalAlpha = A; g.strokeStyle = "rgba(255,255,255,.55)"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(hx, hy + 8); g.lineTo(clamp(hx, X + 4, X + w - 4), hy + 40); g.stroke(); text(s, X, hy + 66, 32, INK, 700); }
+  for (const c of solo) { A = soloOn(c, t) * (1 - fin); if (A <= 0) continue;
+    const [px, py] = scr(c.p), s = `${c.q[1]}, ${c.q[6]}`, wide = Math.max(measure(s, 42, 700), 300), [dx, dy] = c.spot || (c.spot = nameSpot(c, wide, t)), X = clamp(px + dx, x, R - wide), Y = Math.max(py + dy, 540), up = dy < 0;
+    shade(X - 24, Y - 48, wide + 60, 112, .5); g.globalAlpha = A; g.strokeStyle = "rgba(255,255,255,.55)"; g.lineWidth = 2; g.beginPath(); g.moveTo(px, py + (up ? -12 : 12)); g.lineTo(clamp(px, X + 8, X + wide - 8), up ? Y + 54 : Y - 44); g.stroke(); text(s, X, Y, 42, INK, 700); text(soloLine(c), X, Y + 42, 32, DIM, 500); }
+  for (const u of lists) { const a = listOn(u, t); if (a <= 0) continue; const n = u.c.filter(c => t >= c.at - 1e-3).length; A = a; shade(x - 60, LY - 30, 800, 340, .6); text(u.title, x, LY, 58, INK, 700); if (n) text(listLine(u, n), x, LY + 50, 36, GOLD, 600); rows(u.c, t, x, LY + 108, 5, a); }
+  const [k, more] = moreOn(t), on = k * (1 - fin); if (on > 0) { A = on; shade(x - 60, LY - 30, 800, 270, .6); text("More DX", x, LY, 58, INK, 700); rows(more, t, x, LY + 62, 4, on, true); }
+  A = seg(t, E + 1, E + 2); if (A > 0) { const { L, far, farT, total, unit } = totals(), y = LY + L.length * 58 + 12;
+    text(total, x - 6, 400, 196, INK, 800, "left", 1, -4); text(unit, x + measure(total, 196, 800) + 18, 400, 58, DIM, 600); fit(`${D.call}  ·  ${who}  ·  ${D.dates}`, 466, 36);
+    shade(x - 60, LY - 40, 800, 360, .6); L.forEach(([n, l], i) => { text(String(n), x + 90, LY + i * 58, 48, INK, 700, "right"); text(l, x + 114, LY + i * 58, 38, DIM, 500); }); text(farT, x, y, 42, GOLD, 600); text(miles(far), x, y + 44, 32, DIM, 500); text("farfieldlab.streamlit.app", x, SAFE.b - 8, 32, DIM, 600); }
+}
 function words(t, m) {
-  const x = 84, rx = W - 84 - 440, { O, E, rise, lists, solo, more } = PLAN, done = C.filter(c => t >= c.at - 1e-3), fin = seg(t, E + .5, E + 1.1), who = D.ref || D.grid;
-  A = seg(t, .5, 1.6) * (1 - seg(t, O - .2, O + .8)); if (A > 0) { const up = rise === null ? 0 : 54; text(D.call, x, H - 142 - up, 132, INK, 800, "left", 1, -2); text(`${who}  ·  ${D.dates}`, x + 4, H - 84 - up, 38, GOLD, 600); if (up) { A *= seg(t, 4.8, 5.7); text(`${/POTA/.test(D.ref) ? "Sunrise at the park" : "Sunrise"}, ${hhmm(Math.ceil(rise))} UTC`, x + 4, H - 84, 30, DIM, 500); } }
+  if (TALL) return wordsTall(t, m);
+  const x = 84, rx = W - 84 - 440, { O, E, rise, lists, solo } = PLAN, done = C.filter(c => t >= c.at - 1e-3), fin = seg(t, E + .5, E + 1.1), who = D.ref || D.grid;
+  A = seg(t, .5, 1.6) * (1 - seg(t, O - .2, O + .8)); if (A > 0) { const up = rise === null ? 0 : 54; text(D.call, x, H - 142 - up, 132, INK, 800, "left", 1, -2); text(`${who}  ·  ${D.dates}`, x + 4, H - 84 - up, 38, GOLD, 600); if (up) { A *= seg(t, 4.8, 5.7); text(riseLine(), x + 4, H - 84, 30, DIM, 500); } }
   A = seg(t, O + .8, O + 1.8) * (1 - fin); if (A > 0) hud(m, done);
-  A = seg(t, O + 1.8, O + 3) * (1 - fin); if (A > 0) { const s = PLAN.homeRight ? 1 : -1; label(home, (D.ref || D.call).replace(/^(POTA|SOTA) /, ""), "", 46 * s, -34, s > 0 ? "left" : "right", 26); }
-  for (const c of solo) { A = seg(t, c.at - 1.6, c.at - .8) * (1 - seg(t, c.at + 2, c.at + 2.7)) * (1 - fin); if (A > 0) { const [px, py] = scr(c.p), left = px > W * .74; { const wide = measure(`${c.q[1]}, ${c.q[6]}`, 34, 700), X = px + (left ? -30 - wide : 30), Y = py + (py > 230 ? -128 : 90); shade(X - 24, Y - 40, wide + 60, 92, .62); } label(c.p, `${c.q[1]}, ${c.q[6]}`, `${D.bands.length > 1 ? c.q[2] + "  ·  " : ""}${miles(c)}`, left ? -30 : 30, py > 230 ? -128 : 90, left ? "right" : "left", 34); } }
-  for (const u of lists) { const a = seg(t, u.from - .9, u.from - .1) * (1 - seg(t, u.to, u.to + .7)); if (a <= 0) continue; const n = u.c.filter(c => t >= c.at - 1e-3).length, X = u.right ? rx : x; A = a; if (u.busy) shade(X - 30, 76, 500, 120 + 38 * Math.min(9, n) + 24, .72); text(u.title, X, 128, 46, INK, 700); if (n) { const mins = Math.round(u.c[n - 1].q[0] - u.c[0].q[0]); text(`${n} contact${n > 1 ? "s" : ""}${n > 1 && mins ? ` in ${mins} minute${mins > 1 ? "s" : ""}` : ""}`, X, 172, 28, GOLD, 600); } rows(u.c, t, X, 226, 9, a); }
-  if (more.length) { const on = Math.max(...more.map(c => seg(t, c.at - .3, c.at + .3) * (1 - seg(t, c.at + 4, c.at + 5)))) * (1 - fin) * Math.min(1, ...solo.map(c => 1 - seg(t, c.at - 3.4, c.at - 2.6) * (1 - seg(t, c.at + 3, c.at + 3.6)))); if (on > 0) { const L = more.filter(c => t < c.at + 5.2 || more.some(d => d.at > c.at && d.at - c.at < 5 && t < d.at + 5.2)), X = PLAN.moreRight ? rx - 60 : x; A = on; if (PLAN.moreBusy) shade(X - 30, 76, 560, 100 + 38 * Math.min(4, L.length) + 10, .72); text("More DX", X, 128, 46, INK, 700); rows(L, t, X, 178, 4, on, true); } }
-  A = seg(t, E + 1, E + 2); if (A > 0) { const own = C.filter(c => ["United States", "Canada"].includes(c.q[6])), st = new Set(own.map(c => c.q[8]).filter(Boolean)).size, known = own.filter(c => c.q[8]).length >= own.length * .9, p2p = C.filter(c => c.q[5]).length, far = C.reduce((p, q) => q.q[3] > p.q[3] ? q : p), L = [], farT = `Farthest: ${new Set(C.map(c => c.q[6])).size > 1 ? far.q[6] : far.q[1] + (far.q[8] ? `, ${far.q[8]}` : "")}`, total = String(C.length), unit = C.length === 1 ? "contact" : "contacts", X = PLAN.endRight ? Math.min(rx + 20, W - x - measure(farT, 30, 600), W - x - measure(total, 150, 800) - 14 - measure(unit, 44, 600)) : x;
-    if (known && st > 1) L.push([st, "states and provinces"]); const nations = new Set(C.map(c => c.q[6])).size; if (nations > 1) L.push([nations, "countries"]); if (p2p) L.push([p2p, "park to park"]);
+  A = seg(t, O + 1.8, O + 3) * (1 - fin); if (A > 0) { const s = PLAN.homeRight ? 1 : -1; label(home, shortRef(), "", 46 * s, -34, s > 0 ? "left" : "right", 26); }
+  for (const c of solo) { A = soloOn(c, t) * (1 - fin); if (A > 0) { const [px, py] = scr(c.p), left = px > W * .74; { const wide = measure(`${c.q[1]}, ${c.q[6]}`, 34, 700), X = px + (left ? -30 - wide : 30), Y = py + (py > 230 ? -128 : 90); shade(X - 24, Y - 40, wide + 60, 92, .62); } label(c.p, `${c.q[1]}, ${c.q[6]}`, soloLine(c), left ? -30 : 30, py > 230 ? -128 : 90, left ? "right" : "left", 34); } }
+  for (const u of lists) { const a = listOn(u, t); if (a <= 0) continue; const n = u.c.filter(c => t >= c.at - 1e-3).length, X = u.right ? rx : x; A = a; if (u.busy) shade(X - 30, 76, 500, 120 + 38 * Math.min(9, n) + 24, .72); text(u.title, X, 128, 46, INK, 700); if (n) text(listLine(u, n), X, 172, 28, GOLD, 600); rows(u.c, t, X, 226, 9, a); }
+  const [k, more] = moreOn(t), on = k * (1 - fin); if (on > 0) { const X = PLAN.moreRight ? rx - 60 : x; A = on; if (PLAN.moreBusy) shade(X - 30, 76, 560, 100 + 38 * Math.min(4, more.length) + 10, .72); text("More DX", X, 128, 46, INK, 700); rows(more, t, X, 178, 4, on, true); }
+  A = seg(t, E + 1, E + 2); if (A > 0) { const { L, far, farT, total, unit } = totals(), X = PLAN.endRight ? Math.min(rx + 20, W - x - measure(farT, 30, 600), W - x - measure(total, 150, 800) - 14 - measure(unit, 44, 600)) : x;
     shade(X - 40, 60, 540, 300 + L.length * 52, PLAN.endBusy ? .72 : .5); text(total, X - 4, 206, 150, INK, 800, "left", 1, -3); text(unit, X + measure(total, 150, 800) + 14, 206, 44, DIM, 600); L.forEach(([n, l], i) => { const y = 280 + i * 52; text(String(n), X + 54, y, 38, INK, 700, "right"); text(l, X + 72, y, 30, DIM, 500); }); text(farT, X, 294 + L.length * 52, 30, GOLD, 600); text(miles(far), X, 332 + L.length * 52, 28, DIM, 500); text(`${D.call}  ·  ${who}  ·  ${D.dates}`, x, H - 76, 28, INK, 600); text("farfieldlab.streamlit.app", W - x, H - 76, 28, DIM, 600, "right"); }
 }
 
@@ -318,14 +376,18 @@ function words(t, m) {
 const hAt = v => { const r = Math.hypot(v.x, v.z), c = r / RE, sb = r ? v.x / r : 0, cb = r ? -v.z / r : 1, sl = clamp(Math.sin(LA0) * Math.cos(c) + Math.cos(LA0) * Math.sin(c) * cb, -1, 1), lo = LO0 + Math.atan2(sb * Math.sin(c) * Math.cos(LA0), Math.cos(c) - Math.sin(LA0) * sl), i = U.hgt.value.image, x = Math.floor(((lo / 2 / Math.PI + .5) % 1 + 1) % 1 * i.width), y = Math.floor((Math.asin(sl) / Math.PI + .5) * (i.height - 1)); return THREE.DataUtils.fromHalfFloat(i.data[(y * i.width + x) * 2]) * EX; };
 home.y = hAt(home); const TINT = { "15m": "#a9c8ff", "20m": "#d58cf0" };          // on the dark map the app's gray and dull purple need a little more light
 C = Q.map(q => { const p = spotXZ(q[3], q[4]); p.y = hAt(p); return { q, p, L: Math.hypot(p.x, p.z), dx: q[3] >= DX_KM, col: new THREE.Color(TINT[q[2]] || D.colors[q[2]]) }; }); for (const b in TINT) if (b in D.colors) D.colors[b] = TINT[b];
-planStory(); U.dim.value.set(Math.min(1, Math.pow(200 / C.length, .85)), Math.min(1, Math.pow(16 / Math.max(1, DXQ.length), .75)));
-scene.add(sky(), land(), ribbons(), points());
+U.dim.value.set(Math.min(1, Math.pow(200 / C.length, .85)), Math.min(1, Math.pow(16 / Math.max(1, DXQ.length), .75)));
+scene.add(sky(), land());
+let lines = []; function plan() { C.forEach(c => c.spot = c.view = null); planStory(); scene.remove(...lines); lines.forEach(o => { o.geometry.dispose(); o.material.dispose(); }); scene.add(...lines = [ribbons(), points()]); }          // the lines carry the moments they fly
+plan();
 // The picture is drawn at R4 times 1080p and brought down to the video's size: twice as large looks smoother, but takes four times the work
 let R4 = 1, BEST = 2, PLAY = 2; const gl = renderer.getContext(), sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)), bloom = new UnrealBloomPass(new THREE.Vector2(W, H), .34, .7, .95);
 function size(s) { S4 = s; out.width = W * s; out.height = H * s; }
-function detail(k) { if (k === R4) return; R4 = k; U.px.value = k; renderer.setSize(W * k, H * k, false); composer.setSize(W * k, H * k); bloom.radius = k >= 2 ? .7 : .45; }
+// wide or tall: the same story, with its camera planned again for the shape
+function shape(tall) { TALL = tall; [W, H] = tall ? [1080, 1920] : [1920, 1080]; BOX = tall ? BOX_TALL : BOX_WIDE; U.tall.value = +tall; U.res.value.set(W, H); size(S4); detail(R4, true); plan(); }
+function detail(k, again) { if (k === R4 && !again) return; R4 = k; U.px.value = k; renderer.setSize(W * k, H * k, false); composer.setSize(W * k, H * k); bloom.radius = k >= 2 ? .7 : .45; }
 renderer.setPixelRatio(1); renderer.setSize(W, H, false); U.res.value.set(W, H); composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 })); composer.addPass(new RenderPass(scene, cam)); composer.addPass(bloom); composer.addPass(new OutputPass());
-size(1); await Promise.all([500, 600, 700, 800].map(w => document.fonts.load(`${w} 40px Inter`))).catch(() => {}); const status = $("status"), controls = ["play", "seek", "quality", "save"];
+size(1); await Promise.all([500, 600, 700, 800].map(w => document.fonts.load(`${w} 40px Inter`))).catch(() => {}); const status = $("status"), controls = ["play", "seek", "shape", "quality", "save"];
 // how fast this computer draws: timed small first, and larger only when that went well, so a slow one is never asked for more than it can do
 const ms = {}, trial = (k, n) => { detail(k); draw(3); sync(); const L = []; for (let i = 1; i <= n; i++) { const a = performance.now(); draw(T.end * i / (n + 1)); sync(); L.push(performance.now() - a); } return ms[k] = L.sort((a, b) => a - b)[n >> 1]; };
 let slow = true; for (let i = 0; i < 3 && slow; i++) slow = trial(.5, 1) > 600;          // a computer that is only busy for a moment gets another chance
@@ -338,6 +400,8 @@ function show(t) { t = clamp(t, 0, T.end - .001); draw(t); $("seek").value = t /
 const stop = () => { cancelAnimationFrame(raf); raf = 0; $("play").textContent = "Play"; };
 $("play").onclick = () => { if (raf) { stop(); return show(last); } detail(PLAY); const t0 = performance.now() - (last > T.end - .2 ? 0 : last) * 1000; $("play").textContent = "Stop"; const f = n => { const t = (n - t0) / 1000; if (t >= T.end) { stop(); return show(T.end); } show(Math.max(0, t)); raf = requestAnimationFrame(f); }; raf = requestAnimationFrame(f); };
 $("seek").oninput = e => { stop(); show(e.target.value / 1000 * T.end); }; $("quality").onchange = e => { stop(); size(+e.target.value); show(last); };
+const first = () => { show(3); last = T.end; $("seek").value = 0; status.textContent = `${T.end} s${about()}`; };          // a picture from the opening; Play starts at the beginning
+$("shape").onchange = e => { stop(); shape(e.target.value === "tall"); first(); fitFrame(); };
 async function makeVideo() {
   if (!window.VideoEncoder) throw new Error("this browser cannot make videos; use Chrome or Edge");
   let config = null; for (const codec of S4 > 1 ? ["avc1.640033", "avc1.640034"] : ["avc1.640028", "avc1.640033", "avc1.4d0028", "avc1.42e028"]) { const c = { codec, width: W * S4, height: H * S4, bitrate: S4 > 1 ? 45e6 : 16e6, framerate: FPS, avc: { format: "avc" } }; if ((await VideoEncoder.isConfigSupported(c)).supported) { config = c; break; } }
@@ -383,10 +447,10 @@ function mp4(chunks, avcC, w, h, fps) {
 }
 $("save").onclick = async () => {
   if (busy) { cancel = true; return; }          // the same button stops it
-  stop(); busy = true; cancel = false; detail(BEST); controls.slice(0, 3).forEach(i => $(i).disabled = true); $("save").textContent = "Cancel"; const at = last; let msg = "Saved in your downloads";
-  try { const b = await makeVideo(); if (b) { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = `${D.file}-${D.start.slice(0, 10)}-3D${S4 > 1 ? "-4K" : ""}.mp4`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4); } else msg = "Stopped"; } catch (e) { msg = "Could not save: " + e.message; }
+  stop(); busy = true; cancel = false; detail(BEST); controls.filter(i => i !== "save").forEach(i => $(i).disabled = true); $("save").textContent = "Cancel"; const at = last; let msg = "Saved in your downloads";
+  try { const b = await makeVideo(); if (b) { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = `${D.file}-${D.start.slice(0, 10)}-3D${TALL ? "-tall" : ""}${S4 > 1 ? "-4K" : ""}.mp4`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4); } else msg = "Stopped"; } catch (e) { msg = "Could not save: " + e.message; }
   busy = false; controls.forEach(i => $(i).disabled = false); $("save").textContent = "Save video"; detail(PLAY); show(at); status.textContent = msg; };
 renderer.domElement.addEventListener("webglcontextlost", () => { stop(); cancel = true; status.textContent = "The graphics card ran out of room → load the page again, or choose Flat"; });
-detail(PLAY); show(3); last = T.end; $("seek").value = 0; status.textContent = `${T.end} s${about()}`; controls.forEach(i => $(i).disabled = false); window.ready3d = true; fitFrame();
-window.film3d = { inPicture, C, T, PLAN, get KEYS() { return KEYS; }, U, cam, draw, show, minute, makeVideo, detail, size, speed: () => ({ BEST, PLAY, ms: [.5, 1, 2].map(k => Math.round(ms[k])), saveMin: +saveMin().toFixed(1) }) };          // for the checks
+detail(PLAY); first(); controls.forEach(i => $(i).disabled = false); window.ready3d = true; fitFrame();
+window.film3d = { inPicture, C, T, PLAN, get KEYS() { return KEYS; }, U, cam, draw, show, minute, makeVideo, detail, size, shape, speed: () => ({ BEST, PLAY, ms: [.5, 1, 2].map(k => Math.round(ms[k])), saveMin: +saveMin().toFixed(1) }) };          // for the checks
 </script></body></html>

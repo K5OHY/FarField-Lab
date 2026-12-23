@@ -36,6 +36,19 @@ class Page3D(unittest.TestCase):
         used = set(re.findall(r"\bD\.([A-Za-z]+)", sv3.page_source()))
         self.assertEqual(used - set(data_of(sv3.video_page(self.data()))), set())
 
+    def test_the_bar_offers_wide_first_and_tall(self):
+        page = sv3.page_source()
+        shapes = re.search(r'<select id="shape".*?</select>', page)[0]
+        self.assertEqual(re.findall(r'value="(\w+)"', shapes), ["wide", "tall"])
+        self.assertIn('shape(e.target.value === "tall")', page)
+        self.assertIn('TALL ? "-tall" : ""', page)              # a tall file does not take the name of the wide one
+
+    def test_tall_keeps_the_words_where_the_flat_video_does(self):
+        """Both keep clear of what YouTube and Instagram lay over a tall video, so the two safe areas must stay the same."""
+        flat = re.search(r"SAFE = tall \? \{ l: (\d+) \* U, r: W - (\d+) \* U, t: (\d+) \* U, b: H - (\d+) \* U \}", sv._PAGE)
+        l, r, t, b = map(int, flat.groups())
+        self.assertIn(f"SAFE = {{ l: {l}, r: {1080 - r}, t: {t}, b: {1920 - b} }}", sv3.page_source())
+
     def test_a_log_cannot_put_markup_in_the_page(self):
         d = self.data()
         d["ref"] = "</script><img src=x onerror=1>"
