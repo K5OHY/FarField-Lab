@@ -3,6 +3,7 @@ import streamlit as st
 
 from pathlib import Path
 
+import apps_bar
 import ui_common
 from ui_common import CSS, github_url
 from views import inputs
@@ -22,6 +23,7 @@ def main():
     if (BRAND / "farfield-sidebar-logo.png").exists():
         st.logo(str(BRAND / "farfield-sidebar-logo.png"), icon_image=str(BRAND / "farfield-icon-512.png"), size="large")
     st.markdown(CSS, unsafe_allow_html=True)
+    st.markdown(apps_bar.CSS + apps_bar.bar_html(), unsafe_allow_html=True)
     pages = [st.Page(spots_page, title="My spots", icon=":material/cell_tower:", url_path="spots", default=True),
              st.Page(compare_page, title="Compare antennas", icon=":material/balance:", url_path="compare"),
              st.Page(conditions_page, title="Band conditions", icon=":material/public:", url_path="conditions"),
