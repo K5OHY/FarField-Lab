@@ -9,11 +9,15 @@ import json
 import os
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-with open(os.path.join(_HERE, "share_video_3d.html"), encoding="utf-8") as _f:
-    _PAGE = _f.read()
+
+
+def page_source():
+    """The page as it is on disk now. Read each time: a page kept from the start would stay the old one online after an update that changes only it."""
+    with open(os.path.join(_HERE, "share_video_3d.html"), encoding="utf-8") as f:
+        return f.read()
 
 
 def video_page(data):
     """The 3D player as a page of its own (for an iframe): the picture, and a bar with Play, the place in the video, the size and Save video."""
     keep = ("call", "file", "ref", "grid", "segs", "dates", "oneDay", "home", "start", "bands", "colors", "units", "qsos", "conts")      # no spots: contacts only
-    return _PAGE.replace("__DATA__", json.dumps({k: data[k] for k in keep if k in data}, separators=(",", ":")).replace("</", "<\\/"))
+    return page_source().replace("__DATA__", json.dumps({k: data[k] for k in keep if k in data}, separators=(",", ":")).replace("</", "<\\/"))

@@ -33,7 +33,7 @@ class Page3D(unittest.TestCase):
         self.assertNotIn("__DATA__", page)
 
     def test_every_field_the_page_reads_is_sent(self):
-        used = set(re.findall(r"\bD\.([A-Za-z]+)", sv3._PAGE))
+        used = set(re.findall(r"\bD\.([A-Za-z]+)", sv3.page_source()))
         self.assertEqual(used - set(data_of(sv3.video_page(self.data()))), set())
 
     def test_a_log_cannot_put_markup_in_the_page(self):
@@ -44,7 +44,7 @@ class Page3D(unittest.TestCase):
         self.assertEqual(data_of(page)["ref"], d["ref"])
 
     def test_the_map_pictures_are_in_the_app_and_served(self):
-        names = set(re.findall(r'(?:tex|heightTex)\("(\w+)"', sv3._PAGE))
+        names = set(re.findall(r'(?:tex|heightTex)\("(\w+)"', sv3.page_source()))
         self.assertEqual(len(names), 4)
         for name in names:
             path = os.path.join(HERE, "static", "world3d", f"{name}.webp")
@@ -53,6 +53,12 @@ class Page3D(unittest.TestCase):
                 self.assertEqual(f.read(12)[8:], b"WEBP", name)
         with open(os.path.join(HERE, ".streamlit", "config.toml"), encoding="utf-8") as f:
             self.assertRegex(f.read(), r"(?m)^enableStaticServing = true")
+
+
+class PageOnDisk(unittest.TestCase):
+    def test_an_update_of_the_page_alone_is_used_at_once(self):
+        with mock.patch("builtins.open", mock.mock_open(read_data="new __DATA__")):
+            self.assertTrue(sv3.video_page({"call": "K5OHY"}).startswith("new "))
 
 
 class LookChoice(unittest.TestCase):
