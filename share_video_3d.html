@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D video</title>
+<style>
+  @font-face { font-family: Inter; font-weight: 100 900; src: url(https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5.2.8/files/inter-latin-wght-normal.woff2) format("woff2"); }
+  html, body { margin: 0; background: #05070c; color: #e9eef8; font: 14px Inter, "Segoe UI", sans-serif; overflow: hidden; }
+  body { display: flex; flex-direction: column; height: 560px; }          /* the height is set to fit the window (fitFrame) */
+  #stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  #out { max-width: 100%; max-height: 100%; background: #000; }
+  #bar { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; justify-content: center; padding: 8px 12px; box-sizing: border-box; min-height: 54px; }
+  button, select { font: inherit; font-weight: 600; color: #e9eef8; background: #18213a; border: 1px solid #2b3860; border-radius: 8px; padding: 7px 14px; cursor: pointer; }
+  button.primary { background: #1E5BFF; border-color: #1E5BFF; }
+  button:disabled, select:disabled, input:disabled { opacity: .5; cursor: default; }
+  #seek { width: 30%; min-width: 130px; accent-color: #1E5BFF; }
+  #status { color: #b4bfd6; min-width: 120px; }
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.184.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.184.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="stage"><canvas id="out" width="1920" height="1080"></canvas></div>
+<div id="bar">
+  <button id="play" class="primary" disabled>Play</button>
+  <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Place in the video" disabled>
+  <select id="quality" aria-label="Video size" disabled><option value="1">1080p</option><option value="2">4K</option></select>
+  <button id="save" disabled>Save video</button>
+  <span id="status" role="status">Loading the 3D map…</span>
+</div>
+<script>window.DATA = __DATA__;</script>
+<script>
+// the page sets its own height and the app's frame follows it
+function fitFrame() {
+  const w = document.documentElement.clientWidth || innerWidth; let avail = 760; try { avail = window.top.innerHeight - 150; } catch (e) {}
+  document.body.style.height = Math.round(Math.min(Math.max(420, avail) - 54, w * 9 / 16) + document.getElementById("bar").offsetHeight) + "px";
+}
+fitFrame(); addEventListener("resize", fitFrame);
+// said in the page when 3D cannot run here, in place of an empty picture
+function no3d(why) { if (window.ready3d || window.failed3d) return; window.failed3d = why; const s = document.getElementById("status"); s.textContent = why + " → choose Flat"; fitFrame(); }
+addEventListener("error", e => no3d(e.target && e.target.tagName === "SCRIPT" ? "The 3D program did not load" : "3D did not start here"), true);
+addEventListener("unhandledrejection", e => no3d(/map picture/.test(String(e.reason)) ? "The 3D map did not load" : "3D did not start here"));
+</script>
+<script type="module">
+import * as THREE from "three";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+const D = window.DATA, CUT_MIN = 3, NICE = { "Fed. Rep. of Germany": "Germany" }, out = document.getElementById("out"), g = out.getContext("2d");
+const KM = 100, RE = 6371 / KM, RI = 56, RO = 160, MI = 1.609344, EX = .20, RB = 185;       // RB: how gently the Earth is curved here
+const INK = "#f6f8fd", DIM = "#b4bfd6", GOLD = "#ffd27a", clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), rad = d => d * Math.PI / 180, deg = a => a * 180 / Math.PI, F = n => n.toFixed(3);
+const START = Date.parse(D.start), DX_KM = 4000;
+const [LA0, LO0] = D.home.map(v => v * Math.PI / 180);
+function place(lat, lon) { const la = rad(lat), dl = rad(lon) - LO0, c = Math.acos(clamp(Math.sin(LA0) * Math.sin(la) + Math.cos(LA0) * Math.cos(la) * Math.cos(dl), -1, 1)); return [c * 6371, (Math.atan2(Math.sin(dl) * Math.cos(la), Math.cos(LA0) * Math.sin(la) - Math.sin(LA0) * Math.cos(la) * Math.cos(dl)) * 180 / Math.PI + 360) % 360]; }
+const Q = D.qsos.map(([m, c, b, lat, lon, p2p, ctry, src, st]) => [m, c, b, ...place(lat, lon), p2p, NICE[ctry] || ctry, src.startsWith("center") ? 1 : 0, st]), LAST = Q[Q.length - 1][0];
+// real minutes after the start: a pause cut out of the video runs by quickly instead of jumping
+const SEGS = D.segs, realMin = m => { let k = 0; while (k + 1 < SEGS.length && SEGS[k + 1][0] <= m) k++; const v = m - SEGS[k][0] + SEGS[k][1]; if (k + 1 < SEGS.length) { const g = SEGS[k + 1][0] - CUT_MIN; if (m > g) return SEGS[k][1] + g - SEGS[k][0] + (SEGS[k + 1][1] - SEGS[k][1] - g + SEGS[k][0]) * (m - g) / CUT_MIN; } return v; };
+// ---- the real sun at a moment, as east / north / up at home ----
+function sunAt(ms) {
+  const d = ms / 864e5 - 10957.5, L = rad(280.460 + 0.9856474 * d), a = rad(357.528 + 0.9856003 * d);
+  const lam = L + rad(1.915) * Math.sin(a) + rad(0.020) * Math.sin(2 * a), eps = rad(23.439 - 4e-7 * d);
+  const ra = Math.atan2(Math.cos(eps) * Math.sin(lam), Math.cos(lam)), dec = Math.asin(Math.sin(eps) * Math.sin(lam));
+  const h = rad((280.46061837 + 360.98564736629 * d) % 360 + D.home[1]) - ra, la = rad(D.home[0]);
+  return new THREE.Vector3(-Math.cos(dec) * Math.sin(h), Math.sin(dec) * Math.cos(la) - Math.cos(dec) * Math.cos(h) * Math.sin(la), Math.sin(dec) * Math.sin(la) + Math.cos(dec) * Math.cos(h) * Math.cos(la));
+}
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance", preserveDrawingBuffer: true }); renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(32, 16 / 9, .5, 900); let W = 1920, H = 1080, S4 = 2, composer;
+// ---- map pictures ----
+const WORLD = new URL("app/static/world3d/", document.baseURI.replace(/\/+(\?|#|$)/, "$1")).href;
+const img = src => new Promise((ok, no) => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => ok(i); i.onerror = () => no(new Error("no map picture " + src)); i.src = src; });
+async function tex(name, srgb) { const t = new THREE.Texture(await img(`${WORLD}${name}.webp`)); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = 16; t.needsUpdate = true; return t; }
+async function heightTex(name) {            // red = km above the sea, green = water
+  const i = await img(`${WORLD}${name}.webp`), w = i.width, h = i.height, c = document.createElement("canvas"); c.width = w; c.height = h;
+  const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(i, 0, 0); const p = x.getImageData(0, 0, w, h).data, a = new Uint16Array(w * h * 2), hf = THREE.DataUtils.toHalfFloat, one = hf(1);
+  for (let y = 0; y < h; y++) for (let k = 0; k < w; k++) { const f = (y * w + k) * 4, q = ((h - 1 - y) * w + k) * 2; a[q] = hf((p[f] * 256 + p[f + 1]) * 2 / 1000); a[q + 1] = p[f + 2] > 127 ? one : 0; }
+  const t = new THREE.DataTexture(a, w, h, THREE.RGFormat, THREE.HalfFloatType); t.wrapS = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t;
+}
+const spotXZ = (km, b) => { const a = rad(b), r = km / KM; return new THREE.Vector3(r * Math.sin(a), 0, -r * Math.cos(a)); };
+const DXQ = Q.filter(q => q[3] >= DX_KM), GROUPS = (() => {
+  const out = []; let left = DXQ.slice();                   // the busiest 50 degrees first, then the next busiest, while they hold a tenth of the DX
+  while (left.length) { let top = []; for (const c of left) { const L = left.filter(q => (q[4] - c[4] + 360) % 360 <= 50); if (L.length > top.length) top = L; } if (out.length && top.length < .1 * DXQ.length) break; out.push(top); left = left.filter(q => !top.includes(q)); }
+  return out.map(q => { const x = q.reduce((a, c) => a + Math.sin(rad(c[4])), 0), y = q.reduce((a, c) => a + Math.cos(rad(c[4])), 0); return { q, n: q.length, bearing: (deg(Math.atan2(x, y)) + 360) % 360, km: q.reduce((a, c) => a + c[3], 0) / q.length, when: q.map(c => c[0]).sort((a, b) => a - b)[q.length >> 1] }; });
+})(), MAIN = GROUPS;
+const FAR = MAIN.reduce((v, k) => v.add(spotXZ(k.km, k.bearing).multiplyScalar(k.n / MAIN.reduce((a, j) => a + j.n, 0))), new THREE.Vector3()), MID = new THREE.Vector2(FAR.x * .45, FAR.z * .45);          // the curve's top is over the North Atlantic side of the path
+const bend = (x, y, z) => { const qx = x - MID.x, qz = z - MID.y, r = Math.hypot(qx, qz) || 1e-6, a = r / RB, s = Math.sin(a), c = Math.cos(a), R = RB + y; return new THREE.Vector3(MID.x + qx / r * R * s, R * c - RB, MID.y + qz / r * R * s); };
+const U = { sun: { value: new THREE.Vector3() }, ctr: { value: new THREE.Vector2(MID.x * .32, MID.y * .32) }, res: { value: new THREE.Vector2(1920, 1080) }, m: { value: 0 }, dim: { value: new THREE.Vector2(1, 1) }, px: { value: 1 }, fin: { value: 0 }, sunDir: { value: new THREE.Vector3(0, 0, 1) }, sunAmt: { value: 0 }, sunUp: { value: 1 }, city: { value: 1 },
+  day: { value: null }, lit: { value: null }, bor: { value: null }, hgt: { value: null } };
+const COMMON = `
+  uniform vec3 sun; const float RE=${F(RE)}, RB=${F(RB)}; const vec2 MID=vec2(${F(MID.x)},${F(MID.y)});
+  vec3 bend(vec3 p){ vec2 q=p.xz-MID; float r=max(length(q),1e-5),a=r/RB,R=RB+p.y; return vec3(MID.x+q.x/r*R*sin(a),R*cos(a)-RB,MID.y+q.y/r*R*sin(a)); }
+  vec3 upAt(vec2 p){ vec2 q=p-MID; float r=max(length(q),1e-5),a=r/RB; return vec3(q.x/r*sin(a),cos(a),q.y/r*sin(a)); }
+  vec3 sunLocal(vec2 p){ float r=max(length(p),1e-4),c=min(r/RE,2.9); vec2 d=vec2(p.x,-p.y)/r; float sc=sin(c),cc=cos(c),h=d.y*sun.y+d.x*sun.x;
+    float sr=-sc*sun.z+cc*h, st=-d.x*sun.y+d.y*sun.x, su=cc*sun.z+sc*h; return sr*vec3(d.x,0.,-d.y)+st*vec3(d.y,0.,d.x)+su*vec3(0.,1.,0.); }
+  // the air at the edge of the Earth: blue by day, a thin warm band where the sun is rising or setting, dark at night
+  vec3 air(float su,float alt){ float day=smoothstep(-.02,.30,su), tw=exp(-pow((su-.0)/.11,2.)), dusk=smoothstep(-.30,-.02,su);
+    return vec3(.16,.36,.85)*(day*.95+dusk*.28)*exp(-alt*1.0)+vec3(1.,.42,.12)*tw*1.15*exp(-alt*2.6)+vec3(.95,.55,.35)*tw*.25*exp(-alt*1.1); }`;
+const HEIGHT = `
+  uniform sampler2D hgt; const float EX=${F(EX)}, SLA=${Math.sin(LA0).toFixed(6)}, CLA=${Math.cos(LA0).toFixed(6)}, LON=${LO0.toFixed(6)};
+  vec2 uvw(vec2 p){ float r=max(length(p),1e-4),c=r/RE; vec2 d=vec2(p.x,-p.y)/r; float sc=sin(c),cc=cos(c),sl=clamp(SLA*cc+CLA*sc*d.y,-1.,1.); return vec2((LON+atan(d.x*sc*CLA,cc-SLA*sl))/6.2831853+.5,asin(sl)/3.14159265+.5); }
+  vec2 hw(vec2 p,float l){ return textureLod(hgt,uvw(p),max(0.,l-.8)).rg*vec2(EX,1.); }
+  // near one point the world map is a flat patch: its two directions are worked out once, and the small steps follow them
+  vec2 u0; mat2 J; void near(vec2 p){ u0=uvw(p); vec2 a=uvw(p+vec2(.2,0))-u0,b=uvw(p+vec2(0,.2))-u0; a.x-=floor(a.x+.5); b.x-=floor(b.x+.5); J=mat2(a,b)*5.; }
+  float hn(vec2 d,float l){ return textureLod(hgt,u0+J*d,max(0.,l-.8)).r*EX; }
+  float hl(vec2 p,float l){ return hw(p,l).x; }`;
+
+function land() {
+  const NA = 1300, NR = 1000, pos = new Float32Array((NA + 1) * (NR + 1) * 3), idx = new Uint32Array(NA * NR * 6); let k = 0, q = 0;
+  for (let j = 0; j <= NR; j++) { const r = 190 * Math.pow(j / NR, 1.6); for (let i = 0; i <= NA; i++) { const a = i / NA * Math.PI * 2; pos[k++] = r * Math.sin(a); pos[k++] = 0; pos[k++] = -r * Math.cos(a); } }
+  for (let j = 0; j < NR; j++) for (let i = 0; i < NA; i++) { const a = j * (NA + 1) + i, b = a + NA + 1; idx.set([a, a + 1, b, b, a + 1, b + 1], q); q += 6; }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  const m = new THREE.ShaderMaterial({ uniforms: U, side: THREE.DoubleSide,
+    vertexShader: `${COMMON}${HEIGHT} uniform vec2 ctr; varying vec2 fp; varying vec3 w; void main(){ vec2 p=position.xz+ctr; float d=distance(cameraPosition,bend(vec3(p.x,0.,p.y))); vec3 b=bend(vec3(p.x,hl(p,clamp(log2(d/22.),0.,4.)),p.y)); fp=p; w=b; gl_Position=projectionMatrix*viewMatrix*vec4(b,1.); }`,
+    fragmentShader: `${COMMON}${HEIGHT} varying vec2 fp; varying vec3 w; uniform sampler2D day,lit,bor; uniform float city;
+      float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+      void main(){ vec2 p=fp; near(p); vec2 gx=dFdx(u0),gy=dFdy(u0); gx.x-=floor(gx.x+.5); gy.x-=floor(gy.x+.5); float dist=distance(cameraPosition,w), lod=clamp(log2(dist/30.),0.,4.);
+        vec3 alb=textureGrad(day,u0,gx,gy).rgb; vec2 li=vec2(textureGrad(lit,u0,gx,gy).r,textureGrad(bor,u0,gx,gy).r); float wat=smoothstep(.35,.65,textureLod(hgt,u0,max(0.,lod-.8)).g);
+        float e=.085*max(1.,dist/55.); vec3 N=normalize(vec3(hn(vec2(-e,0),lod)-hn(vec2(e,0),lod),1.55*e,hn(vec2(0,-e),lod)-hn(vec2(0,e),lod)));
+        vec3 L=sunLocal(p), Vw=normalize(cameraPosition-w), up3=upAt(p); vec2 qd=normalize(p-MID+1e-5); float a=length(p-MID)/RB; vec3 rd=vec3(qd.x*cos(a),-sin(a),qd.y*cos(a)), td=vec3(-qd.y,0.,qd.x); float vr=dot(Vw,rd),vt=dot(Vw,td),vu=dot(Vw,up3); vec3 V=vec3(qd.x*vr-qd.y*vt,vu,qd.y*vr+qd.x*vt);
+        float su=L.y, lite=smoothstep(-.05,.10,su); float sh=1.; if(su>-.03&&wat<.9){ vec2 s=L.xz/max(length(L.xz),.05); float rise=max(su,.10)/max(length(L.xz),.05), h0=hn(vec2(0),lod)+.012; float t=.07; for(int i=0;i<16;i++){ sh=min(sh,1.-smoothstep(0.,.10,hn(s*t,lod+.6)-h0-rise*t)); t*=1.27; } }
+        // colour of the ground, a little calmer than the raw satellite picture
+        float lum=dot(alb,vec3(.3,.6,.1)); alb=mix(vec3(lum)*vec3(1.02,1.,.96),alb,.68); alb=pow(alb*1.28+.004,vec3(1.04));
+        vec3 sc=mix(vec3(1.,.40,.14),vec3(1.,.74,.46),smoothstep(.0,.20,su)); sc=mix(sc,vec3(1.,.94,.84),smoothstep(.15,.55,su))*4.0;
+        vec3 amb=mix(vec3(.010,.018,.050),vec3(.13,.19,.34),smoothstep(-.22,.35,su));
+        vec3 land=alb*(sc*max(dot(N,L),0.)*(.70/(max(su,0.)+.30))*lite*mix(.12,1.,sh)+amb*(.7+.3*N.y)*1.15);
+        vec3 R=reflect(-V,vec3(0,1,0)); float gl=max(dot(R,normalize(L+vec3(0,1e-4,0))),0.), fr=pow(clamp(1.-vu,0.,1.),4.);
+        vec3 sea=(alb*.35+vec3(.003,.011,.028))*(sc*.42*max(su,0.)+amb*1.3)+sc*(pow(gl,26.)*.10+pow(gl,220.)*.28)*smoothstep(-.02,.12,su);
+        vec3 c=mix(land,sea,wat);
+        float night=1.-smoothstep(-.14,.03,su), ct=smoothstep(.16,1.,li.x); c+=mix(vec3(1.,.52,.20),vec3(1.,.80,.52),ct)*(ct*.35+ct*ct*2.4)*night*city*(1.-.85*wat);
+        c+=mix(vec3(.45,.58,.90)*.055,vec3(1.)*.05,lite)*li.y*(1.-smoothstep(60.,170.,dist));
+        float rim=pow(clamp(1.-vu,0.,1.),3.2); vec3 hz=mix(vec3(.004,.008,.022),vec3(.13,.30,.72),smoothstep(-.10,.35,su))+vec3(.55,.24,.10)*exp(-pow(su/.09,2.))*(.03+.9*rim); c=mix(c,hz,clamp(rim*.95+(1.-exp(-dist*.0016))*.35,0.,.93));       // haze thickens toward the edge of the Earth
+        c*=1.-smoothstep(${F(RO - 12)},${F(RO - 2)},length(p));
+        c=c/(1.+max(max(c.r,max(c.g,c.b))-.45,0.)*.75); if(!(c.x+c.y+c.z<1e4)) c=vec3(0.); gl_FragColor=vec4(c,1.); }` });
+  const mesh = new THREE.Mesh(geo, m); mesh.frustumCulled = false; return mesh;
+}
+function sky() {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(700, 64, 48), new THREE.ShaderMaterial({ uniforms: U, side: THREE.BackSide, depthWrite: false,
+    vertexShader: `varying vec3 d; void main(){ d=position; gl_Position=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.); }`,
+    fragmentShader: `${COMMON} varying vec3 d; uniform vec3 sunDir; uniform float sunAmt,sunUp; float hs(vec3 p){ return fract(sin(dot(p,vec3(12.9898,78.233,37.719)))*43758.5453); }
+      void main(){ vec3 v=normalize(d), C=vec3(MID.x,-RB,MID.y), o=cameraPosition-C; float t=max(-dot(o,v),0.); vec3 q=o+v*t; float b=length(q), alt=max(b-RB,0.)/5.; vec3 n=q/b; float a=acos(clamp(n.y,-1.,1.)); vec2 h=length(n.xz)>1e-4?normalize(n.xz):vec2(0,1); vec2 p=MID+h*a*RB; float su=sunLocal(p).y;
+        vec3 c=vec3(.0016,.003,.009)+air(su,alt)*.95;
+        float sd=max(dot(v,sunDir),0.), off=acos(min(sd,1.)); vec3 gold=vec3(1.,.62,.28); c=mix(c,vec3(1.25,.46,.11)*exp(-alt*1.7)+vec3(.34,.10,.05)*exp(-alt*.75),sunAmt*exp(-pow(off/.62,2.))*.93); c+=sunAmt*sunUp*(gold*(exp(-off*9.)*.42+exp(-off*28.)*.9)+vec3(1.,.90,.70)*(1.-smoothstep(.0125,.0155,off))*9.);
+        vec3 g3=floor(v*260.); float st=step(.9988,hs(g3)); vec3 f=fract(v*260.)-.5; c+=vec3(.8,.88,1.)*st*exp(-dot(f,f)*26.)*(.4+hs(g3+3.))*(1.-smoothstep(.0,.05,dot(c,vec3(1.))*.4))*smoothstep(1.,3.,alt);
+        gl_FragColor=vec4(c,1.); }` })); m.frustumCulled = false; m.renderOrder = -1; return m;
+}
+
+// ---- the contacts: soft ribbons of light, the same width on screen wherever they are ----
+let C;
+const home = new THREE.Vector3(), peak = L => .3 + (L > 60 ? .135 : .17) * L, arc = (c, u) => [c.p.x * u, home.y * (1 - u) + c.p.y * u + peak(c.L) * 4 * u * (1 - u), c.p.z * u];
+const HEAD = `uniform float m,fin; uniform vec2 dim; float headOf(float dur,float at,float dx){ float q=clamp(1.+(m-at)/dur,0.,1.); return mix(q,q*q*(3.-2.*q),dx*.8); }`;
+function ribbons() {
+  const P = [], A = [], B = [], T = [], K = [], ix = []; let base = 0;
+  C.forEach((c, i) => { const S = c.dx ? 120 : 44; for (let s = 0; s <= S; s++) { const u = s / S, p = arc(c, u), p0 = arc(c, Math.max(0, u - .01)), p1 = arc(c, Math.min(1, u + .01)); for (const e of [-1, 1]) { P.push(...p); A.push(...p0); B.push(...p1); T.push(u, e, c.dur, c.at); K.push(c.col.r, c.col.g, c.col.b, c.dx ? 1 : 0); } if (s < S) { const a = base + s * 2; ix.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } } base += (S + 1) * 2; });
+  const geo = new THREE.BufferGeometry(); [["position", P, 3], ["pa", A, 3], ["pb", B, 3], ["dat", T, 4], ["tint", K, 4]].forEach(([n, x, s]) => geo.setAttribute(n, new THREE.Float32BufferAttribute(x, s))); geo.setIndex(ix);
+  const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    vertexShader: `${COMMON} attribute vec3 pa,pb; attribute vec4 dat,tint; uniform vec2 res; varying vec4 a,k; void main(){ a=dat; k=tint; mat4 M=projectionMatrix*viewMatrix; vec4 q=M*vec4(bend(position),1.), x=M*vec4(bend(pa),1.), y=M*vec4(bend(pb),1.); vec2 d=(y.xy/y.w-x.xy/x.w)*res; d=length(d)>1e-4?normalize(d):vec2(1,0); q.xy+=vec2(-d.y,d.x)*dat.y*mix(4.5,7.,tint.w)*2./res*q.w; gl_Position=q; }`,
+    fragmentShader: `${HEAD} varying vec4 a,k; void main(){ float h=headOf(a.z,a.w,k.w); if(h<=0.||a.x>h) discard; float since=max(0.,m-a.w), live=1.-step(1.,h), back=h-a.x, v2=a.y*a.y; float core=exp(-v2*34.), halo=exp(-v2*4.5)*(1.-v2);
+      float dm=mix(dim.x,dim.y,k.w); float age=exp(-since/mix(2.2,4.5,k.w)), b=(mix(mix(.085,.26,k.w)*dm+mix(.36,.42,k.w)*age*pow(dm,.8),mix(.085,.40,k.w)*dm,fin)); vec3 col=mix(k.rgb,vec3(1.),.10); float root=mix(.12,1.,smoothstep(.0,.30,a.x));
+      vec3 c=(col*(core*1.75+halo*.30)+vec3(1.)*core*.22)*b*root+(vec3(1.)*core*2.6+col*halo*1.3)*live*exp(-back*22.); gl_FragColor=vec4(c,1.); }` }));
+  mesh.frustumCulled = false; mesh.renderOrder = 3; return mesh;
+}
+function points() {
+  const P = [], T = [], K = []; C.forEach((c, i) => { P.push(...c.p.toArray()); T.push(0, 0, c.dur, c.at); K.push(c.col.r, c.col.g, c.col.b, c.dx ? 1 : 0); }); P.push(...home.toArray()); T.push(1, 0, 1, -99); K.push(1, .72, .30, 1);
+  const geo = new THREE.BufferGeometry(); [["position", P, 3], ["dat", T, 4], ["tint", K, 4]].forEach(([n, x, s]) => geo.setAttribute(n, new THREE.Float32BufferAttribute(x, s)));
+  const mesh = new THREE.Points(geo, new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
+    vertexShader: `${COMMON}${HEAD} attribute vec4 dat,tint; uniform vec2 res; uniform float px; varying vec4 k; varying float on,hm,ag; void main(){ k=tint; hm=dat.x; on=step(1.,headOf(dat.z,dat.w,tint.w)); if(hm>.5) on=1.; ag=exp(-max(0.,m-dat.w)/mix(.7,1.2,tint.w)); if(dot(upAt(position.xz),cameraPosition-bend(position))<0.) on=0.; gl_Position=projectionMatrix*viewMatrix*vec4(bend(position+vec3(0,.10,0)),1.); gl_PointSize=(hm>.5?64.:mix(20.,34.,tint.w)*(1.+ag))*px; }`,
+    fragmentShader: `uniform float fin; uniform vec2 dim; varying vec4 k; varying float on,hm,ag; void main(){ if(on<.5) discard; float r=length(gl_PointCoord*2.-1.); if(r>1.) discard; float d=1.-smoothstep(.13/(1.+ag),.20/(1.+ag),r), glow=exp(-r*5.5)*(1.-r); vec3 c=mix(k.rgb,vec3(1.),.45)*d*(.9+1.2*ag)+k.rgb*glow*(.45+1.2*ag); c*=pow(mix(dim.x,dim.y,k.w),.6); if(hm>.5) c=vec3(1.,.80,.45)*(1.-smoothstep(.09,.13,r))*2.6+k.rgb*glow*1.6; gl_FragColor=vec4(c,1.); }` }));
+  mesh.frustumCulled = false; mesh.renderOrder = 4; return mesh;
+}
+
+// ---- words ----
+let A = 1; function text(s, x, y, size, color = INK, w = 600, al = "left", a = 1, track = 0) { g.globalAlpha = a * A; g.font = `${w} ${size}px Inter,"Segoe UI",sans-serif`; g.letterSpacing = track + "px"; g.textAlign = al; g.shadowColor = "rgba(0,4,14,.65)"; g.shadowBlur = size * .5 * S4; g.fillStyle = color; g.fillText(s, x, y); const m = g.measureText(s).width; g.shadowBlur = 0; g.globalAlpha = 1; g.letterSpacing = "0px"; return m; }
+const num = (s, xr, y, size) => { const w = measure("0", size, 700); for (const c of [...s].reverse()) { const cw = c === ":" ? w * .5 : w; text(c, xr - cw / 2, y, size, INK, 700, "center"); xr -= cw; } return xr; };
+const measure = (s, size, w) => { g.font = `${w} ${size}px Inter,"Segoe UI",sans-serif`; return g.measureText(s).width; };
+const scr = p => { const v = bend(p.x, p.y, p.z).project(cam); return [(v.x + 1) / 2 * W, (1 - v.y) / 2 * H]; };
+const UNIT = D.units === "km" ? "km" : "mi", miles = c => { const v = c.q[3] / (UNIT === "km" ? 1 : MI); return `${c.q[7] ? "about " : ""}${(c.q[7] ? Math.round(v / 100) * 100 : Math.round(v)).toLocaleString("en-US")} ${UNIT}`; }, hhmm = m => new Date(START + realMin(m) * 6e4).toISOString().slice(11, 16);
+function frame(k = 1) { const v = g.createRadialGradient(W / 2, H / 2, H * .55, W / 2, H / 2, H * 1.15); v.addColorStop(0, "rgba(0,2,8,0)"); v.addColorStop(1, `rgba(0,2,8,${.55 * k})`); g.fillStyle = v; g.fillRect(0, 0, W, H); const b = g.createLinearGradient(0, H, 0, H - 260); b.addColorStop(0, "rgba(0,3,10,.72)"); b.addColorStop(1, "rgba(0,3,10,0)"); g.fillStyle = b; g.fillRect(0, H - 260, W, 260); }
+function hud(m, done) {
+  const x = 84, by = H - 74; const w = measure("0", 76, 700) * 4.5; num(hhmm(m), x + w, by, 76); text(SEGS.length > 1 ? `UTC  ·  ${dayName(m)}` : "UTC", x + w + 14, by, 26, DIM, 600); text(`${D.call}  ·  ${D.ref || D.grid}`, x, by - 82, 26, GOLD, 600);
+  const nc = new Set(done.map(c => c.q[6])).size; const xl = num(String(done.length), W - x, by, 76); text("contacts", xl - 14, by, 26, DIM, 600, "right"); text(`${nc} ${nc === 1 ? "country" : "countries"}`, W - x, by - 82, 26, DIM, 600, "right");
+  bandRow(done, by);
+}
+function bandRow(done, by) {                // the bands so far, made smaller when there are many, so they stay between the clock and the count
+  const L = D.bands.map(b => [b, done.filter(c => c.q[2] === b).length]).filter(b => b[1]), room = W - 2 * 470; let z = 26, w, tot;
+  for (;;) { w = L.map(([b, n]) => z + measure(b, z, 700) + z * .4 + measure(String(n), z, 500) + z * 1.5); tot = w.reduce((a, b) => a + b, -z * 1.5); if (tot <= room || z <= 14) break; z--; }
+  let x = W / 2 - tot / 2; L.forEach(([b, n], i) => { g.globalAlpha = A; g.fillStyle = D.colors[b]; g.shadowColor = D.colors[b]; g.shadowBlur = 14 * S4; g.beginPath(); g.arc(x + z * .3, by - z * .35, z * .3, 0, 7); g.fill(); g.shadowBlur = 0; const a = text(b, x + z, by, z, INK, 700); text(String(n), x + z + a + z * .4, by, z, DIM, 500); x += w[i]; }); }
+function label(p, a, b, dx, dy, al = "left", size = 30) { const [x, y] = scr(p), X = x + dx, Y = y + dy, s = al === "left" ? 1 : -1; g.globalAlpha = A; g.strokeStyle = "rgba(255,255,255,.55)"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x + dx * .12, y + dy * .12); g.lineTo(X - 10 * s, Y - size * .3); g.stroke(); text(a, X, Y, size, INK, 700, al); if (b) text(b, X, Y + size * .95, size * .72, DIM, 500, al); }
+
+// ---- the camera: a place on the map it looks at, how far off, which way and how steeply down ----
+function aim(tx, tz, d, az, el, fov = 34, lift = 0) { const T = bend(tx, 0, tz); T.y += lift; az = rad(az); el = rad(el); cam.fov = fov; cam.aspect = W / H; cam.position.set(T.x - d * Math.cos(el) * Math.sin(az), T.y + d * Math.sin(el), T.z + d * Math.cos(el) * Math.cos(az)); cam.lookAt(T); cam.updateProjectionMatrix(); cam.updateMatrixWorld(); }
+const FPS = 30, $ = i => document.getElementById(i), seg = (t, a, b) => { const x = clamp((t - a) / (b - a)); return x * x * (3 - 2 * x); };
+const CONT_NAMES = { NA: "North America", SA: "South America", EU: "Europe", AF: "Africa", AS: "Asia", OC: "Oceania", AN: "Antarctica" }, contKnown = q => (D.conts || {})[q[6]] || (D.conts || {})[Object.keys(NICE).find(k => NICE[k] === q[6])] || "";
+const contOf = q => { if (contKnown(q)) return contKnown(q); const p = spotXZ(q[3], q[4]); let best = 1e9, k = ""; for (const c of Q) if (contKnown(c)) { const d = p.distanceTo(spotXZ(c[3], c[4])); if (d < best) { best = d; k = contKnown(c); } } return best < 15 ? k : ""; };         // a country the list has no continent for: its nearest neighbour's
+const dayName = m => new Date(START + realMin(m) * 6e4).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+// a wait of more than PAUSE minutes between two contacts is skipped
+const T = { end: 45 }, PLAN = {}, PAUSE = 5; let KEYS = [], CAM = [], minute = null, last = 0;
+// smooth curve through points, never overshooting
+function curve(K) { const n = K.length, d = [], m = []; for (let i = 0; i < n - 1; i++) d.push((K[i + 1][1] - K[i][1]) / (K[i + 1][0] - K[i][0])); for (let i = 0; i < n; i++) { if (i === 0 || i === n - 1) { m.push(0); continue; } const a = d[i - 1], b = d[i]; if (a * b <= 0) { m.push(0); continue; } const h0 = K[i][0] - K[i - 1][0], h1 = K[i + 1][0] - K[i][0], w1 = 2 * h1 + h0, w2 = h1 + 2 * h0; m.push((w1 + w2) / (w1 / a + w2 / b)); }
+  return t => { if (t <= K[0][0]) return K[0][1]; if (t >= K[n - 1][0]) return K[n - 1][1]; let i = 0; while (t > K[i + 1][0]) i++; const h = K[i + 1][0] - K[i][0], x = (t - K[i][0]) / h, x2 = x * x, x3 = x2 * x; return (2 * x3 - 3 * x2 + 1) * K[i][1] + (x3 - 2 * x2 + x) * h * m[i] + (3 * x2 - 2 * x3) * K[i + 1][1] + (x3 - x2) * h * m[i + 1]; }; }
+const sunUpAt = m => deg(Math.asin(sunAt(START + realMin(m) * 6e4).z));
+
+// ---- where the camera must stand to hold these points: the nearest place that does it ----
+const BOX = [.13, .9, .17, .78];
+function look(pts, az, el, dmin, dmax) {
+  const fits = d => { let tx = 0, tz = 0; for (const p of pts) { tx += p[0] / pts.length; tz += p[2] / pts.length; } const a = rad(az), e = rad(el), k = 2 * d * Math.tan(rad(17)); let ok = false;
+    for (let i = 0; i < 7; i++) { aim(tx, tz, d, az, el, 34, 0); let x0 = 9, x1 = -9, y0 = 9, y1 = -9, face = 1; for (const p of pts) { const w = bend(...p), v = w.clone().project(cam), x = (v.x + 1) / 2, y = (1 - v.y) / 2; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); if (p[3]) { const qx = p[0] - MID.x, qz = p[2] - MID.y, r = Math.hypot(qx, qz) || 1e-6, t = r / RB, up = new THREE.Vector3(qx / r * Math.sin(t), Math.cos(t), qz / r * Math.sin(t)); face = Math.min(face, up.dot(cam.position.clone().sub(w).normalize())); } }
+      ok = x0 >= BOX[0] && x1 <= BOX[1] && y0 >= BOX[2] && y1 <= BOX[3] && face > .12; if (ok) break;
+      const dx = ((x0 + x1) / 2 - (BOX[0] + BOX[1]) / 2) * k * W / H * .9, dy = ((y0 + y1) / 2 - (BOX[2] + BOX[3]) / 2) * k / Math.sin(e) * .9; tx += dx * Math.cos(a) - dy * Math.sin(a); tz += dx * Math.sin(a) + dy * Math.cos(a); }
+    return ok ? [tx, tz, d, az, el, 34, 0] : null; };
+  let best = fits(dmax); if (!best) return null; const near = fits(dmin); if (near) return near; let lo = dmin, hi = dmax; for (let i = 0; i < 11; i++) { const d = (lo + hi) / 2, v = fits(d); if (v) { best = v; hi = d; } else lo = d; } return best;
+}
+const dots = L => L.flatMap(c => [[c.p.x, .1, c.p.z, 1], ...(c.dx ? [[...arc(c, .5), 0]] : [])]), turn = a => ((a + 180) % 360 + 360) % 360 - 180;
+function bestLook(L, pref, spread, dmin = 60, dmax = 190) {
+  let top = null; const pts = [[0, .1, 0, 1], ...dots(L)]; for (let k = -spread; k <= spread; k += 8) for (const el of [40, 44, 48, 53, 58, 64]) { const v = look(pts, pref + k, el, dmin, dmax); if (!v) continue; const s = v[2] + 1.1 * Math.abs(el - 44) + .22 * Math.abs(k); if (!top || s < top.s) top = { v, s }; } return top && top.v;
+}
+const inGroups = gs => { const s = new Set(gs.flatMap(k => k.q)); return C.filter(c => s.has(c.q)); };
+const sideways = b => { const a = turn(b - 60), c = turn(b + 60); return Math.abs(a) <= Math.abs(c) ? a : c; };         // the path runs across the picture, with north as near the top as it can be
+
+// a few hundred points say where the camera must stand as well as thousands do
+const thin = L => L.length > 160 ? L.filter((c, i) => i % Math.ceil(L.length / 160) === 0 || i >= L.length - 8) : L;
+function planStory() {
+  const tidy = L => { const s = [...L].sort((a, b) => a.L - b.L); return thin(s.slice(0, Math.max(1, Math.ceil(s.length * .97)))); }, FIRST = C[0].q[0];
+  // the views: all the main DX directions in one if it can be done, else the biggest alone and one more for the next
+  let views = [], used = MAIN.slice();
+  const around = thin(C.filter(c => !c.dx).sort((a, b) => a.L - b.L).slice(0, Math.floor(C.filter(c => !c.dx).length * .85)));
+  if (!MAIN.length) views = [{ v: bestLook(thin([...C].sort((a, b) => a.L - b.L)), 0, 24, 62) || [0, -6, 90, 0, 48, 34, 0], gs: [] }];
+  else { while (used.length) { const go = more => bestLook([...tidy(inGroups(used)), ...more], used.length > 1 ? 0 : sideways(used[0].bearing), used.length > 1 ? 40 : 16, 108, used.length > 1 ? 165 : 190), v = go(around) || go([]); if (v) { views.push({ v, gs: used }); break; } used = used.slice(0, -1); }
+    if (!views.length) { used = [MAIN[0]]; const b = sideways(MAIN[0].bearing), q = spotXZ(MAIN[0].km * .45, MAIN[0].bearing); views.push({ v: [q.x, q.z, 175, b, 52, 34, 0], gs: used }); }
+    const rest = MAIN.filter(k => !used.includes(k) && k.n >= .25 * DXQ.length); if (rest.length) { const v = bestLook(tidy(inGroups([rest[0]])), sideways(rest[0].bearing), 16, 108); if (v) views.push({ v, gs: [rest[0]] }); }
+    const when = w => w.gs.reduce((a, k) => a + k.when * k.n, 0) / w.gs.reduce((a, k) => a + k.n, 0); views.sort((a, b) => when(a) - when(b)); views.forEach(w => w.when = when(w)); }
+  // the opening: the real sunrise when the log starts near it
+  let rise = null; if (!D.oneDay) for (let m = FIRST - 15; m <= Math.min(FIRST + 25, LAST); m += .25) if (sunUpAt(m - .25) < -.833 && sunUpAt(m) >= -.833) { rise = m; break; }
+  const O = rise === null ? 6 : 8.2, m0 = rise === null ? FIRST - 1.5 : Math.min(FIRST, rise - 19), mO = Math.ceil(4 * Math.min(LAST - .5, rise === null ? FIRST + Math.min((LAST - FIRST) * .05, 3) : Math.max(FIRST, rise + 6.5))) / 4;
+  // openings: four or more DX contacts on one band with one continent, close together. The two biggest get time of their own
+  const runs = [], open = {}; for (const c of C) { if (!c.dx) continue; const k = c.q[2] + "|" + contOf(c.q); if (open[k] && c.q[0] - open[k].b <= 20) { open[k].c.push(c); open[k].b = c.q[0]; } else { open[k] = { k, c: [c], a: c.q[0], b: c.q[0] }; runs.push(open[k]); } }
+  const lists = []; for (const u of runs.filter(u => u.c.length >= 4 && u.a > mO).sort((p, q) => q.c.length - p.c.length)) { if (lists.length < 2 && lists.every(v => u.a > v.b + 3 || u.b < v.a - 3) && !lists.some(v => v.k === u.k && lists.length > 0 && runs.some(w => w !== u && w.k !== u.k && w.c.length >= 4))) lists.push(u); }
+  lists.sort((a, b) => a.a - b.a); lists.forEach(u => { const first = !C.some(c => c.dx && c.q[2] + "|" + contOf(c.q) === u.k && c.q[0] < u.a); u.sec = Math.min(11, 2.2 + u.c.length * 1.02); u.title = `${u.c[0].q[2]} ${first && u.a > FIRST + 20 ? "opens to" : "to"} ${CONT_NAMES[contOf(u.c[0].q)] || "DX"}`; });
+  // one or two single contacts that fly slowly: the first DX, and the farthest
+  const free = C.filter(c => c.dx && c.q[0] > mO && !lists.some(u => c.q[0] >= u.a - 1 && c.q[0] <= u.b + 1)), solo = [], seen = c => views.some(w => { aim(...w.v); const [x, y] = scr(c.p); return x > W * .06 && x < W * .94 && y > H * .08 && y < H * .82; }); for (const c of [free.filter(c => !lists.length || c.q[0] < lists[0].a)[0], [...free].filter(seen).sort((a, b) => b.L - a.L)[0]]) if (c && !solo.includes(c) && solo.every(d => Math.abs(d.q[0] - c.q[0]) > (LAST - FIRST) * .04)) solo.push(c);
+  // time: a wait between contacts is skipped in half a second (a night in one), a list goes at the pace of its contacts, and the rest is shared by the
+  // contacts and the clock. The video is as long as that takes, at most a minute
+  const S = .25, n = Math.max(1, Math.ceil((LAST - mO) / S)), w = new Float64Array(n), mid = i => mO + (i + .5) * S, cell = m => clamp(Math.ceil((m - mO) / S - 1e-6) - 1, 0, n - 1), inList = m => lists.find(u => m >= u.a - .5 && m <= u.b + .5);
+  const kind = new Int16Array(n), after = C.map(c => c.q[0]).filter(m => m > mO), waits = [];          // 0: contacts, -1: a night cut out, k: the k-th wait
+  { let a = mO; for (const b of after) { if (b - a > PAUSE) waits.push([a + 1, b - 1]); a = b; } }
+  waits.forEach(([a, b], k) => { for (let i = cell(a); i <= cell(b); i++) kind[i] = k + 1; }); for (let i = 0; i < n; i++) if (SEGS.slice(1).some(g => mid(i) > g[0] - CUT_MIN && mid(i) <= g[0])) kind[i] = -1;
+  const size = new Map(); for (const k of kind) size.set(k, (size.get(k) || 0) + 1); const waitSec = Math.min(.5, 4 / Math.max(1, waits.length)), nights = SEGS.length - 1, nightSec = Math.min(1.1, 5 / Math.max(1, nights)), soloSec = 3.2;
+  const cnt = new Float64Array(n); let nc = 0, nt = 0; for (const m of after) if (!inList(m)) { cnt[cell(m)]++; nc++; } for (let i = 0; i < n; i++) if (!inList(mid(i)) && !kind[i]) nt++;
+  const rest = clamp(5 + .17 * nc, Math.min(7, 2 + nc), 22), quiet = i => kind[i] < 0 ? nightSec * nights / size.get(-1) : kind[i] ? waitSec / size.get(kind[i]) : 0;
+  for (let i = 0; i < n; i++) w[i] = quiet(i) + (inList(mid(i)) ? 0 : rest * ((kind[i] ? 0 : .35 / Math.max(1, nt)) + .65 * (nc ? cnt[i] / nc : 0)));
+  for (const u of lists) { const L = []; for (let i = cell(u.a - .5); i <= cell(u.b + .5); i++) L.push(i); const live = L.filter(i => !kind[i]).length || 1; for (const i of L) if (!kind[i]) w[i] += u.sec * .3 / live; for (const c of u.c) w[cell(c.q[0])] += u.sec * .7 / u.c.length; }
+  for (const c of solo) { const i = cell(c.q[0]); for (let k = 0; k < 4; k++) w[Math.max(0, i - k)] += soloSec / 4; }
+  // the camera gets time to arrive before the first DX that is shown
+  const feat = [solo[0] && solo[0].q[0], lists[0] && lists[0].a].filter(v => v != null).sort((a, b) => a - b)[0], sunAz = rise === null ? 0 : (q => deg(Math.atan2(q.x, q.y)) - 19)(sunAt(START + realMin(rise) * 6e4)), LEAD = rise !== null ? clamp(Math.abs(turn(sunAz - views[0].v[3])) / 7.2, 12, 17) : Math.min(12, 2.4 + .32 * C.filter(c => c.q[0] > mO && c.q[0] < feat).length);
+  const sum = (a, b) => { let v = 0; for (let i = a; i < b; i++) v += w[i]; return v; };
+  if (feat != null) { const k = cell(feat) + 1, a = sum(0, k); if (a < LEAD) { let c = 0; for (let i = 0; i < k; i++) c += cnt[i]; for (let i = 0; i < k; i++) w[i] += (LEAD - a) * (c ? cnt[i] / c : 1 / k); } }
+  T.end = Math.round(Math.min(60, O + sum(0, n) + 6.5)); const E = T.end - 6.5; { const k = feat != null ? cell(feat) + 1 : 0, a = sum(0, k), b = sum(k, n), f = b > 0 ? Math.max(.2, (E - O - a) / b) : 1; for (let i = k; i < n; i++) w[i] *= f; }
+  const K = [[0, m0], ...(rise === null ? [] : [[5, rise - .4]]), [O, mO]]; let t = O; for (let i = 0; i < n; i++) { t += Math.max(w[i], 1e-5); K.push([t, Math.min(LAST, mO + (i + 1) * S)]); } K[K.length - 1] = [E, LAST]; K.push([T.end, LAST + .01]);
+  // the clock changes speed softly
+  const N = Math.round(T.end * 60) + 1, raw = new Float64Array(N), soft = new Float64Array(N); let j = 0; for (let i = 0; i < N; i++) { const x = i / 60; while (j < K.length - 2 && K[j + 1][0] < x) j++; raw[i] = K[j][1] + (K[j + 1][1] - K[j][1]) * clamp((x - K[j][0]) / Math.max(1e-6, K[j + 1][0] - K[j][0])); }
+  const R = 27; for (let i = 0; i < N; i++) { const h = Math.min(R, i, N - 1 - i); let a = 0, b = 0; for (let k = -h; k <= h; k++) { const v = 1 + Math.cos(Math.PI * k / (h + 1)); a += v * raw[i + k]; b += v; } soft[i] = a / b; }
+  minute = x => { const f = clamp(x * 60, 0, N - 1), i = Math.min(N - 2, Math.floor(f)); return soft[i] + (soft[i + 1] - soft[i]) * (f - i); };
+  const videoTime = m => { let a = 0, b = T.end; for (let i = 0; i < 40; i++) { const c = (a + b) / 2; if (minute(c) < m) a = c; else b = c; } return b; };
+  for (const c of C) { c.at = videoTime(c.q[0]); c.dur = solo.includes(c) ? 4.2 : c.dx ? 1.8 : .9; }
+  // the camera: the opening, back to the first view by the time the DX comes, a slow turn if there is a second view, and a slow drift to the end
+  const v1 = views[0].v, tv = Math.max(8, Math.min(E - 3, clamp(feat != null ? videoTime(feat) + .6 : O + 10, O + 2.8, O + 17))), tk = rise !== null ? O - .4 : Math.max(.5, Math.min(O - .4, tv - 9)), near = C.filter(c => !c.dx).slice(0, 400);
+  let op, op0; if (rise !== null) { const s = sunAt(START + realMin(rise) * 6e4), az = v1[3] + turn(deg(Math.atan2(s.x, s.y)) - 19 - v1[3]), f = az * Math.PI / 180; op = [8 * Math.sin(f), -8 * Math.cos(f), 50.5, az, 16.5, 34, 5]; op0 = [7 * Math.sin(f), -7 * Math.cos(f), 48, az + 3, 14.5, 34, 5]; }
+  else { const az = v1[3] + (v1[3] > 0 ? -26 : 26), h = look([[0, .1, 0, 1], ...dots(tidy(near).slice(0, Math.ceil(near.length * .8)))], az, 32, 52, 150) || [0, -6, 70, az, 32, 34, 0]; op = h; op0 = [h[0], h[1], h[2] * .95, az + (v1[3] > 0 ? -4 : 4), 30, 34, 0]; }
+  const haz = v1[3] + (op[3] - v1[3]) * .5, half = near.length > 2 ? look([[0, .1, 0, 1], ...dots(tidy(near))], haz, Math.max(28, op[4] + (v1[4] - op[4]) * .58), Math.sqrt(op[2] * v1[2]), 190) : null;
+  KEYS = tk > 3 ? [[0, ...op0], [tk, ...op]] : [[0, ...op]]; if (half && half[2] < v1[2] * 1.02 && Math.abs(op[3] - v1[3]) > 30) KEYS.push([tk + (tv - tk) * .5, ...half]); KEYS.push([tv, ...v1]);
+  const drift = (v, k) => [v[0] * .97, v[1] * .97, v[2] * (1 + .06 * k), v[3] + (v[3] > 0 ? 4 : -4) * k, v[4] + 2 * k, 34, 0];
+  if (views[1]) { const v2 = views[1].v, a = v1[3], b2 = a + turn(v2[3] - a), tb = clamp(videoTime((views[0].when + views[1].when) / 2), tv + 6, E - 9); KEYS.push([tb - 4.5, ...drift(v1, .4)]); KEYS.push([tb + 4.5, v2[0], v2[1], v2[2], b2, v2[4], 34, 0]); KEYS.push([T.end, ...drift([v2[0], v2[1], v2[2], b2, v2[4]], .6)]); } else KEYS.push([T.end, ...drift(v1, 1)]);
+  CAM = [1, 2, 3, 4, 5, 6, 7].map(i => curve(KEYS.map(k => [k[0], k[i]])));
+  // which upper corner is the emptier one for the words, for each list and for the ending
+  const corner = t => { aim(...CAM.map(f => f(t))); let l = 0, r = 0; for (const c of C) { const n = c.dx ? 24 : 4; for (let i = 1; i <= n; i++) { const [x, y] = scr(new THREE.Vector3(...arc(c, i / n))); if (y < 590 && y > 0) { if (x < 600 && x > 0) l += c.dx ? 1 : .2; if (x > W - 640 && x < W) r += c.dx ? 1 : .2; } } } return [r < l * .7 ? 1 : 0, Math.min(l, r) > 2]; };
+  lists.forEach(u => { u.from = u.c[0].at; u.to = Math.min(E + .1, u.c[u.c.length - 1].at + 1.9); [u.right, u.busy] = corner((u.from + u.to) / 2); });
+  // the other DX: the farthest of them, never two at once, with none while a list is up
+  const more = []; for (const c of free.filter(c => !solo.includes(c)).sort((a, b) => b.L - a.L)) if (c.at < E - 1 && more.length < 8 && more.every(d => Math.abs(d.at - c.at) > .45) && !lists.some(u => c.at > u.from - 5.2 && c.at < u.to + .6) && !solo.some(d => Math.abs(d.at - c.at) < 2)) more.push(c); more.sort((a, b) => a.at - b.at);
+  Object.assign(PLAN, { O, E, m0, rise, views, lists, solo, more, moreRight: more.length ? corner(more[0].at)[0] : 0, moreBusy: more.length > 0 && corner(more[0].at)[1], endRight: corner(T.end)[0], endBusy: corner(T.end)[1], homeRight: v1[3] > 0 ? 1 : 0, tv });
+}
+
+function sunOnEdge(up) { const az = Math.atan2(U.sun.value.x, U.sun.value.y), o = cam.position.clone().sub(new THREE.Vector3(MID.x, -RB, MID.y)), h = new THREE.Vector3(Math.sin(az), 0, -Math.cos(az)); let lo = -1.4, hi = .3; for (let i = 0; i < 40; i++) { const e = (lo + hi) / 2, v = h.clone().multiplyScalar(Math.cos(e)).setY(Math.sin(e)), t = -o.dot(v), b = o.clone().addScaledVector(v, Math.max(t, 0)).length(); if (b < RB) lo = e; else hi = e; } const e = hi + rad(up); U.sunDir.value.copy(h.multiplyScalar(Math.cos(e)).setY(Math.sin(e))); }
+function draw(t) {
+  const m = minute(t), { rise, O, E } = PLAN; aim(...CAM.map(f => f(t))); U.m.value = t; U.fin.value = seg(t, E - .4, E + 1.8); U.sun.value.copy(sunAt(START + realMin(m) * 6e4));
+  if (rise !== null) { const up = (m - rise) * .32 - .7; U.sunAmt.value = (.5 + .5 * seg(t, 0, 5)) * (1 - seg(t, O + 4, O + 6.6)); U.sunUp.value = .25 + .75 * seg(up, -1.6, .9); if (U.sunAmt.value > 0) sunOnEdge(up); } else U.sunAmt.value = 0;
+  composer.render(); g.setTransform(S4, 0, 0, S4, 0, 0); g.globalAlpha = 1; g.fillStyle = "#000"; g.fillRect(0, 0, W, H); g.imageSmoothingQuality = "high"; g.drawImage(renderer.domElement, 0, 0, W, H); frame(rise === null ? 1 : seg(t, O + 4, O + 9)); if (t < .9) { g.globalAlpha = 1 - seg(t, 0, .9); g.fillStyle = "#000"; g.fillRect(0, 0, W, H); g.globalAlpha = 1; } words(t, m); A = 1; g.globalAlpha = 1; last = t;
+}
+function rows(L, t, x, y0, max, a, far) {      // a list that fills from the top; when it is full the oldest row moves out
+  const n = L.filter(c => t >= c.at - .05).length, push = Math.max(0, n - max), e = n ? seg(t, L[n - 1].at - .05, L[n - 1].at + .35) : 1, off = n > max ? push - 1 + e : 0;
+  L.slice(0, n).forEach((c, i) => { const k = i - off, s = seg(t, c.at - .05, c.at + .35); if (k < -.99) return; A = a * s * clamp(1 + 2.6 * k); if (A <= 0) return; const y = y0 + k * 38 + (1 - s) * 8; text(hhmm(c.q[0]), x, y, 24, DIM, 500); text(c.q[1], x + 88, y, 24, INK, 700); text(far ? `${c.q[6]}, ${miles(c)}` : c.q[6], x + 226, y, 24, DIM, 500); });
+}
+function shade(x, y, w, h, a) { const k = g.createRadialGradient(0, 0, .25, 0, 0, 1); [[0, 1], [.35, .8], [.7, .3], [1, 0]].forEach(([p, v]) => k.addColorStop(p, `rgba(1,4,12,${v})`)); g.save(); g.globalAlpha = Math.min(1, A * a * 1.2); g.translate(x + w * .42, y + h * .45); g.scale(w * .95, h * .95); g.fillStyle = k; g.fillRect(-1, -1, 2, 2); g.restore(); }
+function words(t, m) {
+  const x = 84, rx = W - 84 - 440, { O, E, rise, lists, solo, more } = PLAN, done = C.filter(c => t >= c.at - 1e-3), fin = seg(t, E + .5, E + 1.1), who = D.ref || D.grid;
+  A = seg(t, .5, 1.6) * (1 - seg(t, O - .2, O + .8)); if (A > 0) { const up = rise === null ? 0 : 54; text(D.call, x, H - 142 - up, 132, INK, 800, "left", 1, -2); text(`${who}  ·  ${D.dates}`, x + 4, H - 84 - up, 38, GOLD, 600); if (up) { A *= seg(t, 4.8, 5.7); text(`${/POTA/.test(D.ref) ? "Sunrise at the park" : "Sunrise"}, ${hhmm(Math.ceil(rise))} UTC`, x + 4, H - 84, 30, DIM, 500); } }
+  A = seg(t, O + .8, O + 1.8) * (1 - fin); if (A > 0) hud(m, done);
+  A = seg(t, O + 1.8, O + 3) * (1 - fin); if (A > 0) { const s = PLAN.homeRight ? 1 : -1; label(home, (D.ref || D.call).replace(/^(POTA|SOTA) /, ""), "", 46 * s, -34, s > 0 ? "left" : "right", 26); }
+  for (const c of solo) { A = seg(t, c.at - 2.6, c.at - 1.7) * (1 - seg(t, c.at + 2.2, c.at + 3)) * (1 - fin); if (A > 0) { const [px, py] = scr(c.p), left = px > W * .74; label(c.p, `${c.q[1]}, ${c.q[6]}`, `${D.bands.length > 1 ? c.q[2] + "  ·  " : ""}${miles(c)}`, left ? -30 : 30, py > 230 ? -128 : 90, left ? "right" : "left", 34); } }
+  for (const u of lists) { const a = seg(t, u.from - .9, u.from - .1) * (1 - seg(t, u.to, u.to + .7)); if (a <= 0) continue; const n = u.c.filter(c => t >= c.at - 1e-3).length, X = u.right ? rx : x; A = a; if (u.busy) shade(X - 30, 76, 500, 120 + 38 * Math.min(9, n) + 24, .72); text(u.title, X, 128, 46, INK, 700); if (n) { const mins = Math.round(u.c[n - 1].q[0] - u.c[0].q[0]); text(`${n} contact${n > 1 ? "s" : ""}${n > 1 && mins ? ` in ${mins} minute${mins > 1 ? "s" : ""}` : ""}`, X, 172, 28, GOLD, 600); } rows(u.c, t, X, 226, 9, a); }
+  if (more.length) { const on = Math.max(...more.map(c => seg(t, c.at - .3, c.at + .3) * (1 - seg(t, c.at + 4, c.at + 5)))) * (1 - fin) * Math.min(1, ...solo.map(c => 1 - seg(t, c.at - 3.4, c.at - 2.6) * (1 - seg(t, c.at + 3, c.at + 3.6)))); if (on > 0) { const L = more.filter(c => t < c.at + 5.2 || more.some(d => d.at > c.at && d.at - c.at < 5 && t < d.at + 5.2)), X = PLAN.moreRight ? rx - 60 : x; A = on; if (PLAN.moreBusy) shade(X - 30, 76, 560, 100 + 38 * Math.min(4, L.length) + 10, .72); text("More DX", X, 128, 46, INK, 700); rows(L, t, X, 178, 4, on, true); } }
+  A = seg(t, E + 1, E + 2); if (A > 0) { const own = C.filter(c => ["United States", "Canada"].includes(c.q[6])), st = new Set(own.map(c => c.q[8]).filter(Boolean)).size, known = own.filter(c => c.q[8]).length >= own.length * .9, p2p = C.filter(c => c.q[5]).length, far = C.reduce((p, q) => q.q[3] > p.q[3] ? q : p), L = [], farT = `Farthest: ${new Set(C.map(c => c.q[6])).size > 1 ? far.q[6] : far.q[1] + (far.q[8] ? `, ${far.q[8]}` : "")}`, total = String(C.length), unit = C.length === 1 ? "contact" : "contacts", X = PLAN.endRight ? Math.min(rx + 20, W - x - measure(farT, 30, 600), W - x - measure(total, 150, 800) - 14 - measure(unit, 44, 600)) : x;
+    if (known && st > 1) L.push([st, "states and provinces"]); const nations = new Set(C.map(c => c.q[6])).size; if (nations > 1) L.push([nations, "countries"]); if (p2p) L.push([p2p, "park to park"]);
+    shade(X - 40, 60, 540, 300 + L.length * 52, PLAN.endBusy ? .72 : .5); text(total, X - 4, 206, 150, INK, 800, "left", 1, -3); text(unit, X + measure(total, 150, 800) + 14, 206, 44, DIM, 600); L.forEach(([n, l], i) => { const y = 280 + i * 52; text(String(n), X + 54, y, 38, INK, 700, "right"); text(l, X + 72, y, 30, DIM, 500); }); text(farT, X, 294 + L.length * 52, 30, GOLD, 600); text(miles(far), X, 332 + L.length * 52, 28, DIM, 500); text(`${D.call}  ·  ${who}  ·  ${D.dates}`, x, H - 76, 28, INK, 600); text("farfieldlab.streamlit.app", W - x, H - 76, 28, DIM, 600, "right"); }
+}
+
+[U.day.value, U.lit.value, U.bor.value, U.hgt.value] = await Promise.all([tex("day8k", 1), tex("lights8kg"), tex("borders8k"), heightTex("height4k")]);
+const hAt = v => { const r = Math.hypot(v.x, v.z), c = r / RE, sb = r ? v.x / r : 0, cb = r ? -v.z / r : 1, sl = clamp(Math.sin(LA0) * Math.cos(c) + Math.cos(LA0) * Math.sin(c) * cb, -1, 1), lo = LO0 + Math.atan2(sb * Math.sin(c) * Math.cos(LA0), Math.cos(c) - Math.sin(LA0) * sl), i = U.hgt.value.image, x = Math.floor(((lo / 2 / Math.PI + .5) % 1 + 1) % 1 * i.width), y = Math.floor((Math.asin(sl) / Math.PI + .5) * (i.height - 1)); return THREE.DataUtils.fromHalfFloat(i.data[(y * i.width + x) * 2]) * EX; };
+home.y = hAt(home); const TINT = { "15m": "#a9c8ff", "20m": "#d58cf0" };          // on the dark map the app's gray and dull purple need a little more light
+C = Q.map(q => { const p = spotXZ(q[3], q[4]); p.y = hAt(p); return { q, p, L: Math.hypot(p.x, p.z), dx: q[3] >= DX_KM, col: new THREE.Color(TINT[q[2]] || D.colors[q[2]]) }; }); for (const b in TINT) if (b in D.colors) D.colors[b] = TINT[b];
+planStory(); U.dim.value.set(Math.min(1, Math.pow(200 / C.length, .85)), Math.min(1, Math.pow(16 / Math.max(1, DXQ.length), .75)));
+scene.add(sky(), land(), ribbons(), points());
+// The picture is drawn at R4 times 1080p and brought down to the video's size: twice as large looks smoother, but takes four times the work
+let R4 = 1, BEST = 2, PLAY = 2; const gl = renderer.getContext(), sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)), bloom = new UnrealBloomPass(new THREE.Vector2(W, H), .34, .7, .95);
+function size(s) { S4 = s; out.width = W * s; out.height = H * s; }
+function detail(k) { if (k === R4) return; R4 = k; U.px.value = k; renderer.setSize(W * k, H * k, false); composer.setSize(W * k, H * k); bloom.radius = k >= 2 ? .7 : .45; }
+renderer.setPixelRatio(1); renderer.setSize(W, H, false); U.res.value.set(W, H); composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 })); composer.addPass(new RenderPass(scene, cam)); composer.addPass(bloom); composer.addPass(new OutputPass());
+size(1); await Promise.all([500, 600, 700, 800].map(w => document.fonts.load(`${w} 40px Inter`))).catch(() => {}); const status = $("status"), controls = ["play", "seek", "quality", "save"];
+// how fast this computer draws: timed small first, and larger only when that went well, so a slow one is never asked for more than it can do
+const ms = {}, trial = (k, n) => { detail(k); draw(3); sync(); const L = []; for (let i = 1; i <= n; i++) { const a = performance.now(); draw(T.end * i / (n + 1)); sync(); L.push(performance.now() - a); } return ms[k] = L.sort((a, b) => a - b)[n >> 1]; };
+const slow = trial(.5, 1) > 600; if (slow) { no3d("Too slow for 3D on this computer"); throw new Error("too slow"); }
+trial(.5, 5); if (ms[.5] < 120) trial(1, 5); else ms[1] = ms[.5] * 4; if (ms[1] < 45) trial(2, 3); else ms[2] = ms[1] * 4;
+BEST = ms[2] < 130 ? 2 : 1; PLAY = ms[2] < 24 ? 2 : ms[1] < 40 ? 1 : .5; if (BEST < 2) $("quality").options[1].remove();
+const saveMin = () => T.end * FPS * (ms[BEST] + 8) / 6e4, about = () => { const m = saveMin(); return m < 2 ? "" : ` · saving ≈ ${Math.round(m)} min here${m > 4 ? " (Flat is quicker)" : ""}`; };
+let busy = false, cancel = false, raf = 0;
+function show(t) { t = clamp(t, 0, T.end - .001); draw(t); $("seek").value = t / T.end * 1000; if (!busy) status.textContent = `${Math.floor(t)} of ${T.end} s${raf ? "" : about()}`; }
+const stop = () => { cancelAnimationFrame(raf); raf = 0; $("play").textContent = "Play"; };
+$("play").onclick = () => { if (raf) { stop(); return show(last); } detail(PLAY); const t0 = performance.now() - (last > T.end - .2 ? 0 : last) * 1000; $("play").textContent = "Stop"; const f = n => { const t = (n - t0) / 1000; if (t >= T.end) { stop(); return show(T.end); } show(Math.max(0, t)); raf = requestAnimationFrame(f); }; raf = requestAnimationFrame(f); };
+$("seek").oninput = e => { stop(); show(e.target.value / 1000 * T.end); }; $("quality").onchange = e => { stop(); size(+e.target.value); show(last); };
+async function makeVideo() {
+  if (!window.VideoEncoder) throw new Error("this browser cannot make videos; use Chrome or Edge");
+  let config = null; for (const codec of S4 > 1 ? ["avc1.640033", "avc1.640034"] : ["avc1.640028", "avc1.640033", "avc1.4d0028", "avc1.42e028"]) { const c = { codec, width: W * S4, height: H * S4, bitrate: S4 > 1 ? 45e6 : 16e6, framerate: FPS, avc: { format: "avc" } }; if ((await VideoEncoder.isConfigSupported(c)).supported) { config = c; break; } }
+  if (!config) throw new Error("no H.264 encoder here"); let desc = null, failed = null; const chunks = [];
+  const enc = new VideoEncoder({ output: (ch, meta) => { const data = new Uint8Array(ch.byteLength); ch.copyTo(data); chunks.push({ data, key: ch.type === "key", pts: ch.timestamp }); const d = meta && meta.decoderConfig && meta.decoderConfig.description; if (d) desc = (ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : new Uint8Array(d)).slice(); }, error: e => { failed = e; } });
+  enc.configure(config); const N = T.end * FPS;
+  for (let n = 0; n < N && !failed && !cancel; n++) { draw(n / FPS); const vf = new VideoFrame(out, { timestamp: Math.round(n * 1e6 / FPS), duration: Math.round(1e6 / FPS) }); enc.encode(vf, { keyFrame: n % 60 === 0 }); vf.close();
+    if (n % 10 === 0 || enc.encodeQueueSize > 4) { status.textContent = `Making the video… ${Math.round(100 * n / N)}%`; await new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); }); while (enc.encodeQueueSize > 4) await new Promise(r => setTimeout(r, 4)); } }
+  if (cancel) { enc.close(); return null; } await enc.flush(); enc.close(); if (failed || !desc) throw failed || new Error("no picture from the encoder"); return new Blob(mp4(chunks, desc, W * S4, H * S4, FPS), { type: "video/mp4" });
+}
+
+function mp4(chunks, avcC, w, h, fps) {
+  const TS = fps * 1000, D1 = 1000, n = chunks.length;
+  const u32 = v => [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255], u16 = v => [(v >>> 8) & 255, v & 255];
+  const str = t => [...t].map(c => c.charCodeAt(0));
+  const box = (type, ...parts) => { const body = parts.flat(Infinity); return [...u32(body.length + 8), ...str(type), ...body]; };
+  const full = (type, version, flags, ...parts) => box(type, version, (flags >>> 16) & 255, (flags >>> 8) & 255, flags & 255, ...parts);
+  const matrix = [0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000].flatMap(u32);
+  const dur = n * D1, ms = Math.round(n * 1000 / fps);
+  const pts = chunks.map(c => Math.round(c.pts * TS / 1e6)), offsets = pts.map((p, i) => p - i * D1), reordered = offsets.some(o => o !== 0);
+  const keys = chunks.map((c, i) => c.key ? i + 1 : 0).filter(Boolean);
+  const stbl = mdatAt => box("stbl",
+    full("stsd", 0, 0, u32(1), box("avc1", [0, 0, 0, 0, 0, 0], u16(1), u16(0), u16(0), u32(0), u32(0), u32(0), u16(w), u16(h),
+                                   u32(0x00480000), u32(0x00480000), u32(0), u16(1), new Array(32).fill(0), u16(0x18), u16(0xffff), box("avcC", [...avcC]))),
+    full("stts", 0, 0, u32(1), u32(n), u32(D1)),
+    reordered ? full("ctts", 1, 0, u32(n), offsets.map(o => [...u32(1), ...u32(o >>> 0)])) : [],
+    full("stss", 0, 0, u32(keys.length), keys.map(u32)),
+    full("stsc", 0, 0, u32(1), u32(1), u32(n), u32(1)),
+    full("stsz", 0, 0, u32(0), u32(n), chunks.map(c => u32(c.data.length))),
+    full("stco", 0, 0, u32(1), u32(mdatAt)));
+  const moov = mdatAt => box("moov",
+    full("mvhd", 0, 0, u32(0), u32(0), u32(1000), u32(ms), u32(0x00010000), u16(0x0100), u16(0), u32(0), u32(0), matrix, new Array(24).fill(0), u32(2)),
+    box("trak",
+      full("tkhd", 0, 3, u32(0), u32(0), u32(1), u32(0), u32(ms), u32(0), u32(0), u16(0), u16(0), u16(0), u16(0), matrix, u32(w << 16), u32(h << 16)),
+      box("mdia",
+        full("mdhd", 0, 0, u32(0), u32(0), u32(TS), u32(dur), u16(0x55c4), u16(0)),
+        full("hdlr", 0, 0, u32(0), str("vide"), u32(0), u32(0), u32(0), str("FarField Lab video"), 0),
+        box("minf", full("vmhd", 0, 1, u16(0), u16(0), u16(0), u16(0)), box("dinf", full("dref", 0, 0, u32(1), full("url ", 0, 1))), stbl(mdatAt)))));
+  const ftyp = box("ftyp", str("isom"), u32(512), str("isom"), str("iso2"), str("avc1"), str("mp41"));
+  const size = chunks.reduce((a, c) => a + c.data.length, 0);
+  const head = ftyp.length + moov(0).length;           // the moov is the same size whatever the offset, so the samples' place is known first
+  return [new Uint8Array([...ftyp, ...moov(head + 8), ...u32(size + 8), ...str("mdat")]), ...chunks.map(c => c.data)];
+}
+$("save").onclick = async () => {
+  if (busy) { cancel = true; return; }          // the same button stops it
+  stop(); busy = true; cancel = false; detail(BEST); controls.slice(0, 3).forEach(i => $(i).disabled = true); $("save").textContent = "Cancel"; const at = last; let msg = "Saved in your downloads";
+  try { const b = await makeVideo(); if (b) { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = `${D.file}-${D.start.slice(0, 10)}-3D${S4 > 1 ? "-4K" : ""}.mp4`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4); } else msg = "Stopped"; } catch (e) { msg = "Could not save: " + e.message; }
+  busy = false; controls.forEach(i => $(i).disabled = false); $("save").textContent = "Save video"; detail(PLAY); show(at); status.textContent = msg; };
+renderer.domElement.addEventListener("webglcontextlost", () => { stop(); cancel = true; status.textContent = "The graphics card ran out of room → load the page again, or choose Flat"; });
+detail(PLAY); show(3); last = T.end; $("seek").value = 0; status.textContent = `${T.end} s${about()}`; controls.forEach(i => $(i).disabled = false); window.ready3d = true; fitFrame();
+window.film3d = { C, T, PLAN, KEYS, U, cam, draw, show, minute, makeVideo, detail, size, speed: () => ({ BEST, PLAY, ms: [.5, 1, 2].map(k => Math.round(ms[k])), saveMin: +saveMin().toFixed(1) }) };          // for the checks
+</script></body></html>

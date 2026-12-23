@@ -1,5 +1,6 @@
 [server]
 maxUploadSize = 5   # MB; the Log analysis is the only upload, and a log of a few days is far smaller
+enableStaticServing = true   # the folder static/: the world map pictures of the 3D video (share_video_3d.py)
 
 [theme.light]
 primaryColor = "#1E5BFF"

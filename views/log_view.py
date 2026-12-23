@@ -28,6 +28,7 @@ import log_story as lstory
 import log_space_html as lsh
 import share_card as sc
 import share_video as sv
+import share_video_3d as sv3
 import space_weather as sw
 from compare_stats import locate as skimmer_location
 from data_sources import (edition_saturday, load_3830, load_3830_call, load_3830_list, place_3830, rbn_field_spots, scores_3830_url, _settled, download_rbn_day, load_contact_places, load_nearby, load_nearby_band, load_pota_park, near_us, rbn_band_cq, rbn_from_collector, load_rbn_listening, load_reference_places, load_sota_roll,
@@ -2002,21 +2003,26 @@ def _video_section(log, spots, skimmers, home, call, grid, digest, units):
         choice = (st.segmented_control("Play", options, default=options[0], key=key, format_func=name) if len(labels) <= 3      # a long log of many outings: a list
                   else st.selectbox("Play", options, key=key, format_func=name)) or options[0]
         pick, one = (None if choice in ("all", "one") else choice), choice == "one"
-    key = ("share_video", call, round(home[0], 3), round(home[1], 3), grid, units, len(spots), len(places), pick, one)
+    look = st.segmented_control("Look", ["flat", "3d"], default="flat", key=f"log_video_look_{digest[:10]}",
+                                format_func={"flat": "Flat", "3d": "3D (new)"}.get) or "flat"
+    key = ("share_video", look, call, round(home[0], 3), round(home[1], 3), grid, units, len(spots), len(places), pick, one)
 
     def make():
-        data = sv.video_data(log, spots, places, skimmers, home, call, units, grid, stretch=pick, one_day=one)
-        return None if data is None else (sv.video_page(data), bool(data["spots"]))
+        data = sv.video_data(log, None if look == "3d" else spots, places, skimmers, home, call, units, grid, stretch=pick, one_day=one)
+        return None if data is None else ((sv3 if look == "3d" else sv).video_page(data), bool(data["spots"]))
     made = _kept(digest, key, make)
     if made is None:
         st.caption("None of the stations in this log could be placed on a map, so there is no video.")
         return places
     page, has_rbn = made
     st.iframe(page, height="content")          # the page sizes itself to fit the browser window (share_video.fitFrame); how to use it is under it
-    st.caption("Contacts or RBN → **Play** or **Save video** (keep the window in front while it records) · made in your browser"
-               + ("" if has_rbn else " · no CW spots → no RBN video")
-               + (f" · {sv.one_day_note(log)}: each contact at its time of day (UTC) · night side = equinox (20 Mar)" if one
-                  else f" · {len(labels)} stretches → the clock jumps over the hours between" if len(labels) > 1 and pick is None else ""))
+    parts = (f" · {sv.one_day_note(log)}: each contact at its time of day (UTC) · night side = equinox (20 Mar)" if one
+             else f" · {len(labels)} stretches → the clock jumps over the hours between" if len(labels) > 1 and pick is None else "")
+    if look == "3d":
+        st.caption("Contacts only · wide 16:9 · waits over 5 min skipped · real day and night · line height is for looks, not the signal's path" + parts)
+    else:
+        st.caption("Contacts or RBN → **Play** or **Save video** (keep the window in front while it records) · made in your browser"
+                   + ("" if has_rbn else " · no CW spots → no RBN video") + parts)
     return places
 
 
