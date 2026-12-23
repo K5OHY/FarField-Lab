@@ -1,4 +1,4 @@
-"""Checks of the 3D look of the contacts video (share_video_3d.py): what the page is given, and that everything it needs is in the app. No network."""
+"""Checks of the 3D look of the share videos (share_video_3d.py): what the page is given, and that everything it needs is in the app. No network."""
 import json
 import os
 import re
@@ -34,7 +34,7 @@ class Page3D(unittest.TestCase):
 
     def test_every_field_the_page_reads_is_sent(self):
         used = set(re.findall(r"\bD\.([A-Za-z]+)", sv3.page_source()))
-        self.assertEqual(used - set(data_of(sv3.video_page(self.data()))), set())
+        self.assertEqual(used - set(data_of(sv3.video_page(self.data()))), {"kind", "hits"})             # these two only come with My spots
 
     def test_the_bar_offers_wide_first_and_tall(self):
         page = sv3.page_source()
@@ -68,6 +68,39 @@ class Page3D(unittest.TestCase):
             self.assertRegex(f.read(), r"(?m)^enableStaticServing = true")
 
 
+class WhoHeardYou(unittest.TestCase):
+    """My spots in 3D: the stations that heard you, in place of contacts."""
+
+    def page(self, kind="RBN", **kw):
+        sp = spots_of(("W1SKM", "20m", 10, "14:00", "CW"), ("W1SKM", "20m", 17, "14:20", "CW"), ("DL1SKM", "15m", 12, "14:05", "CW"), ("XX1UNKNOWN", "20m", 9, "14:07", "CW"))
+        return data_of(sv3.video_page(sv.spots_video_data(sp, SKIMMERS, HOME, "K5OHY", kind, **kw)))
+
+    def test_a_row_is_a_station_on_a_band_with_its_best_signal(self):
+        d = self.page()
+        self.assertEqual([(q[1], q[2]) for q in d["qsos"]], [("W1SKM", "20m"), ("DL1SKM", "15m")])        # the two W1SKM spots are one line
+        w1 = d["qsos"][0]
+        self.assertEqual((w1[0], w1[9], w1[10]), (0, 17, 20))                                            # first heard, best dB, last heard
+        flat = sv.spots_video_data(spots_of(("W1SKM", "20m", 10, "14:00", "CW")), SKIMMERS, HOME, "K5OHY")
+        self.assertEqual(w1[11], flat["km"]["W1SKM"])                                                    # the same distance as the flat video
+
+    def test_every_spot_is_counted(self):
+        d = self.page()
+        self.assertEqual({b: len(h) for b, h in d["hits"].items()}, {"20m": 2, "15m": 1})                 # the one that cannot be placed is out, as in the flat video
+
+    def test_every_field_the_page_reads_is_sent(self):
+        used = set(re.findall(r"\bD\.([A-Za-z]+)", sv3.page_source()))
+        self.assertEqual(used - set(self.page()), {"oneDay"})                                             # a log of many days only
+
+    def test_every_receiver_counts_as_in_the_flat_video(self):
+        self.assertIn("const base = c => c.toUpperCase();", sv._PAGE)                                     # W1AW-1 and W1AW-2 are two
+        self.assertIn("new Set(L.map(c => c.q[1].toUpperCase())).size", sv3.page_source())
+
+    def test_rbn_and_wspr_say_so_and_a_log_does_not(self):
+        self.assertEqual([self.page(k)["kind"] for k in ("RBN", "WSPR")], ["RBN", "WSPR"])
+        self.assertNotIn("kind", data_of(sv3.video_page(Page3D().data())))
+        self.assertIn('D.kind === "WSPR" ? "receiver" : HEARD ? "skimmer" : "contact"', sv3.page_source())
+
+
 class PageOnDisk(unittest.TestCase):
     def test_an_update_of_the_page_alone_is_used_at_once(self):
         with mock.patch("builtins.open", mock.mock_open(read_data="new __DATA__")):
@@ -96,6 +129,28 @@ class LookChoice(unittest.TestCase):
         self.assertIn("film3d", page)
         self.assertNotIn("DL1SKM", page)
         self.assertIn("Contacts only", note)
+
+
+class LookChoiceMySpots(unittest.TestCase):
+    """The Video choice on My spots: flat unless 3D is chosen."""
+
+    def shown(self, look):
+        from views import spots_view as v
+        with mock.patch.object(v, "st") as st:
+            st.segmented_control.side_effect = lambda label, options, default=None, **k: look or default
+            v._video_view(spots_of(("W1SKM", "20m", 10, "14:00", "CW"), ("DL1SKM", "15m", 12, "14:05", "CW")), SKIMMERS, HOME, "K5OHY", "RBN", "mi")
+            return st.iframe.call_args[0][0], st.caption.call_args[0][0]
+
+    def test_flat_is_the_default(self):
+        page, note = self.shown(None)
+        self.assertNotIn("film3d", page)
+        self.assertNotIn("wide or tall", note)
+
+    def test_3d_gives_the_3d_page(self):
+        page, note = self.shown("3d")
+        self.assertIn("film3d", page)
+        self.assertIn("wide or tall", note)
+        self.assertIn("Save video", note)
 
 
 if __name__ == "__main__":

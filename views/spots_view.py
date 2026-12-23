@@ -5,6 +5,7 @@ import streamlit as st
 import cw_speed
 import session_report as sr
 import share_video as sv
+import share_video_3d as sv3
 from charts import _scorecard_display, bearing_chart
 from compare_stats import locate as skimmer_location, placed_by_base
 from data_sources import place_old_skimmers, skimmer_data
@@ -193,7 +194,8 @@ def _replay_html(spots, locs, home, label, callsign, tiles, scale, noun):
 
 
 def _video_view(spots, locs, home, callsign, kind, units):
-    """The Video choice above the map: the spots played back as a short video to post (share_video.py), in place of the map."""
+    """The Video choice above the map: the spots played back as a short video to post (share_video.py, or share_video_3d.py for the 3D look), in place of
+    the map."""
     times = spots.loc[spots["snr"].notna(), "time"]
     labels = sv.outing_labels(times)
     outing = None
@@ -205,16 +207,19 @@ def _video_view(spots, locs, home, callsign, kind, units):
                               format_func=lambda k: (f"All {len(labels)} outings · {sv._span_text({first.date(), last.date()})} · gaps cut" if k == "all"
                                                      else labels[k] + (" · busiest" if k == busiest else "")),
                               help="An outing ends where nobody heard you for more than 4 h.")
+    look = st.segmented_control("Look", ["flat", "3d"], default="flat", key="spots_video_look", format_func={"flat": "Flat", "3d": "3D (new)"}.get) or "flat"
     data = sv.spots_video_data(spots, locs, home, callsign, kind, units, outing=outing)
     if data is None:
         st.info("No spots that can be placed on the map → no video.")
         return
-    st.iframe(sv.video_page(data), height="content")
+    st.iframe((sv3 if look == "3d" else sv).video_page(data), height="content")
     day = pd.Timestamp(data["start"]).strftime("%d %b")
     if data.get("outings", 1) > 1:
-        what = f"{data['dates']} · {data['outings']} outings, the hours between cut · a longer Length (45–60 s) gives each more time"
+        what = f"{data['dates']} · {data['outings']} outings, the hours between cut" + ("" if look == "3d" else " · a longer Length (45–60 s) gives each more time")
     else:
         what = f"{day} · {data['first']}–{data['last']} UTC" + (" · pick another outing above" if len(labels) > 1 else "")
+    if look == "3d":
+        what += " · wide or tall · waits over 5 min skipped · line bright while they hear you, dim after · rings and line height = for looks"
     st.caption(f":material/movie: {what} · Save video → MP4 made on your computer, nothing uploaded")
 
 

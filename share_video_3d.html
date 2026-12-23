@@ -55,7 +55,13 @@ const INK = "#f6f8fd", DIM = "#b4bfd6", GOLD = "#ffd27a", clamp = (v, a = 0, b =
 const START = Date.parse(D.start), DX_KM = 4000;
 const [LA0, LO0] = D.home.map(v => v * Math.PI / 180);
 function place(lat, lon) { const la = rad(lat), dl = rad(lon) - LO0, c = Math.acos(clamp(Math.sin(LA0) * Math.sin(la) + Math.cos(LA0) * Math.cos(la) * Math.cos(dl), -1, 1)); return [c * 6371, (Math.atan2(Math.sin(dl) * Math.cos(la), Math.cos(LA0) * Math.sin(la) - Math.sin(LA0) * Math.cos(la) * Math.cos(dl)) * 180 / Math.PI + 360) % 360]; }
-const Q = D.qsos.map(([m, c, b, lat, lon, p2p, ctry, src, st]) => [m, c, b, ...place(lat, lon), p2p, NICE[ctry] || ctry, src.startsWith("center") ? 1 : 0, st]), LAST = Q[Q.length - 1][0];
+// HEARD: the video of My spots, who heard you. A row is then a time a skimmer (or WSPR receiver) began to hear you on a band, with three things more: its
+// best signal in dB, the minute it last heard you, and its distance in km as the app has it. D.hits has the minute of every spot, by band
+const HEARD = !!D.kind, NOUN = D.kind === "WSPR" ? "receiver" : HEARD ? "skimmer" : "contact", nounOf = n => n === 1 ? NOUN : NOUN + "s", baseOf = c => c.split("-")[0];
+const Q = D.qsos.map(([m, c, b, lat, lon, p2p, ctry, src, st, db, to, km]) => [m, c, b, ...place(lat, lon), p2p, NICE[ctry] || ctry, src.startsWith("center") ? 1 : 0, st, db, to, km]);
+const upTo = (L, m) => { let a = 0, b = L.length; while (a < b) { const c = (a + b) >> 1; if (L[c] <= m) a = c + 1; else b = c; } return a; };          // how many of a sorted list have come by minute m
+const HITS = HEARD ? D.bands.flatMap(b => D.hits[b] || []).sort((a, b) => a - b) : Q.map(q => q[0]), LAST = HEARD ? Math.max(HITS[HITS.length - 1], Q[Q.length - 1][0]) + .01 : Q[Q.length - 1][0];
+const spotsNow = m => upTo(HITS, m + .02), countOf = L => HEARD ? new Set(L.map(c => c.q[1].toUpperCase())).size : L.length, commas = n => n.toLocaleString("en-US");          // countOf: every receiver counts, W1AW-1 and W1AW-2 are two, as on the app's pages
 // real minutes after the start: a pause cut out of the video runs by quickly instead of jumping
 const SEGS = D.segs, realMin = m => { let k = 0; while (k + 1 < SEGS.length && SEGS[k + 1][0] <= m) k++; const v = m - SEGS[k][0] + SEGS[k][1]; if (k + 1 < SEGS.length) { const g = SEGS[k + 1][0] - CUT_MIN; if (m > g) return SEGS[k][1] + g - SEGS[k][0] + (SEGS[k + 1][1] - SEGS[k][1] - g + SEGS[k][0]) * (m - g) / CUT_MIN; } return v; };
 // ---- the real sun at a moment, as east / north / up at home ----
@@ -88,7 +94,7 @@ const DXQ = Q.filter(q => q[3] >= DX_KM), GROUPS = (() => {
 })(), MAIN = GROUPS;
 const FAR = MAIN.reduce((v, k) => v.add(spotXZ(k.km, k.bearing).multiplyScalar(k.n / MAIN.reduce((a, j) => a + j.n, 0))), new THREE.Vector3()), MID = new THREE.Vector2(FAR.x * .45, FAR.z * .45);          // the curve's top is over the North Atlantic side of the path
 const bend = (x, y, z) => { const qx = x - MID.x, qz = z - MID.y, r = Math.hypot(qx, qz) || 1e-6, a = r / RB, s = Math.sin(a), c = Math.cos(a), R = RB + y; return new THREE.Vector3(MID.x + qx / r * R * s, R * c - RB, MID.y + qz / r * R * s); };
-const U = { sun: { value: new THREE.Vector3() }, ctr: { value: new THREE.Vector2(MID.x * .32, MID.y * .32) }, res: { value: new THREE.Vector2(1920, 1080) }, m: { value: 0 }, dim: { value: new THREE.Vector2(1, 1) }, px: { value: 1 }, fin: { value: 0 }, sunDir: { value: new THREE.Vector3(0, 0, 1) }, sunAmt: { value: 0 }, sunUp: { value: 1 }, city: { value: 1 }, tall: { value: 0 },
+const U = { sun: { value: new THREE.Vector3() }, ctr: { value: new THREE.Vector2(MID.x * .32, MID.y * .32) }, res: { value: new THREE.Vector2(1920, 1080) }, m: { value: 0 }, dim: { value: new THREE.Vector2(1, 1) }, px: { value: 1 }, fin: { value: 0 }, sunDir: { value: new THREE.Vector3(0, 0, 1) }, sunAmt: { value: 0 }, sunUp: { value: 1 }, city: { value: 1 }, tall: { value: 0 }, heard: { value: +HEARD }, rush: { value: 1 }, wave: { value: new THREE.Vector4(-1, -1, -1, -1) },
   day: { value: null }, lit: { value: null }, bor: { value: null }, hgt: { value: null } };
 const COMMON = `
   uniform vec3 sun; uniform float tall; const float RE=${F(RE)}, RB=${F(RB)}; const vec2 MID=vec2(${F(MID.x)},${F(MID.y)});
@@ -115,7 +121,7 @@ function land() {
   const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
   const m = new THREE.ShaderMaterial({ uniforms: U, side: THREE.DoubleSide,
     vertexShader: `${COMMON}${HEIGHT} uniform vec2 ctr; varying vec2 fp; varying vec3 w; void main(){ vec2 p=position.xz+ctr; float d=distance(cameraPosition,bend(vec3(p.x,0.,p.y))); vec3 b=bend(vec3(p.x,hl(p,clamp(log2(d/22.),0.,4.)),p.y)); fp=p; w=b; gl_Position=projectionMatrix*viewMatrix*vec4(b,1.); }`,
-    fragmentShader: `${COMMON}${HEIGHT} varying vec2 fp; varying vec3 w; uniform sampler2D day,lit,bor; uniform float city;
+    fragmentShader: `${COMMON}${HEIGHT} varying vec2 fp; varying vec3 w; uniform sampler2D day,lit,bor; uniform float city,heard; uniform vec4 wave;
       float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
       void main(){ vec2 p=fp; near(p); vec2 gx=dFdx(u0),gy=dFdy(u0); gx.x-=floor(gx.x+.5); gy.x-=floor(gy.x+.5); float dist=distance(cameraPosition,w), lod=clamp(log2(dist/30.),0.,4.);
         vec3 alb=textureGrad(day,u0,gx,gy).rgb; vec2 li=vec2(textureGrad(lit,u0,gx,gy).r,textureGrad(bor,u0,gx,gy).r); float wat=smoothstep(.35,.65,textureLod(hgt,u0,max(0.,lod-.8)).g);
@@ -123,7 +129,7 @@ function land() {
         vec3 L=sunLocal(p), Vw=normalize(cameraPosition-w), up3=upAt(p); vec2 qd=normalize(p-MID+1e-5); float a=length(p-MID)/RB; vec3 rd=vec3(qd.x*cos(a),-sin(a),qd.y*cos(a)), td=vec3(-qd.y,0.,qd.x); float vr=dot(Vw,rd),vt=dot(Vw,td),vu=dot(Vw,up3); vec3 V=vec3(qd.x*vr-qd.y*vt,vu,qd.y*vr+qd.x*vt);
         float su=L.y, lite=smoothstep(-.05,.10,su); float sh=1.; if(su>-.03&&wat<.9){ vec2 s=L.xz/max(length(L.xz),.05); float rise=max(su,.10)/max(length(L.xz),.05), h0=hn(vec2(0),lod)+.012; float t=.07; for(int i=0;i<16;i++){ sh=min(sh,1.-smoothstep(0.,.10,hn(s*t,lod+.6)-h0-rise*t)); t*=1.27; } }
         // colour of the ground, a little calmer than the raw satellite picture
-        float lum=dot(alb,vec3(.3,.6,.1)); alb=mix(vec3(lum)*vec3(1.02,1.,.96),alb,.68); alb=pow(alb*1.28+.004,vec3(1.04));
+        float lum=dot(alb,vec3(.3,.6,.1)); alb=mix(vec3(lum)*vec3(1.02,1.,.96),alb,.68); alb=pow(alb*1.28+.004,vec3(1.04)); alb*=mix(1.,mix(.4,1.,smoothstep(.13,.19,u0.y)),heard);          // Antarctica is calmer: a skimmer in New Zealand brings it into the picture
         vec3 sc=mix(vec3(1.,.40,.14),vec3(1.,.74,.46),smoothstep(.0,.20,su)); sc=mix(sc,vec3(1.,.94,.84),smoothstep(.15,.55,su))*4.0;
         vec3 amb=mix(mix(vec3(.010,.018,.050),vec3(.022,.042,.110),tall),vec3(.13,.19,.34),smoothstep(-.22,.35,su));
         vec3 land=alb*(sc*max(dot(N,L),0.)*(.70/(max(su,0.)+.30))*lite*mix(.12,1.,sh)+amb*(.7+.3*N.y)*1.15);
@@ -134,6 +140,7 @@ function land() {
         float night=1.-smoothstep(-.14,.03,su), ct=smoothstep(.16,1.,li.x); c+=mix(vec3(1.,.52,.20),vec3(1.,.80,.52),ct)*(ct*.35+ct*ct*2.4)*night*city*(1.-.85*wat);
         c+=mix(vec3(.45,.58,.90)*.055,vec3(1.)*.05,lite)*li.y*(1.-smoothstep(60.,170.,dist));
         float rim=pow(clamp(1.-vu,0.,1.),3.2); vec3 hz=mix(vec3(.004,.008,.022),vec3(.13,.30,.72),smoothstep(-.10,.35,su))+vec3(.55,.24,.10)*exp(-pow(su/.09,2.))*(.03+.9*rim); c=mix(c,hz,clamp(rim*.95+(1.-exp(-dist*.0016))*.35,0.,.93));       // haze thickens toward the edge of the Earth
+        if(heard>.5){ float q=length(p); for(int i=0;i<4;i++){ float w=wave[i]; if(w<0.) continue; float R=w*8.5+.3, k=(q-R)/(.22+.035*R); c+=vec3(.42,.66,1.)*(exp(-k*k)*.20+exp(-max(-k,0.)*.55)*step(k,0.)*.035)*exp(-w*.85)*smoothstep(0.,.25,w); } }          // rings leave home while somebody hears you: for looks
         c*=1.-smoothstep(${F(RO - 12)},${F(RO - 2)},length(p));
         c=c/(1.+max(max(c.r,max(c.g,c.b))-.45,0.)*.75); if(!(c.x+c.y+c.z<1e4)) c=vec3(0.); gl_FragColor=vec4(c,1.); }` });
   const mesh = new THREE.Mesh(geo, m); mesh.frustumCulled = false; return mesh;
@@ -154,21 +161,22 @@ let C;
 const home = new THREE.Vector3(), peak = L => .3 + (L > 60 ? .135 : .17) * L, arc = (c, u) => [c.p.x * u, home.y * (1 - u) + c.p.y * u + peak(c.L) * 4 * u * (1 - u), c.p.z * u];
 const HEAD = `uniform float m,fin; uniform vec2 dim; float headOf(float dur,float at,float dx){ float q=clamp(1.+(m-at)/dur,0.,1.); return mix(q,q*q*(3.-2.*q),dx*.8); }`;
 function ribbons() {
-  const P = [], A = [], B = [], T = [], K = [], ix = []; let base = 0;
-  C.forEach((c, i) => { const S = c.dx ? 120 : 44; for (let s = 0; s <= S; s++) { const u = s / S, p = arc(c, u), p0 = arc(c, Math.max(0, u - .01)), p1 = arc(c, Math.min(1, u + .01)); for (const e of [-1, 1]) { P.push(...p); A.push(...p0); B.push(...p1); T.push(u, e, c.dur, c.at); K.push(c.col.r, c.col.g, c.col.b, c.dx ? 1 : 0); } if (s < S) { const a = base + s * 2; ix.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } } base += (S + 1) * 2; });
-  const geo = new THREE.BufferGeometry(); [["position", P, 3], ["pa", A, 3], ["pb", B, 3], ["dat", T, 4], ["tint", K, 4]].forEach(([n, x, s]) => geo.setAttribute(n, new THREE.Float32BufferAttribute(x, s))); geo.setIndex(ix);
+  const P = [], A = [], B = [], T = [], K = [], G = [], ix = []; let base = 0;
+  C.forEach((c, i) => { const S = c.dx ? 120 : 44; for (let s = 0; s <= S; s++) { const u = s / S, p = arc(c, u), p0 = arc(c, Math.max(0, u - .01)), p1 = arc(c, Math.min(1, u + .01)); for (const e of [-1, 1]) { P.push(...p); A.push(...p0); B.push(...p1); T.push(u, e, c.dur, c.at); K.push(c.col.r, c.col.g, c.col.b, c.dx ? 1 : 0); G.push(c.to, c.str); } if (s < S) { const a = base + s * 2; ix.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } } base += (S + 1) * 2; });
+  const geo = new THREE.BufferGeometry(); [["position", P, 3], ["pa", A, 3], ["pb", B, 3], ["dat", T, 4], ["tint", K, 4], ["until", G, 2]].forEach(([n, x, s]) => geo.setAttribute(n, new THREE.Float32BufferAttribute(x, s))); geo.setIndex(ix);
   const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
-    vertexShader: `${COMMON} attribute vec3 pa,pb; attribute vec4 dat,tint; uniform vec2 res; varying vec4 a,k; void main(){ a=dat; k=tint; mat4 M=projectionMatrix*viewMatrix; vec4 q=M*vec4(bend(position),1.), x=M*vec4(bend(pa),1.), y=M*vec4(bend(pb),1.); vec2 d=(y.xy/y.w-x.xy/x.w)*res; d=length(d)>1e-4?normalize(d):vec2(1,0); q.xy+=vec2(-d.y,d.x)*dat.y*mix(4.5,7.,tint.w)*2./res*q.w; gl_Position=q; }`,
-    fragmentShader: `${HEAD} varying vec4 a,k; void main(){ float h=headOf(a.z,a.w,k.w); if(h<=0.||a.x>h) discard; float since=max(0.,m-a.w), live=1.-step(1.,h), back=h-a.x, v2=a.y*a.y; float core=exp(-v2*34.), halo=exp(-v2*4.5)*(1.-v2);
-      float dm=mix(dim.x,dim.y,k.w); float age=exp(-since/mix(2.2,4.5,k.w)), b=(mix(mix(.085,.26,k.w)*dm+mix(.36,.42,k.w)*age*pow(dm,.8),mix(.085,.40,k.w)*dm,fin)); vec3 col=mix(k.rgb,vec3(1.),.10); float root=mix(.12,1.,smoothstep(.0,.30,a.x));
-      vec3 c=(col*(core*1.75+halo*.30)+vec3(1.)*core*.22)*b*root+(vec3(1.)*core*2.6+col*halo*1.3)*live*exp(-back*22.); gl_FragColor=vec4(c,1.); }` }));
+    vertexShader: `${COMMON} attribute vec3 pa,pb; attribute vec4 dat,tint; attribute vec2 until; uniform vec2 res; varying vec4 a,k; varying vec2 hd; void main(){ hd=until; a=dat; k=tint; mat4 M=projectionMatrix*viewMatrix; vec4 q=M*vec4(bend(position),1.), x=M*vec4(bend(pa),1.), y=M*vec4(bend(pb),1.); vec2 d=(y.xy/y.w-x.xy/x.w)*res; d=length(d)>1e-4?normalize(d):vec2(1,0); q.xy+=vec2(-d.y,d.x)*dat.y*mix(4.5,7.,tint.w)*2./res*q.w; gl_Position=q; }`,
+    fragmentShader: `${HEAD} uniform float heard,rush; varying vec4 a,k; varying vec2 hd; void main(){ float h=headOf(a.z,a.w,k.w); if(h<=0.||a.x>h) discard; float since=max(0.,m-a.w), live=1.-step(1.,h), back=h-a.x, v2=a.y*a.y; float core=exp(-v2*34.), halo=exp(-v2*4.5)*(1.-v2);
+      float dm=mix(dim.x,dim.y,k.w); float age=exp(-since/mix(2.2,4.5,k.w)), b=(mix(mix(.085,.26,k.w)*dm+mix(.36,.42,k.w)*age*pow(dm,.8),mix(.085,.40,k.w)*dm,fin)); if(heard>.5){ float on=1.-smoothstep(0.,1.6,m-hd.x-.5); b=(b*mix(.55,1.,on)+mix(.10,.20,k.w)*dm*on*(1.-fin))*mix(.7,1.3,hd.y); }          // bright while that station hears you, dim after; a strong signal is brighter
+      vec3 col=k.rgb*mix(1.25,.8,smoothstep(.55,.85,min(k.r,min(k.g,k.b)))); float root=mix(.12,1.,smoothstep(.0,.30,a.x));
+      vec3 c=(col*(core*1.75+halo*.30)+vec3(1.)*core*.22)*b*root+(vec3(1.)*core*2.6+col*halo*1.3)*live*rush*exp(-back*22.); gl_FragColor=vec4(c,1.); }` }));
   mesh.frustumCulled = false; mesh.renderOrder = 3; return mesh;
 }
 function points() {
-  const P = [], T = [], K = []; C.forEach((c, i) => { P.push(...c.p.toArray()); T.push(0, 0, c.dur, c.at); K.push(c.col.r, c.col.g, c.col.b, c.dx ? 1 : 0); }); P.push(...home.toArray()); T.push(1, 0, 1, -99); K.push(1, .72, .30, 1);
+  const P = [], T = [], K = []; C.forEach((c, i) => { P.push(...c.p.toArray()); T.push(0, c.str, c.dur, c.at); K.push(c.col.r, c.col.g, c.col.b, c.dx ? 1 : 0); }); P.push(...home.toArray()); T.push(1, 0, 1, -99); K.push(1, .72, .30, 1);
   const geo = new THREE.BufferGeometry(); [["position", P, 3], ["dat", T, 4], ["tint", K, 4]].forEach(([n, x, s]) => geo.setAttribute(n, new THREE.Float32BufferAttribute(x, s)));
   const mesh = new THREE.Points(geo, new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
-    vertexShader: `${COMMON}${HEAD} attribute vec4 dat,tint; uniform vec2 res; uniform float px; varying vec4 k; varying float on,hm,ag; void main(){ k=tint; hm=dat.x; on=step(1.,headOf(dat.z,dat.w,tint.w)); if(hm>.5) on=1.; ag=exp(-max(0.,m-dat.w)/mix(.7,1.2,tint.w)); if(dot(upAt(position.xz),cameraPosition-bend(position))<0.) on=0.; gl_Position=projectionMatrix*viewMatrix*vec4(bend(position+vec3(0,.10,0)),1.); gl_PointSize=(hm>.5?64.:mix(20.,34.,tint.w)*(1.+ag))*px; }`,
+    vertexShader: `${COMMON}${HEAD} attribute vec4 dat,tint; uniform vec2 res; uniform float px,heard; varying vec4 k; varying float on,hm,ag; void main(){ k=tint; hm=dat.x; on=step(1.,headOf(dat.z,dat.w,tint.w)); if(hm>.5) on=1.; ag=exp(-max(0.,m-dat.w)/mix(.7,1.2,tint.w)); if(dot(upAt(position.xz),cameraPosition-bend(position))<0.) on=0.; gl_Position=projectionMatrix*viewMatrix*vec4(bend(position+vec3(0,.10,0)),1.); gl_PointSize=(hm>.5?64.:mix(20.,34.,tint.w)*mix(1.,mix(.7,1.45,dat.y),heard)*(1.+ag))*px; }`,
     fragmentShader: `uniform float fin; uniform vec2 dim; varying vec4 k; varying float on,hm,ag; void main(){ if(on<.5) discard; float r=length(gl_PointCoord*2.-1.); if(r>1.) discard; float d=1.-smoothstep(.13/(1.+ag),.20/(1.+ag),r), glow=exp(-r*5.5)*(1.-r); vec3 c=mix(k.rgb,vec3(1.),.45)*d*(.9+1.2*ag)+k.rgb*glow*(.45+1.2*ag); c*=pow(mix(dim.x,dim.y,k.w),.6); if(hm>.5) c=vec3(1.,.80,.45)*(1.-smoothstep(.09,.13,r))*2.6+k.rgb*glow*1.6; gl_FragColor=vec4(c,1.); }` }));
   mesh.frustumCulled = false; mesh.renderOrder = 4; return mesh;
 }
@@ -178,23 +186,25 @@ let A = 1; function text(s, x, y, size, color = INK, w = 600, al = "left", a = 1
 const num = (s, xr, y, size) => { const w = measure("0", size, 700); for (const c of [...s].reverse()) { const cw = c === ":" ? w * .5 : w; text(c, xr - cw / 2, y, size, INK, 700, "center"); xr -= cw; } return xr; };
 const measure = (s, size, w) => { g.font = `${w} ${size}px Inter,"Segoe UI",sans-serif`; return g.measureText(s).width; };
 const scr = p => { const v = bend(p.x, p.y, p.z).project(cam); return [(v.x + 1) / 2 * W, (1 - v.y) / 2 * H]; };
-const UNIT = D.units === "km" ? "km" : "mi", miles = c => { const v = c.q[3] / (UNIT === "km" ? 1 : MI); return `${c.q[7] ? "about " : ""}${(c.q[7] ? Math.round(v / 100) * 100 : Math.round(v)).toLocaleString("en-US")} ${UNIT}`; }, hhmm = m => new Date(START + realMin(m) * 6e4).toISOString().slice(11, 16);
+const UNIT = D.units === "km" ? "km" : "mi", miles = c => { const v = (HEARD ? c.q[11] : c.q[3]) / (UNIT === "km" ? 1 : MI); return `${c.q[7] ? "about " : ""}${(c.q[7] ? Math.round(v / 100) * 100 : Math.round(v)).toLocaleString("en-US")} ${UNIT}`; }, hhmm = m => new Date(START + realMin(m) * 6e4).toISOString().slice(11, 16);
 // the dark ground under the words, at the top and the bottom of a tall video. On a visit home stands high, so the top is darker: its lines end below the count
 function frameTall(t) {
   const v = Math.max(0, ...PLAN.solo.filter(c => c.view).map(c => seg(t, c.at - 6, c.at - 3) * (1 - seg(t, c.at + 6, c.at + 9))));
   for (const [y0, y1, L] of [[0, 620, [[0, .74 + .2 * v], [.55, .46 + .46 * v], [.74, .27 + .55 * v], [1, 0]]], [H, H - 620, [[0, .45], [.55, .28], [1, 0]]]]) { const b = g.createLinearGradient(0, y0, 0, y1); for (const [p, a] of L) b.addColorStop(p, `rgba(0,3,10,${a})`); g.fillStyle = b; g.fillRect(0, Math.min(y0, y1), W, Math.abs(y1 - y0)); } }
 function frame(k, t) { if (TALL) return frameTall(t); const v = g.createRadialGradient(W / 2, H / 2, H * .55, W / 2, H / 2, H * 1.15); v.addColorStop(0, "rgba(0,2,8,0)"); v.addColorStop(1, `rgba(0,2,8,${.55 * k})`); g.fillStyle = v; g.fillRect(0, 0, W, H); const b = g.createLinearGradient(0, H, 0, H - 260); b.addColorStop(0, "rgba(0,3,10,.72)"); b.addColorStop(1, "rgba(0,3,10,0)"); g.fillStyle = b; g.fillRect(0, H - 260, W, 260); }
+const countLine = (m, done) => { const n = new Set(done.map(c => c.q[6])).size, s = spotsNow(m); return `${HEARD ? `${commas(s)} spot${s === 1 ? "" : "s"}  ·  ` : ""}${n} ${n === 1 ? "country" : "countries"}`; };
 function hud(m, done) {
   const x = 84, by = H - 74; const w = measure("0", 76, 700) * 4.5; num(hhmm(m), x + w, by, 76); text(SEGS.length > 1 ? `UTC  ·  ${dayName(m)}` : "UTC", x + w + 14, by, 26, DIM, 600); text(`${D.call}  ·  ${D.ref || D.grid}`, x, by - 82, 26, GOLD, 600);
-  const nc = new Set(done.map(c => c.q[6])).size; const xl = num(String(done.length), W - x, by, 76); text("contacts", xl - 14, by, 26, DIM, 600, "right"); text(`${nc} ${nc === 1 ? "country" : "countries"}`, W - x, by - 82, 26, DIM, 600, "right");
+  const n = countOf(done), xl = num(String(n), W - x, by, 76); text(HEARD ? nounOf(n) : "contacts", xl - 14, by, 26, DIM, 600, "right"); text(countLine(m, done), W - x, by - 82, 26, DIM, 600, "right");
   bandRow(done, by);
 }
 // the bands so far: in one row, made smaller when there are many, so they stay between the clock and the count (tall: from the left, in as many rows as it takes)
-const bandCounts = done => D.bands.map(b => [b, done.filter(c => c.q[2] === b).length]).filter(b => b[1]), chipW = ([b, n], z) => z + measure(b, z, 700) + z * .4 + measure(String(n), z, 500);
+const bandCounts = done => D.bands.map(b => [b, HEARD ? upTo(D.hits[b] || [], minute(last) + .02) : done.filter(c => c.q[2] === b).length]).filter(b => b[1]), chipW = ([b, n], z) => z + measure(b, z, 700) + z * .4 + measure(String(n), z, 500);
 function chip([b, n], x, y, z) { g.globalAlpha = A; g.fillStyle = D.colors[b]; g.shadowColor = D.colors[b]; g.shadowBlur = 14 * S4; g.beginPath(); g.arc(x + z * .3, y - z * .35, z * .3, 0, 7); g.fill(); g.shadowBlur = 0; const a = text(b, x + z, y, z, INK, 700); text(String(n), x + z + a + z * .4, y, z, DIM, 500); }
 function bandRow(done, by) {
-  const L = bandCounts(done), room = W - 2 * 470; let z = 26, w, tot;
+  const L = bandCounts(done), room = W - 2 * (SEGS.length > 1 ? 540 : 470); let z = 26, w, tot;
   for (;;) { w = L.map(c => chipW(c, z) + z * 1.5); tot = w.reduce((a, b) => a + b, -z * 1.5); if (tot <= room || z <= 14) break; z--; }
+  if (HEARD && z < 19) { const k = Math.ceil(L.length / 2); [L.slice(0, k), L.slice(k)].forEach((R, j) => { const v = R.map(c => chipW(c, 20) + 28); let x = W / 2 - (v.reduce((a, b) => a + b, 0) - 28) / 2; R.forEach((c, i) => { chip(c, x, by - 34 + j * 34, 20); x += v[i]; }); }); return; }          // thousands of spots on many bands: two rows
   let x = W / 2 - tot / 2; L.forEach((c, i) => { chip(c, x, by, z); x += w[i]; }); }
 function bandRowsTall(done, y) { const z = 32; let x = SAFE.l; for (const c of bandCounts(done)) { const w = chipW(c, z); if (x + w > SAFE.r) { x = SAFE.l; y += 46; } chip(c, x, y, z); x += w + z * .8; } }
 function label(p, a, b, dx, dy, al = "left", size = 30) { const [x, y] = scr(p), X = x + dx, Y = y + dy, s = al === "left" ? 1 : -1; g.globalAlpha = A; g.strokeStyle = "rgba(255,255,255,.55)"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x + dx * .12, y + dy * .12); g.lineTo(X - 10 * s, Y - size * .3); g.stroke(); text(a, X, Y, size, INK, 700, al); if (b) text(b, X, Y + size * .95, size * .72, DIM, 500, al); }
@@ -206,7 +216,7 @@ const CONT_NAMES = { NA: "North America", SA: "South America", EU: "Europe", AF:
 const contOf = q => { if (contKnown(q)) return contKnown(q); const p = spotXZ(q[3], q[4]); let best = 1e9, k = ""; for (const c of Q) if (contKnown(c)) { const d = p.distanceTo(spotXZ(c[3], c[4])); if (d < best) { best = d; k = contKnown(c); } } return best < 15 ? k : ""; };         // a country the list has no continent for: its nearest neighbour's
 const dayName = m => new Date(START + realMin(m) * 6e4).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 // a wait of more than PAUSE minutes between two contacts is skipped
-const T = { end: 45 }, PLAN = {}, PAUSE = 5; let KEYS = [], CAM = [], minute = null, last = 0;
+const T = { end: 45 }, PLAN = {}, PAUSE = 5, WAVES = []; let KEYS = [], CAM = [], minute = null, last = 0;
 // smooth curve through points, never overshooting
 function curve(K) { const n = K.length, d = [], m = []; for (let i = 0; i < n - 1; i++) d.push((K[i + 1][1] - K[i][1]) / (K[i + 1][0] - K[i][0])); for (let i = 0; i < n; i++) { if (i === 0 || i === n - 1) { m.push(0); continue; } const a = d[i - 1], b = d[i]; if (a * b <= 0) { m.push(0); continue; } const h0 = K[i][0] - K[i - 1][0], h1 = K[i + 1][0] - K[i][0], w1 = 2 * h1 + h0, w2 = h1 + 2 * h0; m.push((w1 + w2) / (w1 / a + w2 / b)); }
   return t => { if (t <= K[0][0]) return K[0][1]; if (t >= K[n - 1][0]) return K[n - 1][1]; let i = 0; while (t > K[i + 1][0]) i++; const h = K[i + 1][0] - K[i][0], x = (t - K[i][0]) / h, x2 = x * x, x3 = x2 * x; return (2 * x3 - 3 * x2 + 1) * K[i][1] + (x3 - 2 * x2 + x) * h * m[i] + (3 * x2 - 2 * x3) * K[i + 1][1] + (x3 - x2) * h * m[i + 1]; }; }
@@ -246,21 +256,24 @@ function planStory() {
   // the camera visits up to two far contacts that no view holds: the log's farthest, and one nearly as far. It goes out with the line, and comes back
   const TRIES = [[[.42, 24, 215], [.3, 24, 215], [.3, 56, 215], [.12, 56, 215]], [[.3, 40, 150], [.3, 40, 175], [.2, 56, 175], [.3, 96, 150], [.12, 96, 150], [.12, 96, 215]]];          // how well it is seen from above, how far to turn, how far off: the best that works
   const FARL = Math.max(...C.map(c => c.L)), seen = c => views.some(w => { aim(...w.v); return inPicture(c); }), visits = [];
-  for (const c of C.filter(c => c.dx && c.L > .7 * FARL && !seen(c)).sort((a, b) => b.L - a.L)) { if (visits.length > 1) break; if (visits.some(u => u.p.distanceTo(c.p) < 12 || Math.abs(u.q[0] - c.q[0]) < 2)) continue; let v = null; for (const [over, spread, far] of TRIES[+TALL]) for (const box of TALL ? BOX_VISIT : [BOX]) { BOX = box; v = v || bestLook([c], views[0].v[3], spread, 60, far, over); } BOX = TALL ? BOX_TALL : BOX_WIDE; if (v) { c.view = v; visits.push(c); } }
+  // a skimmer hears you many times: it is visited once, after the first third if it still hears you then, so the opening is not cut short
+  const LATE = FIRST + .35 * (LAST - FIRST), byBase = new Map(); if (HEARD) for (const c of C) if (c.dx) byBase.has(c.base) ? byBase.get(c.base).push(c) : byBase.set(c.base, [c]);
+  const lateOf = c => { const L = byBase.get(c.base); return L.find(d => d.q[0] >= LATE) || L[L.length - 1]; }, afar = C.filter(c => c.dx && c.L > .7 * FARL && !seen(c));
+  for (const c of (HEARD ? [...new Set(afar.map(lateOf))].sort((a, b) => b.L - a.L).slice(0, 12) : afar.sort((a, b) => b.L - a.L))) { if (visits.length > 1) break; if (HEARD && visits.length && c.q[0] < LATE) continue; if (visits.some(u => u.p.distanceTo(c.p) < 12 || Math.abs(u.q[0] - c.q[0]) < 2)) continue; let v = null; for (const [over, spread, far] of TRIES[+TALL]) for (const box of TALL ? BOX_VISIT : [BOX]) { BOX = box; v = v || bestLook([c], views[0].v[3], spread, 60, far, over); } BOX = TALL ? BOX_TALL : BOX_WIDE; if (v) { c.view = v; visits.push(c); } }
   // the opening: the real sunrise when the log starts near it
   let rise = null; if (!D.oneDay) for (let m = FIRST - 15; m <= Math.min(FIRST + 25, LAST); m += .25) if (sunUpAt(m - .25) < -.833 && sunUpAt(m) >= -.833) { rise = m; break; }
   const O = rise === null ? 6 : 8.2, m0 = rise === null ? FIRST - 1.5 : Math.min(FIRST, rise - 19), mO = Math.ceil(4 * Math.min(LAST - .5, rise === null ? FIRST + Math.min((LAST - FIRST) * .05, 3) : Math.max(FIRST, rise + 6.5), ...visits.slice(0, 1).map(c => Math.max(c.q[0] - .3, rise === null ? FIRST - .5 : rise + .5)))) / 4;
-  // openings: four or more DX contacts on one band with one continent, close together. The two biggest get time of their own
-  const runs = [], open = {}; for (const c of C) { if (!c.dx) continue; const k = c.q[2] + "|" + contOf(c.q); if (open[k] && c.q[0] - open[k].b <= 20) { open[k].c.push(c); open[k].b = c.q[0]; } else { open[k] = { k, c: [c], a: c.q[0], b: c.q[0] }; runs.push(open[k]); } }
+  // openings: four or more DX contacts on one band with one continent, close together. The two biggest get time of their own (of who heard you: the first nine stations, each once)
+  const runs = [], open = {}; for (const c of C) { if (!c.dx) continue; const k = c.q[2] + "|" + contOf(c.q); if (open[k] && c.q[0] - open[k].z <= 20) { open[k].z = c.q[0]; if (HEARD && (open[k].c.length > 8 || open[k].c.some(d => d.q[1] === c.q[1]))) continue; open[k].c.push(c); open[k].b = c.q[0]; } else { open[k] = { k, c: [c], a: c.q[0], b: c.q[0], z: c.q[0] }; runs.push(open[k]); } }
   const lists = []; for (const u of runs.filter(u => u.c.length >= 4 && u.a > mO && !(visits[0] && visits[0].q[0] >= u.a - 1.5 && visits[0].q[0] <= u.b + 1.5)).sort((p, q) => q.c.length - p.c.length)) { if (lists.length < 2 && lists.every(v => u.a > v.b + 3 || u.b < v.a - 3) && !lists.some(v => v.k === u.k && lists.length > 0 && runs.some(w => w !== u && w.k !== u.k && w.c.length >= 4))) lists.push(u); }
-  lists.sort((a, b) => a.a - b.a); lists.forEach(u => { const first = !C.some(c => c.dx && c.q[2] + "|" + contOf(c.q) === u.k && c.q[0] < u.a); u.sec = Math.min(7.5, 1.5 + u.c.length * .62); u.title = `${u.c[0].q[2]} ${first && u.a > FIRST + 20 ? "opens to" : "to"} ${CONT_NAMES[contOf(u.c[0].q)] || "DX"}`; });
+  lists.sort((a, b) => a.a - b.a); lists.forEach(u => { const first = !C.some(c => c.dx && c.q[2] + "|" + contOf(c.q) === u.k && c.q[0] < u.a); u.sec = Math.min(7.5, 1.5 + u.c.length * .62); u.title = `${u.c[0].q[2]} ${first && u.a > FIRST + 20 ? (HEARD ? "reaches" : "opens to") : "to"} ${CONT_NAMES[contOf(u.c[0].q)] || "DX"}`; });
   // one or two single contacts with their name: the first DX, and the farthest. Only the log's farthest flies slowly, for a moment
   const free = C.filter(c => c.dx && c.q[0] > mO && !lists.some(u => c.q[0] >= u.a - 1 && c.q[0] <= u.b + 1)), solo = []; for (const c of [free.filter(c => (!lists.length || c.q[0] < lists[0].a) && !visits.includes(c) && (!TALL || seen(c)))[0], [...free].filter(seen).sort((a, b) => b.L - a.L)[0]]) if (c && !solo.includes(c) && solo.every(d => Math.abs(d.q[0] - c.q[0]) > (LAST - FIRST) * .04)) solo.push(c);
   const near2 = (a, b) => Math.abs(a.q[0] - b.q[0]) <= (LAST - FIRST) * .04, trips = visits.filter((c, i) => !i || !lists.some(u => c.q[0] >= u.a - 1.5 && c.q[0] <= u.b + 1.5)), stay = solo.filter(c => !trips.some(v => near2(c, v))); solo.length = 0; solo.push(...stay, ...trips); solo.sort((a, b) => a.q[0] - b.q[0]); const star = solo.find(c => c.L >= FARL - .01);
   // time: a wait between contacts is skipped in half a second (a night in one), a list goes at the pace of its contacts, and the rest is shared by the
   // contacts and the clock. The video is as long as that takes, at most a minute
   const S = .25, n = Math.max(1, Math.ceil((LAST - mO) / S)), w = new Float64Array(n), mid = i => mO + (i + .5) * S, cell = m => clamp(Math.ceil((m - mO) / S - 1e-6) - 1, 0, n - 1), inList = m => lists.find(u => m >= u.a - .5 && m <= u.b + .5);
-  const kind = new Int16Array(n), after = C.map(c => c.q[0]).filter(m => m > mO), waits = [];          // 0: contacts, -1: a night cut out, k: the k-th wait
+  const kind = new Int16Array(n), after = HITS.filter(m => m > mO), waits = [];          // 0: contacts, -1: a night cut out, k: the k-th wait
   { let a = mO; for (const b of after) { if (b - a > PAUSE) waits.push([a + 1, b - 1]); a = b; } }
   waits.forEach(([a, b], k) => { for (let i = cell(a); i <= cell(b); i++) kind[i] = k + 1; }); for (let i = 0; i < n; i++) if (SEGS.slice(1).some(g => mid(i) > g[0] - CUT_MIN && mid(i) <= g[0])) kind[i] = -1;
   const size = new Map(); for (const k of kind) size.set(k, (size.get(k) || 0) + 1); const waitSec = Math.min(.5, 4 / Math.max(1, waits.length)), nights = SEGS.length - 1, nightSec = Math.min(1.1, 5 / Math.max(1, nights)), soloSec = 2;
@@ -280,7 +293,8 @@ function planStory() {
   const R = 27; for (let i = 0; i < N; i++) { const h = Math.min(R, i, N - 1 - i); let a = 0, b = 0; for (let k = -h; k <= h; k++) { const v = 1 + Math.cos(Math.PI * k / (h + 1)); a += v * raw[i + k]; b += v; } soft[i] = a / b; }
   minute = x => { const f = clamp(x * 60, 0, N - 1), i = Math.min(N - 2, Math.floor(f)); return soft[i] + (soft[i + 1] - soft[i]) * (f - i); };
   const videoTime = m => { let a = 0, b = T.end; for (let i = 0; i < 40; i++) { const c = (a + b) / 2; if (minute(c) < m) a = c; else b = c; } return b; };
-  for (const c of C) { c.at = videoTime(c.q[0]); c.dur = c === star ? 2.5 : c.dx ? 1.8 : .9; }
+  for (const c of C) { c.at = videoTime(c.q[0]); if (HEARD) c.to = videoTime(c.q[10]); c.dur = c === star ? 2.5 : c.dx ? 1.8 : .9; }
+  WAVES.length = 0; if (HEARD) for (let t = .6; t < E; t += 1.25) if (upTo(HITS, minute(t + .65)) > upTo(HITS, minute(Math.max(0, t - .6)))) WAVES.push(t);
   // the camera: the opening, back to the first view by the time the DX comes, a slow turn if there is a second view, and a slow drift to the end
   const v1 = views[0].v, tv = Math.max(8, Math.min(E - 3, clamp(feat != null ? videoTime(feat) + .6 : O + 10, O + 2.8, O + 17))), tk = rise !== null ? O - .4 : Math.max(.5, Math.min(O - .4, tv - 9)), near = C.filter(c => !c.dx).slice(0, 400);
   let op, op0; if (rise !== null) { const s = sunAt(START + realMin(rise) * 6e4), az = v1[3] + turn(deg(Math.atan2(s.x, s.y)) - SUN - v1[3]), f = az * Math.PI / 180; op = [8 * Math.sin(f), -8 * Math.cos(f), 50.5, az, 16.5, 34, 5]; op0 = [7 * Math.sin(f), -7 * Math.cos(f), 48, az + 3, 14.5, 34, 5]; }
@@ -288,7 +302,7 @@ function planStory() {
   const haz = v1[3] + (op[3] - v1[3]) * .5, half = near.length > 2 ? look([[0, .1, 0, 1], ...dots(tidy(near))], haz, Math.max(28, op[4] + (v1[4] - op[4]) * .58), Math.sqrt(op[2] * v1[2]), 190) : null;
   KEYS = tk > 3 ? [[0, ...op0], [tk, ...op]] : [[0, ...op]]; if (half && half[2] < v1[2] * 1.02 && Math.abs(op[3] - v1[3]) > 30) KEYS.push([tk + (tv - tk) * .5, ...half]); KEYS.push([tv, ...v1]);
   const drift = (v, k) => [v[0] * .97, v[1] * .97, v[2] * (1 + .06 * k), v[3] + (v[3] > 0 ? 4 : -4) * k, v[4] + 2 * k, 34, 0];
-  if (views[1]) { const v2 = views[1].v, a = v1[3], b2 = a + turn(v2[3] - a), tb = clamp(videoTime((views[0].when + views[1].when) / 2), tv + 6, E - 9); KEYS.push([tb - 4.5, ...drift(v1, .4)]); KEYS.push([tb + 4.5, v2[0], v2[1], v2[2], b2, v2[4], 34, 0]); 
+  if (views[1]) { const v2 = views[1].v, a = v1[3], b2 = a + turn(v2[3] - a), tb = clamp(videoTime((views[0].when + views[1].when) / 2), tv + 6, E - 9), hw = HEARD ? clamp(Math.abs(b2 - a) * .068, 4.5, Math.max(4.5, Math.min(9, tb - tv - 1, E - tb - 2))) : 4.5; KEYS.push([tb - hw, ...drift(v1, .4)]); KEYS.push([tb + hw, v2[0], v2[1], v2[2], b2, v2[4], 34, 0]); 
     const dxIn = w => w.gs.reduce((a, k) => a + k.n, 0), w2 = [v2[0], v2[1], v2[2], b2, v2[4]]; if (TALL && dxIn(views[0]) > dxIn(views[1])) KEYS.push([E - .5, ...drift(w2, .4)], [T.end - .4, ...drift([v1[0], v1[1], v1[2], b2 + turn(v1[3] - b2), v1[4]], .3)]);          // tall holds less: it ends on the view with the most DX
     else KEYS.push([T.end, ...drift(w2, .6)]); } else KEYS.push([T.end, ...drift(v1, 1)]);
   CAM = [1, 2, 3, 4, 5, 6, 7].map(i => curve(KEYS.map(k => [k[0], k[i]])));
@@ -298,37 +312,39 @@ function planStory() {
     const from = at(a), v = c.view.slice(); v[3] = from[3] + turn(v[3] - from[3]); const back = at(b); back[3] = v[3] + turn(back[3] - v[3]); const gone = b - hold < 3.4, end = back[3] - at(b)[3];
     KEYS = [...KEYS.filter(k => k[0] < a - .05), [a, ...from], [out1, ...v], [hold, v[0] * .985, v[1] * .985, v[2] * 1.02, ...v.slice(3)], ...(gone ? [[T.end, v[0] * .97, v[1] * .97, v[2] * 1.05, v[3], v[4] + 1, 34, 0]] : [[b, ...back], ...KEYS.filter(k => k[0] > b + .05).map(k => k.map((x, i) => i === 4 ? x + end : x))])];
     CAM = [1, 2, 3, 4, 5, 6, 7].map(i => curve(KEYS.map(k => [k[0], k[i]]))); free0 = b; }
+  if (HEARD) { const L = solo.filter(c => c.view || (aim(...CAM.map(f => f(c.at + .5))), inPicture(c))); solo.length = 0; solo.push(...L); }          // no name for a station the camera is not on
   // which upper corner is the emptier one for the words, for each list and for the ending
   const corner = t => { aim(...CAM.map(f => f(t))); let l = 0, r = 0; for (const c of C) { const n = c.dx ? 24 : 4; for (let i = 1; i <= n; i++) { const [x, y] = scr(new THREE.Vector3(...arc(c, i / n))); if (y < 590 && y > 0) { if (x < 600 && x > 0) l += c.dx ? 1 : .2; if (x > W - 640 && x < W) r += c.dx ? 1 : .2; } } } return [r < l * .7 ? 1 : 0, Math.min(l, r) > 2]; };
   lists.forEach(u => { u.from = u.c[0].at; u.to = Math.min(E + .1, u.c[u.c.length - 1].at + 1.9); [u.right, u.busy] = corner((u.from + u.to) / 2); });
   // the other DX: the farthest of them, never two at once, with none while a list is up
-  const more = []; for (const c of free.filter(c => !solo.includes(c)).sort((a, b) => b.L - a.L)) if (c.at < E - 1 && more.length < 8 && more.every(d => Math.abs(d.at - c.at) > .45) && !lists.some(u => c.at > u.from - 5.2 && c.at < u.to + .6) && !solo.some(d => Math.abs(d.at - c.at) < 2)) more.push(c); more.sort((a, b) => a.at - b.at);
+  const more = [], twice = (L, c) => HEARD && L.some(d => d.base === c.base); for (const c of free.filter(c => !solo.includes(c) && !twice(solo, c)).sort((a, b) => b.L - a.L)) if (!twice(more, c) && c.at < E - 1 && more.length < 8 && more.every(d => Math.abs(d.at - c.at) > .45) && !lists.some(u => c.at > u.from - 5.2 && c.at < u.to + .6) && !solo.some(d => Math.abs(d.at - c.at) < 2)) more.push(c); more.sort((a, b) => a.at - b.at);
   Object.assign(PLAN, { O, E, m0, rise, views, lists, solo, more, moreRight: more.length ? corner(more[0].at)[0] : 0, moreBusy: more.length > 0 && corner(more[0].at)[1], endRight: corner(T.end)[0], endBusy: corner(T.end)[1], homeRight: v1[3] > 0 ? 1 : 0, tv });
 }
 
 function sunOnEdge(up) { const az = Math.atan2(U.sun.value.x, U.sun.value.y), o = cam.position.clone().sub(new THREE.Vector3(MID.x, -RB, MID.y)), h = new THREE.Vector3(Math.sin(az), 0, -Math.cos(az)); let lo = -1.4, hi = .3; for (let i = 0; i < 40; i++) { const e = (lo + hi) / 2, v = h.clone().multiplyScalar(Math.cos(e)).setY(Math.sin(e)), t = -o.dot(v), b = o.clone().addScaledVector(v, Math.max(t, 0)).length(); if (b < RB) lo = e; else hi = e; } const e = hi + rad(up); U.sunDir.value.copy(h.multiplyScalar(Math.cos(e)).setY(Math.sin(e))); }
 function draw(t) {
-  const m = minute(t), { rise, O, E } = PLAN; aim(...CAM.map(f => f(t))); U.m.value = t; U.fin.value = seg(t, E - .4, E + 1.8); U.sun.value.copy(sunAt(START + realMin(m) * 6e4));
+  const m = minute(t), { rise, O, E } = PLAN; aim(...CAM.map(f => f(t))); if (HEARD) { const w = WAVES.filter(x => t >= x && t - x < 4.6).slice(-4).map(x => t - x); while (w.length < 4) w.push(-1); U.wave.value.set(...w); } U.m.value = t; U.fin.value = seg(t, E - .4, E + 1.8); U.sun.value.copy(sunAt(START + realMin(m) * 6e4));
   if (rise !== null) { const up = (m - rise) * .32 - .7; U.sunAmt.value = (.5 + .5 * seg(t, 0, 5)) * (1 - seg(t, O + 4, O + 6.6)); U.sunUp.value = .25 + .75 * seg(up, -1.6, .9); if (U.sunAmt.value > 0) sunOnEdge(up); } else U.sunAmt.value = 0;
-  composer.render(); g.setTransform(S4, 0, 0, S4, 0, 0); g.globalAlpha = 1; g.fillStyle = "#000"; g.fillRect(0, 0, W, H); g.imageSmoothingQuality = "high"; g.drawImage(renderer.domElement, 0, 0, W, H); frame(rise === null ? 1 : seg(t, O + 4, O + 9), t); if (t < .9) { g.globalAlpha = 1 - seg(t, 0, .9); g.fillStyle = "#000"; g.fillRect(0, 0, W, H); g.globalAlpha = 1; } words(t, m); A = 1; g.globalAlpha = 1; last = t;
+  composer.render(); g.setTransform(S4, 0, 0, S4, 0, 0); g.globalAlpha = 1; g.fillStyle = "#000"; g.fillRect(0, 0, W, H); g.imageSmoothingQuality = "high"; g.drawImage(renderer.domElement, 0, 0, W, H); frame(rise === null ? 1 : seg(t, O + 4, O + 9), t); if (t < .9) { g.globalAlpha = 1 - seg(t, 0, .9); g.fillStyle = "#000"; g.fillRect(0, 0, W, H); g.globalAlpha = 1; } last = t; words(t, m); A = 1; g.globalAlpha = 1;
 }
 function rows(L, t, x, y0, max, a, far) {      // a list that fills from the top; when it is full the oldest row moves out
-  const n = L.filter(c => t >= c.at - .05).length, push = Math.max(0, n - max), e = n ? seg(t, L[n - 1].at - .05, L[n - 1].at + .35) : 1, off = n > max ? push - 1 + e : 0, [z, step, x1, x2] = TALL ? [32, 46, 118, 318] : [24, 38, 88, 226];
-  L.slice(0, n).forEach((c, i) => { const k = i - off, s = seg(t, c.at - .05, c.at + .35); if (k < -.99) return; A = a * s * clamp(1 + 2.6 * k); if (A <= 0) return; const y = y0 + k * step + (1 - s) * 8; text(hhmm(c.q[0]), x, y, z, DIM, 500); text(c.q[1], x + x1, y, z, INK, 700); text(far ? `${c.q[6]}, ${miles(c)}` : c.q[6], x + x2, y, z, DIM, 500); });
+  const n = L.filter(c => t >= c.at - .05).length, push = Math.max(0, n - max), e = n ? seg(t, L[n - 1].at - .05, L[n - 1].at + .35) : 1, off = n > max ? push - 1 + e : 0, [z, step, x1, x2] = TALL ? [32, 46, 118, HEARD ? 344 : 318] : [24, 38, 88, HEARD ? 262 : 226];
+  L.slice(0, n).forEach((c, i) => { const k = i - off, s = seg(t, c.at - .05, c.at + .35); if (k < -.99) return; A = a * s * clamp(1 + 2.6 * k); if (A <= 0) return; const y = y0 + k * step + (1 - s) * 8; text(hhmm(c.q[0]), x, y, z, DIM, 500); text(c.q[1], x + x1, y, z, INK, 700); text(far ? `${c.q[6]}, ${miles(c)}` : HEARD ? `${c.q[6]}  ·  ${dB(c)}` : c.q[6], x + x2, y, z, DIM, 500); });
 }
 function shade(x, y, w, h, a) { const k = g.createRadialGradient(0, 0, .25, 0, 0, 1); [[0, 1], [.35, .8], [.7, .3], [1, 0]].forEach(([p, v]) => k.addColorStop(p, `rgba(1,4,12,${v})`)); g.save(); g.globalAlpha = Math.min(1, A * a * 1.2); g.translate(x + w * .42, y + h * .45); g.scale(w * .95, h * .95); g.fillStyle = k; g.fillRect(-1, -1, 2, 2); g.restore(); }
+const intro = who => HEARD ? `Who heard me  ·  ${D.kind}` : who, ending = who => `${HEARD ? `Who heard ${D.call}  ·  ${D.kind}` : `${D.call}  ·  ${who}`}  ·  ${D.dates}`;
 // what is on now, the same for both shapes: a list's second line, the other DX, and the totals at the end
-const listLine = (u, n) => { const mins = Math.round(u.c[n - 1].q[0] - u.c[0].q[0]); return `${n} contact${n > 1 ? "s" : ""}${n > 1 && mins ? ` in ${mins} minute${mins > 1 ? "s" : ""}` : ""}`; };
-const riseLine = () => `${/POTA/.test(D.ref) ? "Sunrise at the park" : "Sunrise"}, ${hhmm(Math.ceil(PLAN.rise))} UTC`, soloLine = c => `${D.bands.length > 1 ? c.q[2] + "  ·  " : ""}${miles(c)}`, shortRef = () => (D.ref || D.call).replace(/^(POTA|SOTA) /, "");
+const listLine = (u, n) => { const mins = Math.round(u.c[n - 1].q[0] - u.c[0].q[0]); return `${n} ${nounOf(n)}${n > 1 && mins ? ` in ${mins} minute${mins > 1 ? "s" : ""}` : ""}`; };
+const riseLine = () => `${/POTA/.test(D.ref) ? "Sunrise at the park" : "Sunrise"}, ${hhmm(Math.ceil(PLAN.rise))} UTC`, soloLine = c => `${D.bands.length > 1 ? c.q[2] + "  ·  " : ""}${miles(c)}${HEARD ? "  ·  " + dB(c) : ""}`, dB = c => `${c.q[9] < 0 ? "−" : ""}${Math.abs(c.q[9])} dB`, shortRef = () => (D.ref || D.call).replace(/^(POTA|SOTA) /, "");
 const listOn = (u, t) => seg(t, u.from - .9, u.from - .1) * (1 - seg(t, u.to, u.to + .7)), soloOn = (c, t) => seg(t, c.at - 1.6, c.at - .8) * (1 - seg(t, c.at + 2, c.at + 2.7));
 function moreOn(t) {
   const { more, solo } = PLAN; if (!more.length) return [0, []];
   return [Math.max(...more.map(c => seg(t, c.at - .3, c.at + .3) * (1 - seg(t, c.at + 4, c.at + 5)))) * Math.min(1, ...solo.map(c => { const [a, b] = TALL && c.view ? [6, 8] : [3.4, 3]; return 1 - seg(t, c.at - a, c.at - a + .8) * (1 - seg(t, c.at + b, c.at + b + .6)); })), more.filter(c => t < c.at + 5.2 || more.some(d => d.at > c.at && d.at - c.at < 5 && t < d.at + 5.2))];
 }
 function totals() {
-  const own = C.filter(c => ["United States", "Canada"].includes(c.q[6])), st = new Set(own.map(c => c.q[8]).filter(Boolean)).size, known = own.filter(c => c.q[8]).length >= own.length * .9, p2p = C.filter(c => c.q[5]).length, far = C.reduce((p, q) => q.q[3] > p.q[3] ? q : p), nations = new Set(C.map(c => c.q[6])).size, L = [];
-  if (known && st > 1) L.push([st, "states and provinces"]); if (nations > 1) L.push([nations, "countries"]); if (p2p) L.push([p2p, "park to park"]);
-  return { L, far, farT: `Farthest: ${nations > 1 ? far.q[6] : far.q[1] + (far.q[8] ? `, ${far.q[8]}` : "")}`, total: String(C.length), unit: C.length === 1 ? "contact" : "contacts" };
+  const own = C.filter(c => ["United States", "Canada"].includes(c.q[6])), st = new Set(own.map(c => c.q[8]).filter(Boolean)).size, known = own.filter(c => c.q[8]).length >= own.length * .9, p2p = C.filter(c => c.q[5]).length, kmOf = c => HEARD ? c.q[11] : c.q[3], far = C.reduce((p, q) => kmOf(q) > kmOf(p) ? q : p), nations = new Set(C.map(c => c.q[6])).size, L = [];
+  if (HEARD) L.push([commas(HITS.length), HITS.length === 1 ? "spot" : "spots"]); else if (known && st > 1) L.push([st, "states and provinces"]); if (nations > 1) L.push([nations, "countries"]); if (p2p) L.push([p2p, "park to park"]);
+  return { L, far, farT: `Farthest: ${HEARD ? `${far.q[1]}, ${far.q[6]}` : nations > 1 ? far.q[6] : far.q[1] + (far.q[8] ? `, ${far.q[8]}` : "")}`, total: String(countOf(C)), unit: nounOf(countOf(C)) };
 }
 // tall: where the name of a single contact stands, as an offset from it: the place that covers the fewest lines, judged once, as the camera stands when it lands
 function nameSpot(c, wide, t) {
@@ -343,10 +359,10 @@ function nameSpot(c, wide, t) {
 function wordsTall(t, m) {
   const fit = (s, y, z, w = R - x) => text(s, x, y, z * Math.min(1, w / measure(s, z, 600)), GOLD, 600);          // a long line is made smaller
   const x = SAFE.l, R = SAFE.r, LY = 1184, Z = C.length < 1000 ? 104 : 84, { O, E, rise, lists, solo } = PLAN, done = C.filter(c => t >= c.at - 1e-3), fin = seg(t, E + .5, E + 1.1), who = D.ref || D.grid;
-  A = seg(t, .5, 1.6) * (1 - seg(t, O - .2, O + .8)); if (A > 0) { text(D.call, x - 6, 360, 168, INK, 800, "left", 1, -3); fit(`${who}  ·  ${D.dates}`, 428, 42); if (rise !== null) { A *= seg(t, 4.8, 5.7); text(riseLine(), x, 484, 36, DIM, 500); } }
+  A = seg(t, .5, 1.6) * (1 - seg(t, O - .2, O + .8)); if (A > 0) { text(D.call, x - 6, 360, 168, INK, 800, "left", 1, -3); fit(`${intro(who)}  ·  ${D.dates}`, 428, 42); if (rise !== null) { A *= seg(t, 4.8, 5.7); text(riseLine(), x, 484, 36, DIM, 500); } }
   A = seg(t, O + .8, O + 1.8) * (1 - fin); if (A > 0) {
-    const nc = new Set(done.map(c => c.q[6])).size, w = measure("0", Z, 700) * 4.5; fit(`${D.call}  ·  ${who}`, 268, 34, 600); num(hhmm(m), x + w, 376, Z); text(SEGS.length > 1 ? dayName(m) : "UTC", x + w + 16, 376, 32, DIM, 600);
-    const xl = num(String(done.length), R, 376, Z); text("contacts", xl - 14, 376, 32, DIM, 600, "right"); text(`${nc} ${nc === 1 ? "country" : "countries"}`, R, 268, 34, DIM, 600, "right"); bandRowsTall(done, 442); }
+    const n = countOf(done), w = measure("0", Z, 700) * 4.5; fit(`${D.call}  ·  ${who}`, 268, 34, 600); num(hhmm(m), x + w, 376, Z); text(SEGS.length > 1 ? dayName(m) : "UTC", x + w + 16, 376, 32, DIM, 600);
+    const xl = num(String(n), R, 376, Z); text(HEARD ? nounOf(n) : "contacts", xl - 14, 376, 32, DIM, 600, "right"); text(countLine(m, done), R, 268, 34, DIM, 600, "right"); bandRowsTall(done, 442); }
   // the station's name, under it: it slides from one side to the other as home nears the left edge, and gives way to a list
   A = seg(t, O + 1.8, O + 3) * (1 - fin) * (1 - Math.max(0, ...lists.map(u => listOn(u, t)))); if (A > 0) {
     const [hx, hy] = scr(home), s = shortRef(), w = measure(s, 32, 700), X = hx + 40 - (84 + w) * seg(hx, 230, 470); g.globalAlpha = A; g.strokeStyle = "rgba(255,255,255,.55)"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(hx, hy + 8); g.lineTo(clamp(hx, X + 4, X + w - 4), hy + 40); g.stroke(); text(s, X, hy + 66, 32, INK, 700); }
@@ -356,26 +372,28 @@ function wordsTall(t, m) {
   for (const u of lists) { const a = listOn(u, t); if (a <= 0) continue; const n = u.c.filter(c => t >= c.at - 1e-3).length; A = a; shade(x - 60, LY - 30, 800, 340, .6); text(u.title, x, LY, 58, INK, 700); if (n) text(listLine(u, n), x, LY + 50, 36, GOLD, 600); rows(u.c, t, x, LY + 108, 5, a); }
   const [k, more] = moreOn(t), on = k * (1 - fin); if (on > 0) { A = on; shade(x - 60, LY - 30, 800, 270, .6); text("More DX", x, LY, 58, INK, 700); rows(more, t, x, LY + 62, 4, on, true); }
   A = seg(t, E + 1, E + 2); if (A > 0) { const { L, far, farT, total, unit } = totals(), y = LY + L.length * 58 + 12;
-    text(total, x - 6, 400, 196, INK, 800, "left", 1, -4); text(unit, x + measure(total, 196, 800) + 18, 400, 58, DIM, 600); fit(`${D.call}  ·  ${who}  ·  ${D.dates}`, 466, 36);
-    shade(x - 60, LY - 40, 800, 360, .6); L.forEach(([n, l], i) => { text(String(n), x + 90, LY + i * 58, 48, INK, 700, "right"); text(l, x + 114, LY + i * 58, 38, DIM, 500); }); text(farT, x, y, 42, GOLD, 600); text(miles(far), x, y + 44, 32, DIM, 500); text("farfieldlab.streamlit.app", x, SAFE.b - 8, 32, DIM, 600); }
+    text(total, x - 6, 400, 196, INK, 800, "left", 1, -4); text(unit, x + measure(total, 196, 800) + 18, 400, 58, DIM, 600); fit(ending(who), 466, 36);
+    shade(x - 60, LY - 40, 800, 360, .6); L.forEach(([n, l], i) => { const w = HEARD ? Math.max(...L.map(v => measure(String(v[0]), 48, 700))) : 90; text(String(n), x + w, LY + i * 58, 48, INK, 700, "right"); text(l, x + w + 24, LY + i * 58, 38, DIM, 500); }); text(farT, x, y, 42, GOLD, 600); text(miles(far), x, y + 44, 32, DIM, 500); text("farfieldlab.streamlit.app", x, SAFE.b - 8, 32, DIM, 600); }
 }
 function words(t, m) {
   if (TALL) return wordsTall(t, m);
   const x = 84, rx = W - 84 - 440, { O, E, rise, lists, solo } = PLAN, done = C.filter(c => t >= c.at - 1e-3), fin = seg(t, E + .5, E + 1.1), who = D.ref || D.grid;
-  A = seg(t, .5, 1.6) * (1 - seg(t, O - .2, O + .8)); if (A > 0) { const up = rise === null ? 0 : 54; text(D.call, x, H - 142 - up, 132, INK, 800, "left", 1, -2); text(`${who}  ·  ${D.dates}`, x + 4, H - 84 - up, 38, GOLD, 600); if (up) { A *= seg(t, 4.8, 5.7); text(riseLine(), x + 4, H - 84, 30, DIM, 500); } }
+  A = seg(t, .5, 1.6) * (1 - seg(t, O - .2, O + .8)); if (A > 0) { const up = rise === null ? 0 : 54; text(D.call, x, H - 142 - up, 132, INK, 800, "left", 1, -2); text(`${intro(who)}  ·  ${D.dates}`, x + 4, H - 84 - up, 38, GOLD, 600); if (up) { A *= seg(t, 4.8, 5.7); text(riseLine(), x + 4, H - 84, 30, DIM, 500); } }
   A = seg(t, O + .8, O + 1.8) * (1 - fin); if (A > 0) hud(m, done);
   A = seg(t, O + 1.8, O + 3) * (1 - fin); if (A > 0) { const s = PLAN.homeRight ? 1 : -1; label(home, shortRef(), "", 46 * s, -34, s > 0 ? "left" : "right", 26); }
   for (const c of solo) { A = soloOn(c, t) * (1 - fin); if (A > 0) { const [px, py] = scr(c.p), left = px > W * .74; { const wide = measure(`${c.q[1]}, ${c.q[6]}`, 34, 700), X = px + (left ? -30 - wide : 30), Y = py + (py > 230 ? -128 : 90); shade(X - 24, Y - 40, wide + 60, 92, .62); } label(c.p, `${c.q[1]}, ${c.q[6]}`, soloLine(c), left ? -30 : 30, py > 230 ? -128 : 90, left ? "right" : "left", 34); } }
-  for (const u of lists) { const a = listOn(u, t); if (a <= 0) continue; const n = u.c.filter(c => t >= c.at - 1e-3).length, X = u.right ? rx : x; A = a; if (u.busy) shade(X - 30, 76, 500, 120 + 38 * Math.min(9, n) + 24, .72); text(u.title, X, 128, 46, INK, 700); if (n) text(listLine(u, n), X, 172, 28, GOLD, 600); rows(u.c, t, X, 226, 9, a); }
-  const [k, more] = moreOn(t), on = k * (1 - fin); if (on > 0) { const X = PLAN.moreRight ? rx - 60 : x; A = on; if (PLAN.moreBusy) shade(X - 30, 76, 560, 100 + 38 * Math.min(4, more.length) + 10, .72); text("More DX", X, 128, 46, INK, 700); rows(more, t, X, 178, 4, on, true); }
+  for (const u of lists) { const a = listOn(u, t); if (a <= 0) continue; const n = u.c.filter(c => t >= c.at - 1e-3).length, X = !u.right ? x : HEARD ? Math.min(rx, W - x - 262 - Math.max(...u.c.map(c => measure(`${c.q[6]}  ·  ${dB(c)}`, 24, 500)))) : rx; A = a; if (u.busy) shade(X - 30, 76, 500, 120 + 38 * Math.min(9, n) + 24, .72); text(u.title, X, 128, 46, INK, 700); if (n) text(listLine(u, n), X, 172, 28, GOLD, 600); rows(u.c, t, X, 226, 9, a); }
+  const [k, more] = moreOn(t), on = k * (1 - fin); if (on > 0) { const X = PLAN.moreRight ? rx - (HEARD ? 130 : 60) : x; A = on; if (PLAN.moreBusy) shade(X - 30, 76, 560, 100 + 38 * Math.min(4, more.length) + 10, .72); text("More DX", X, 128, 46, INK, 700); rows(more, t, X, 178, 4, on, true); }
   A = seg(t, E + 1, E + 2); if (A > 0) { const { L, far, farT, total, unit } = totals(), X = PLAN.endRight ? Math.min(rx + 20, W - x - measure(farT, 30, 600), W - x - measure(total, 150, 800) - 14 - measure(unit, 44, 600)) : x;
-    shade(X - 40, 60, 540, 300 + L.length * 52, PLAN.endBusy ? .72 : .5); text(total, X - 4, 206, 150, INK, 800, "left", 1, -3); text(unit, X + measure(total, 150, 800) + 14, 206, 44, DIM, 600); L.forEach(([n, l], i) => { const y = 280 + i * 52; text(String(n), X + 54, y, 38, INK, 700, "right"); text(l, X + 72, y, 30, DIM, 500); }); text(farT, X, 294 + L.length * 52, 30, GOLD, 600); text(miles(far), X, 332 + L.length * 52, 28, DIM, 500); text(`${D.call}  ·  ${who}  ·  ${D.dates}`, x, H - 76, 28, INK, 600); text("farfieldlab.streamlit.app", W - x, H - 76, 28, DIM, 600, "right"); }
+    shade(X - 40, 60, 540, 300 + L.length * 52, PLAN.endBusy ? .72 : .5); text(total, X - 4, 206, 150, INK, 800, "left", 1, -3); text(unit, X + measure(total, 150, 800) + 14, 206, 44, DIM, 600); L.forEach(([n, l], i) => { const y = 280 + i * 52; const w = HEARD ? Math.max(...L.map(v => measure(String(v[0]), 38, 700))) : 54; text(String(n), X + w, y, 38, INK, 700, "right"); text(l, X + w + 18, y, 30, DIM, 500); }); text(farT, X, 294 + L.length * 52, 30, GOLD, 600); text(miles(far), X, 332 + L.length * 52, 28, DIM, 500); text(ending(who), x, H - 76, 28, INK, 600); text("farfieldlab.streamlit.app", W - x, H - 76, 28, DIM, 600, "right"); }
 }
 
 [U.day.value, U.lit.value, U.bor.value, U.hgt.value] = await Promise.all([tex("day8k", 1), tex("lights8kg"), tex("borders8k"), heightTex("height4k")]);
 const hAt = v => { const r = Math.hypot(v.x, v.z), c = r / RE, sb = r ? v.x / r : 0, cb = r ? -v.z / r : 1, sl = clamp(Math.sin(LA0) * Math.cos(c) + Math.cos(LA0) * Math.sin(c) * cb, -1, 1), lo = LO0 + Math.atan2(sb * Math.sin(c) * Math.cos(LA0), Math.cos(c) - Math.sin(LA0) * sl), i = U.hgt.value.image, x = Math.floor(((lo / 2 / Math.PI + .5) % 1 + 1) % 1 * i.width), y = Math.floor((Math.asin(sl) / Math.PI + .5) * (i.height - 1)); return THREE.DataUtils.fromHalfFloat(i.data[(y * i.width + x) * 2]) * EX; };
-home.y = hAt(home); const TINT = { "15m": "#a9c8ff", "20m": "#d58cf0" };          // on the dark map the app's gray and dull purple need a little more light
-C = Q.map(q => { const p = spotXZ(q[3], q[4]); p.y = hAt(p); return { q, p, L: Math.hypot(p.x, p.z), dx: q[3] >= DX_KM, col: new THREE.Color(TINT[q[2]] || D.colors[q[2]]) }; }); for (const b in TINT) if (b in D.colors) D.colors[b] = TINT[b];
+home.y = hAt(home); const TINT = { "15m": "#dfe6ee", "17m": "#2f6bff", "20m": "#b03cff" };          // the app's gray, blue and purple, stronger: on the dark map they would all come out near white
+const DBS = Q.map(q => q[9]).sort((a, b) => a - b), LO = DBS[Math.floor(DBS.length * .05)], HI = DBS[Math.floor(DBS.length * .95)];          // weak and strong, among these spots
+C = Q.map(q => { const p = spotXZ(q[3], q[4]); p.y = hAt(p); return { q, p, base: baseOf(q[1]), str: HEARD ? clamp((q[9] - LO) / Math.max(6, HI - LO)) : 0, to: 0, L: Math.hypot(p.x, p.z), dx: q[3] >= DX_KM, col: new THREE.Color(TINT[q[2]] || D.colors[q[2]]) }; }); for (const b in TINT) if (b in D.colors) D.colors[b] = TINT[b];
+if (HEARD) U.rush.value = Math.min(1, 1000 / C.length);          // thousands of lines fly at once: their heads would run together into one white light
 U.dim.value.set(Math.min(1, Math.pow(200 / C.length, .85)), Math.min(1, Math.pow(16 / Math.max(1, DXQ.length), .75)));
 scene.add(sky(), land());
 let lines = []; function plan() { C.forEach(c => c.spot = c.view = null); planStory(); scene.remove(...lines); lines.forEach(o => { o.geometry.dispose(); o.material.dispose(); }); scene.add(...lines = [ribbons(), points()]); }          // the lines carry the moments they fly
@@ -448,7 +466,7 @@ function mp4(chunks, avcC, w, h, fps) {
 $("save").onclick = async () => {
   if (busy) { cancel = true; return; }          // the same button stops it
   stop(); busy = true; cancel = false; detail(BEST); controls.filter(i => i !== "save").forEach(i => $(i).disabled = true); $("save").textContent = "Cancel"; const at = last; let msg = "Saved in your downloads";
-  try { const b = await makeVideo(); if (b) { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = `${D.file}-${D.start.slice(0, 10)}-3D${TALL ? "-tall" : ""}${S4 > 1 ? "-4K" : ""}.mp4`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4); } else msg = "Stopped"; } catch (e) { msg = "Could not save: " + e.message; }
+  try { const b = await makeVideo(); if (b) { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = `${D.file}-${D.start.slice(0, 10)}-3D${HEARD ? "-heard" : ""}${TALL ? "-tall" : ""}${S4 > 1 ? "-4K" : ""}.mp4`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4); } else msg = "Stopped"; } catch (e) { msg = "Could not save: " + e.message; }
   busy = false; controls.forEach(i => $(i).disabled = false); $("save").textContent = "Save video"; detail(PLAY); show(at); status.textContent = msg; };
 renderer.domElement.addEventListener("webglcontextlost", () => { stop(); cancel = true; status.textContent = "The graphics card ran out of room → load the page again, or choose Flat"; });
 detail(PLAY); first(); controls.forEach(i => $(i).disabled = false); window.ready3d = true; fitFrame();
