@@ -77,7 +77,9 @@ const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(32, 16 / 9, .
 // tall (a YouTube Short, an Instagram Reel): the words stay inside SAFE, clear of the buttons and the caption those apps lay over the video, as in the flat one
 let TALL = false; const SAFE = { l: 66, r: 910, t: 236, b: 1476 };
 // ---- map pictures ----
-const WORLD = new URL("app/static/world3d/", document.baseURI.replace(/\/+(\?|#|$)/, "$1")).href;
+// Streamlit's site serves the app under /~/+/, and My spots is that address itself, so its last part must stay; elsewhere the last part is the page's name
+const APP_ROOT = new URL(document.baseURI).pathname.match(/^.*?\/~\/\+(?=\/|$)/);
+const WORLD = APP_ROOT ? new URL(APP_ROOT[0] + "/app/static/world3d/", document.baseURI).href : new URL("app/static/world3d/", document.baseURI.replace(/\/+(\?|#|$)/, "$1")).href;
 const img = src => new Promise((ok, no) => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => ok(i); i.onerror = () => no(new Error("no map picture " + src)); i.src = src; });
 async function tex(name, srgb) { const t = new THREE.Texture(await img(`${WORLD}${name}.webp`)); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = 16; t.needsUpdate = true; return t; }
 async function heightTex(name) {            // red = km above the sea, green = water

@@ -56,6 +56,13 @@ class Page3D(unittest.TestCase):
         self.assertNotIn("</script><img", page)
         self.assertEqual(data_of(page)["ref"], d["ref"])
 
+    def test_my_spots_on_streamlits_site_finds_the_map_pictures(self):
+        rule = re.search(r"pathname\.match\(/(.+?)/\);", sv3.page_source()).group(1).replace("\\/", "/")                # My spots is /~/+/ itself there: its + must stay
+        for path in ("/~/+/", "/~/+", "/~/+/log", "/~/+/log/", "/~/+/spots"):
+            self.assertEqual(re.match(rule, path).group(0), "/~/+", path)
+        for path in ("/", "/log", "/log/"):
+            self.assertIsNone(re.match(rule, path), path)
+
     def test_the_map_pictures_are_in_the_app_and_served(self):
         names = set(re.findall(r'(?:tex|heightTex)\("(\w+)"', sv3.page_source()))
         self.assertEqual(len(names), 4)
