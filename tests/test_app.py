@@ -714,9 +714,22 @@ class ComparePage(unittest.TestCase):
         [b for b in at.main.button if b.label == "Close example and see the others"][0].click()
         at.run()
         self.assertEqual(errors(at), [])
-        open_example(at, "quick")
+        open_example(at, "rez")
         self.assertEqual(errors(at), [])
         self.assertEqual(at.session_state["cmp_aim_side"], "Neither")
+
+    def test_the_loop_and_dipole_examples_split_the_result_by_the_dipoles_wire(self):
+        """K5OHY's dipole ran NW to SE in both tests, so it should be best to the NE; the note says which way the loop leans."""
+        from views import test_link
+        for key in ("quick", "rbn"):
+            with self.subTest(key):
+                at = page("compare_page").run()
+                open_example(at, key)
+                self.assertEqual(errors(at), [])
+                ss = at.session_state
+                self.assertEqual((ss["cmp_aim_side"], ss["cmp_aim_kind"], ss["cmp_aim_deg"]), ("B", test_link.AIM_KINDS["wire"], 315))
+                self.assertTrue(any("Broadside" in m.value and "Off the ends" in m.value for m in at.markdown))
+                self.assertTrue(any("wire ran NW to SE" in i.value and "favors the west or south" in i.value for i in at.info))
 
     def test_the_dx_commander_examples_use_two_callsigns_and_the_saved_data(self):
         for key, call, other, band, first in (("dxc20", "M0MCX", "M0XXT", "20m", "Delta loop"),
