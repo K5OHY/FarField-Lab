@@ -5,7 +5,7 @@ new tab, so a loaded log or test is not lost."""
 APPS = (("Antenna Bench", "", "https://k5ohy.github.io/antenna-bench/"),
         ("FarField", " Lab", ""),
         ("HF Terrain", " Lab", "https://hfta-lab.web.app/"),
-        ("POTA", " map", "https://k5ohy.github.io/pota-terrain/"))
+        ("POTA", " Terrain", "https://k5ohy.github.io/pota-terrain/"))
 CSS = """
 <style>
   .stApp { top: 40px; }   /* moves the whole app, its header and its sidebar below the bar */
