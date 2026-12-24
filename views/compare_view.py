@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 import streamlit as st
+from streamlit.errors import StreamlitAPIException
 
 from charts import (
     COLOR_A,
@@ -88,6 +89,8 @@ from compare_stats import (
     round_consistency,
     split_by_labels,
 )
+from compare_picture import CSS as PICTURE_CSS
+from compare_picture import picture_help, picture_summary_html
 from compare_reach import (
     BEAM,
     CONTINENTS,
@@ -712,43 +715,50 @@ def _shared_counts_note(an, noun):
     return text
 
 
-_FOLD_CSS = ("<style>.st-key-full_summary details{border:1.5px solid rgba(128,128,128,.55)}"
-             ".st-key-full_summary summary:hover{background:rgba(128,128,128,.12)}</style>")
+_FOLD_CSS = ("<style>:is(.st-key-full_summary,.st-key-picture_help) details{border:1.5px solid rgba(128,128,128,.55)}"
+             ":is(.st-key-full_summary,.st-key-picture_help) summary:hover{background:rgba(128,128,128,.12)}</style>")
 
 
-def _main_line(an, names, rounds):
-    """The full summary's main numbers in one line for the top of the Quick look: the dB with its range, how many stations it
-    rests on, and the rounds, e.g. '+4.4 dB (95% range 2.7–6.0) · 40 stations compared · Doublet stronger in 4 of 4 rounds'."""
+def _main_line(an, names):
+    """The main numbers in one line for the top of the Quick look: the dB with its range and how many stations it rests on, e.g.
+    'Doublet +4.4 dB (95% range 2.7–6.0) · 40 stations compared'."""
     s = an["strength"]
     if not s["n"]:
         return ""
     side = "A" if s["mean"] > 0 else "B"
     lo, hi = (s["lo"], s["hi"]) if side == "A" else (-s["hi"], -s["lo"])
-    parts = ["±0 dB" if abs(s["mean"]) < 0.05 else f"+{abs(s['mean']):.1f} dB (95% range {lo:.1f}–{hi:.1f})",
-             f"{s['n']} station{'s' if s['n'] != 1 else ''} compared"]
-    if rounds is not None and len(rounds) >= 3:
-        a_r, b_r = int((rounds["delta"] > 0).sum()), int((rounds["delta"] < 0).sum())
-        lead, ahead = ("A", a_r) if a_r >= b_r else ("B", b_r)
-        parts.append(f"{esc(names[lead])} stronger in {ahead} of {len(rounds)} rounds")
-    return " · ".join(parts)
+    span = "" if math.isnan(lo) else f" (95% range {lo:.1f}–{hi:.1f})"
+    lead = "±0 dB" if abs(s["mean"]) < 0.05 else f"{esc(names[side])} +{abs(s['mean']):.1f} dB"
+    return f"{lead}{span} · {s['n']} station{'s' if s['n'] != 1 else ''} compared"
 
 
-def _quick_look(an, verdict, names, units, dx_info, aim, aim_table, rounds=None):
-    """The answer at a glance, above the full summary, kept to about a third of a screen: one line with the full summary's main
-    numbers under it, who was louder where (overall, by where a directional antenna points or by the compass directions that
-    stood out, and DX), and beside it a small compass rose and the counts."""
-    q = quick_look(an, verdict, dx_info, aim_table, KM_PER_MILE if units == "mi" else 1)
-    color = {"A": COLOR_A, "B": COLOR_B}.get(q["winner"], "inherit")
+# st.html and st.markdown strip drawings (SVG) out, so the card is put in by a component; its text is made safe in compare_picture
+_PICTURE = st.components.v2.component(
+    "picture_summary", html='<div id="card"></div>', css=PICTURE_CSS,
+    js='export default function({ data, parentElement }) { parentElement.querySelector("#card").innerHTML = data.html }')
+
+
+def _picture_summary(an, q, names, units, home, aim, rounds):
+    """The answer as pictures, first on the page: the map, the dial, who heard you and each pair."""
+    with st.container(border=True, key="picture_summary"):
+        html = picture_summary_html(an, q, names, units, home, aim, rounds)
+        try:
+            _PICTURE(data={"html": html}, key="picture_card")
+        except StreamlitAPIException:                    # the component is not there (the test runner has none): the words without the drawings
+            st.html(f"<style>{PICTURE_CSS}</style>{html}")
+
+
+def _quick_look(an, q, names, units, aim):
+    """Right under the pictures, in a slim strip: who was louder where with each range (overall, by where a directional antenna
+    points or by the compass directions that stood out, and DX), a small compass rose, the DX count and the farthest station.
+    What the pictures already show (the verdict, who heard you) is not said again."""
     with st.container(border=True, key="quick_look"):
-        main = _main_line(an, names, rounds)
-        st.markdown(f'<div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px">'
-                    f'<span style="font-size:.68rem;letter-spacing:.1em;opacity:.6;font-weight:700">QUICK LOOK</span>'
-                    f'<span style="font-size:1.35rem;font-weight:800;color:{color}">{"✔" if q["winner"] else "≈"} {esc(q["text"])}</span>'
-                    f'<span style="font-size:.95rem;opacity:.75">{q["sub"]}</span></div>'
-                    + (f'<div style="font-size:.88rem;opacity:.75;margin-top:-2px">{main}</div>' if main else ""),
-                    unsafe_allow_html=True)
-        tiles = [(f"{label} ({units})" if label == "Farthest" else ("Only one" if label == "Heard only one" else label), a, b, w)
-                 for label, a, b, w in q["tiles"]]
+        main = _main_line(an, names)
+        st.markdown('<div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px">'
+                    '<span style="font-size:.68rem;letter-spacing:.1em;opacity:.6;font-weight:700">QUICK LOOK</span>'
+                    f'<span style="font-size:.88rem;opacity:.75">{main}</span></div>', unsafe_allow_html=True)
+        tiles = [(f"{label} ({units})" if label == "Farthest" else label, a, b, w)
+                 for label, a, b, w in q["tiles"] if label in ("DX stations", "Farthest")]
         bars, side = st.columns([1.6, 1.15], vertical_alignment="center")
         bars.markdown(quick_bars_html(q["rows"], names), unsafe_allow_html=True)
         with side:
@@ -1868,9 +1878,13 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
         means_a, means_b = sector_means(ta_all), sector_means(tb_all)
     with top:
         st.markdown(_headline_html(names, ", ".join(sorted(set(map_a["band"]) | set(map_b["band"])))), unsafe_allow_html=True)
-        _quick_look(an, verdict, names, units, dx_info, aim, aim_table, rounds)
+        q = quick_look(an, verdict, dx_info, aim_table, KM_PER_MILE if units == "mi" else 1)
+        _picture_summary(an, q, names, units, home, aim, rounds)
+        _quick_look(an, q, names, units, aim)
         st.markdown(_FOLD_CSS, unsafe_allow_html=True)
-        with st.expander("📋 **Full summary**: every number, and how sure it is", key="full_summary"):
+        with st.expander("🖼️ **What do these pictures mean?**", key="picture_help"):
+            st.markdown(picture_help(an, units, aim, rounds))
+        with st.expander("📋 **Every number, in words**, and how sure it is", key="full_summary"):
             st.caption(_setup_line(sep, names, kind))
             st.markdown(_summary_tiles_html(an, names, rounds, noun), unsafe_allow_html=True)
             st.markdown(verdict_card_html(verdict), unsafe_allow_html=True)

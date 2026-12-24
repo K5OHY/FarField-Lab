@@ -36,7 +36,7 @@ For a long test with one antenna for 30 minutes or an hour at a time, or for a q
 3. Click **Load spots**.
 4. The page guesses how you switched. In **Check how this test was set up**, name your antennas if you like, then check **How did you switch antennas?**, **Transmissions in your test**, **Starting at (UTC)**, **Order** and the **Antenna** column against your notes. Fix any row that is wrong. A beam, dipole or doublet? Set **Directional antenna (optional)** too.
 5. Click **This matches what I did: show the result**.
-6. Read the **Quick look** card first. Every number, in words, is in **📋 Full summary** under it.
+6. Read the pictures at the top first, then the **Quick look** right under them. The same result in words is in **📋 Every number, in words**.
 
 ## Read the result
 
@@ -49,17 +49,30 @@ Click **Show me an example** and open *40m loop vs 20m dipole* (12 transmissions
 
 A side is called ahead only when the whole range is on its side of zero and the gap is at least 1 dB. A smaller gap is called *no meaningful difference*. That does not prove the antennas are identical.
 
+### The picture summary
+
+The answer as pictures, at the top of the result. Blue = A, orange = B.
+
+- **One line:** the verdict, plus *but it depends on direction* when each antenna was stronger somewhere.
+- **The map:** a dot = a station that heard both, in the louder side's colour. Bigger = bigger difference. A ring = heard only that one.
+  - Shaded = a direction that is sure, and where the stations on the map agree. Its dB is in the nearest corner.
+  - The map goes far enough for 9 in 10 stations. An arrow at the edge = a station farther away.
+  - A wire antenna is drawn as a dashed line, a beam as an arrow, if you set one.
+- **How much louder:** the needle is the average, the bright band its 95% range. Band clear of *even* → sure.
+- **Who heard you:** a dot for each station: only A, both (grey), only B.
+- **Same each time?** A bar for each pair of transmissions (3 pairs or more). Same way, same height → steady. Jumping → fading.
+
 ### The Quick look
 
-The same answer as pictures, at the top of the result, in one small card:
+A slim strip right under the pictures:
 
-- **One line:** the verdict, plus *but it depends on direction* when each antenna was stronger somewhere. Under it, the main numbers: the dB with its 95% range, how many stations it rests on, and how many rounds each was stronger in.
+- **Main numbers:** the dB with its 95% range, and how many stations it rests on.
 - **Who was louder, and where:** one thin bar per row. Blue to the left = A louder, orange to the right = B louder. Bar = average, line = 95% range. The number names the winner (*Doublet +3.5 dB*). ✓ = sure (the range is clear of zero). A grey row = not sure. Why: see [Directional antennas](#directional-antennas).
   - Rows: **Overall**, then the directions that stood out (or the front, sides and back of a directional antenna, if you set one), then **DX**. The number after each row's name is how many stations.
 - **Compass rose:** the same colours by direction. A wire antenna is drawn as a dashed line, a beam as an arrow.
-- **Counts:** A against B for *Heard you*, *Only one*, *DX stations* and *Farthest*. ✔ = clearly more.
+- **Counts:** A against B for *DX stations* and *Farthest*. ✔ = clearly more.
 
-Open **📋 Full summary** under the card for every number, in words, and how sure each one is.
+Under it, **What do these pictures mean?** explains the card in a few lines, and **📋 Every number, in words** has the whole result and how sure each part is.
 
 ## Look deeper
 

@@ -20,6 +20,7 @@ The **Help** page in the app has one tab for each part: **Start here** (the READ
 | `disk_cache.py` | Remembers days that are over (the RBN file, WSPR spots and who was on the band), so each is fetched once and wspr.live's limit of 20 requests a minute is not used up on repeats |
 | `maps.py` | The interactive map of who heard you |
 | `charts.py` | The charts and tables for comparisons and the session report |
+| `compare_picture.py` | The Compare page's picture summary: map, dial, dots and pair bars, as HTML with drawings |
 | `pdfs.py` | Builds the PDF reports from those charts and tables |
 | `compare_stats.py` | The A/B maths and the plain-English summary |
 | `report_pdf.py` | Lays out the PDF reports |
