@@ -369,7 +369,7 @@ def _direction_page(p, ctx, q):
     rows = [r for r in q["rows"] if r.get("dir")]
     if not rows:  # no direction stood out: every compass direction with enough stations
         from compare_reach import direction_rows
-        rows = [r for r in direction_rows(an["shared"], ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]) if r["n"]]
+        rows = [r for r in direction_rows(an["shared"], ["N", "NE", "E", "SE", "S", "SW", "W", "NW"], an.get("pairs")) if r["n"]]
     x0 = M + 3.5
     aim = ctx.get("aim")
     head = ({"wire": f"{short(names[aim[0]], 18)}: wire along {aim[2]:.0f}°–{(aim[2] + 180) % 360:.0f}°",

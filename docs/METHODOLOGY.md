@@ -55,9 +55,12 @@ The two strength methods do not always use the same observations. The paired met
 | Strength range, paired tests | 95% bootstrap range of the receiver average (4,000 resamples of the receivers), then widened for fading at the transmitting end (below) |
 | Strength range, unpaired tests, fewer than 40 receivers | Student's t interval, because a bootstrap on a few receivers comes out too narrow |
 | Per-receiver gain with at least 3 reports on each antenna (one-receiver view; the table, range chart and map on Receiver by receiver) | Welch's unequal-variance interval on the two dB means. Reports minutes apart fade together, so it can run a little narrow |
-| A direction or distance band | 99% bootstrap range (about 14 bands are checked at once), counted only with at least 4 receivers and a difference of more than 2 dB |
+| A direction or distance band | 99% bootstrap range (about 14 bands are checked at once), counted only with at least 4 receivers and a difference of more than 2 dB, and only when the band's own 95% range (next row) leaves out zero too |
+| The 95% range of a direction, an antenna's group (broadside, front…) or DX | The same method as the whole test, from that part's own receivers and rounds, so the same receivers always get the same range |
 
 **Fading at the transmitting end.** Fading moves every receiver at once, so counting receivers as independent flags differences that are only fading. For paired tests, the range is widened: with 4 or more rounds, by the measured round-to-round spread of the averages, and with fewer rounds by 0.85 dB per pair (the spread of identical-antenna pairs measured on real WSPR data, 0.84 dB over 43 pairs). The final range is the wider of the receiver-based range and this one. That is a practical correction, not a full hierarchical resampling of receivers and rounds, and the program does not claim it is one.
+
+The same widening is applied to every direction, antenna group and DX row, from the rounds of the receivers in it. A round needs 3 of those receivers, as for the whole test; in a small group that can leave fewer than 4 rounds, and then every round any of them heard counts.
 
 ## 5. How a summary is decided
 
@@ -124,6 +127,16 @@ Each range covers A, B, A, B and A, B, B, A. What it shows: with identical anten
 | Everything on (the main table) | 94% | 94% | 82% | 91% |
 
 With 250 tests a cell, a figure is uncertain by about 2 points either way. Two things stand out. Even with complete data the range holds the truth about 91 to 93% of the time, not 95%, so the interval itself is slightly narrow. And losing the weak reports costs the longer tests about 5 points: a receiver that can only just decode the weaker antenna is kept only when that antenna's reports happen to be strong enough, which shrinks the measured gap, so the range is centred a little short of the truth. That second effect is a selection effect (the comparison is among receivers that decoded both), not an error in the arithmetic. It is a reason to treat the range as slightly optimistic.
+
+**Directions, with equal antennas.** `python simulate_validation.py 300 directions` makes up tests of two equal antennas, splits them into the three groups of a wire (broadside, in between, off the ends) and counts how often a group is marked sure although nothing is there. A, B, B, A, 300 tests per row:
+
+| Transmissions | A group marked sure | A test with at least one | The same with the fading left out |
+| --- | --- | --- | --- |
+| 8 | 4% | 11% | 10% and 28% |
+| 12 | 4% | 11% | 8% and 20% |
+| 24 | 10% | 25% | 9% and 24% |
+
+Counting the fading matters most in a short test, where a few rounds decide everything. In a longer one the fading averages out, and what is left is the narrowness described above and the three chances to be wrong in each test. So a single direction with a ✓ is good evidence, not proof.
 
 The "chance this lead is real" figures in the summary text (for example "a lead this big would still show up about 30% of the time if they were equal") are approximate. They come from the width of the final range, as if it were a t interval, so they are as rough as the range itself.
 

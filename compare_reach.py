@@ -11,7 +11,7 @@ import re
 import numpy as np
 import pandas as pd
 
-from compare_stats import ALPHA, BIN_MIN_SHARED, KM_PER_MILE, MIN_DISCORDANT, SECTOR_NAMES, bootstrap_mean_ci, mcnemar_exact
+from compare_stats import ALPHA, BIN_MIN_SHARED, KM_PER_MILE, MIN_DISCORDANT, SECTOR_NAMES, mcnemar_exact, strength_range
 
 CONTINENTS = {"NA": "North America", "SA": "South America", "EU": "Europe", "AF": "Africa", "AS": "Asia", "OC": "Oceania",
               "AN": "Antarctica"}
@@ -45,15 +45,15 @@ def compass(bearing):
     return SECTOR_NAMES[int(((float(bearing) + 22.5) % 360) // 45)]
 
 
-def _range(values):
-    """Average and 95 % range of A-minus-B differences (nan when there are too few to say)."""
-    values = np.asarray(values, dtype=float)
-    if not len(values):
+def _range(deltas, pairs=None):
+    """Average and 95 % range of these receivers' A-minus-B differences (nan when there are too few to say), by the same rule as
+    the whole test: `pairs` is analyze()'s, so the fading that moves all of them together widens the range (None: no pairs)."""
+    if not len(deltas):
         return math.nan, math.nan, math.nan
-    if len(values) < BIN_MIN_SHARED:
-        return float(values.mean()), math.nan, math.nan
-    lo, hi = bootstrap_mean_ci(values, n_boot=1500)
-    return float(values.mean()), float(lo), float(hi)
+    if len(deltas) < BIN_MIN_SHARED:
+        return float(deltas.mean()), math.nan, math.nan
+    lo, hi = strength_range(deltas, pairs)
+    return float(deltas.mean()), float(lo), float(hi)
 
 
 # ------------------------------------------------------------------ heard only one antenna
@@ -77,7 +77,7 @@ def _left_in(left, members=None, mask=None):
     return len(picked), (float(picked["delta"].mean()) if len(picked) else math.nan)
 
 
-def dx_breakdown(ta, tb, shared, home_continent, continent=continent_of, left=None):
+def dx_breakdown(ta, tb, shared, home_continent, continent=continent_of, left=None, pairs=None):
     """How each side did with DX, a receiver on a continent other than `home_continent`. Returns None when the home continent
     is not known, else {'rows': one row per DX continent (heard A, heard B, only A, only B, compared, A-minus-B average and
     95 % range), 'total': the same for all DX together, 'only_a' / 'only_b': the DX receivers that heard only that side}."""
@@ -89,7 +89,7 @@ def dx_breakdown(ta, tb, shared, home_continent, continent=continent_of, left=No
     def row(label, members):
         a, b = set(ta.index) & members, set(tb.index) & members
         compared = shared[shared.index.isin(members)]
-        mean, lo, hi = _range(compared["delta"])
+        mean, lo, hi = _range(compared["delta"], pairs)
         n_left, left_delta = _left_in(left, members)
         return {"label": label, "a": len(a), "b": len(b), "only_a": len(a - b), "only_b": len(b - a), "both": len(a & b),
                 "compared": len(compared), "delta": mean, "lo": lo, "hi": hi, "left": n_left, "left_delta": left_delta}
@@ -150,7 +150,7 @@ def _in(off, lo, hi):
     return (off >= lo) & (off < hi)
 
 
-def aim_breakdown(ta, tb, shared, aim_deg, kind, left=None):
+def aim_breakdown(ta, tb, shared, aim_deg, kind, left=None, pairs=None):
     """The comparison split by where a directional antenna is best. One row per group (front / sides / back, or broadside /
     in between / off the ends): how many receivers heard each side, only one side, were compared, and the A-minus-B average
     with its 95 % range."""
@@ -160,7 +160,7 @@ def aim_breakdown(ta, tb, shared, aim_deg, kind, left=None):
     for label, lo, hi in AIM_GROUPS[kind]:
         a, b = set(ta.index[_in(off_a, lo, hi)]), set(tb.index[_in(off_b, lo, hi)])
         compared = shared[_in(off_s, lo, hi)] if len(shared) else shared
-        mean, rlo, rhi = _range(compared["delta"]) if len(compared) else (math.nan, math.nan, math.nan)
+        mean, rlo, rhi = _range(compared["delta"], pairs) if len(compared) else (math.nan, math.nan, math.nan)
         n_left, left_delta = (_left_in(left, mask=_in(off_aim(left["bearing_a"], aim_deg, kind), lo, hi))
                               if left is not None and len(left) else (0, math.nan))
         rows.append({"label": label, "note": AIM_NOTES[kind][label], "a": len(a), "b": len(b), "only_a": len(a - b),
@@ -187,7 +187,7 @@ def aim_point(table, names, side, kind, aim_deg, receiver_word="receiver"):
 
 # ------------------------------------------------------------------ the quick look
 
-def direction_rows(shared, labels):
+def direction_rows(shared, labels, pairs=None):
     """For the compass directions in `labels` (N, NE, …): the A-minus-B average, its 95 % range and how many receivers, from
     the receivers compared in that 45° sector."""
     if not len(shared):
@@ -196,7 +196,7 @@ def direction_rows(shared, labels):
     rows = []
     for label in labels:
         d = shared.loc[sector == SECTOR_NAMES.index(label), "delta"]
-        mean, lo, hi = _range(d)
+        mean, lo, hi = _range(d, pairs)
         rows.append({"label": f"Toward {label}", "n": len(d), "delta": mean, "lo": lo, "hi": hi})
     return rows
 
@@ -246,7 +246,7 @@ def quick_look(an, verdict, dx, aim_table, km_per_unit):
         rows += [_group_row(g, dir=True) for _, g in aim_table.iterrows()]
     else:
         called = [d["label"] for _, d in an["direction"].iterrows() if d["call"] and d["basis"] == "stronger"]
-        rows += [dict(x, dir=True) for x in direction_rows(an["shared"], called)]
+        rows += [dict(x, dir=True) for x in direction_rows(an["shared"], called, an.get("pairs"))]
     if dx and (dx["total"]["compared"] or dx["total"].get("left")):
         rows.append(_group_row(dict(dx["total"], label="DX")))
     sides = {sure_side(x) for x in rows if x.get("dir")} | {c for c in an["direction"]["call"] if c in ("A", "B")}

@@ -1816,8 +1816,8 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
                                                if close_in_time >= 1 else "a minute") +
                 " of each other, so they saw the same band conditions and the time of day is not a concern here.")
         home_cont = continent_of(callsign) if callsign else ""
-        dx_info = dx_breakdown(an["ta"], an["tb"], an["shared"], home_cont, left=an.get("shared_left"))
-        aim_table = aim_breakdown(an["ta"], an["tb"], an["shared"], aim[2], aim[1], left=an.get("shared_left")) if aim else None
+        dx_info = dx_breakdown(an["ta"], an["tb"], an["shared"], home_cont, left=an.get("shared_left"), pairs=an.get("pairs"))
+        aim_table = aim_breakdown(an["ta"], an["tb"], an["shared"], aim[2], aim[1], left=an.get("shared_left"), pairs=an.get("pairs")) if aim else None
         icons = [icon for icon, _ in verdict["points"]]
         extra = [("\U0001F310", dx_point(dx_info, names, noun, units))] if dx_info else []
         if aim_table is not None:

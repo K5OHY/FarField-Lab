@@ -105,6 +105,14 @@ def receiver_table(spots, locs, home, method="snr"):
 
 # ------------------------------------------------------------------ paired comparison
 
+def pair_differences(spots_a, spots_b, offset=0.0):
+    """Every receiver's A minus B in every round it heard both (spotter, round, snr_a, snr_b, delta). `offset` (dB) is added to B."""
+    a = spots_a.groupby(["spotter", "round"])["snr"].median().rename("snr_a")
+    b = (spots_b.groupby(["spotter", "round"])["snr"].median() + offset).rename("snr_b")
+    pairs = pd.concat([a, b], axis=1, join="inner").reset_index()
+    return pairs.assign(delta=pairs["snr_a"] - pairs["snr_b"])
+
+
 def paired_shared(spots_a, spots_b, locs, home, offset=0.0):
     """The same-receiver comparison for tests where the antennas alternate: for every round (an A transmission and the
     B one right next to it) take each receiver that heard both, and the difference A minus B. A receiver's answer is
@@ -112,13 +120,10 @@ def paired_shared(spots_a, spots_b, locs, home, offset=0.0):
     drift mostly cancels, and a receiver that only heard a few rounds still counts. `offset` (dB) is added to B first
     to correct a transmit-power difference. Returns (table, round_means): the same columns as the unpaired table plus
     `pairs`, and the average A minus B in each round (how the pairs came out, one number per pair)."""
-    a = spots_a.groupby(["spotter", "round"])["snr"].median().rename("snr_a")
-    b = (spots_b.groupby(["spotter", "round"])["snr"].median() + offset).rename("snr_b")
-    pairs = pd.concat([a, b], axis=1, join="inner").reset_index()
+    pairs = pair_differences(spots_a, spots_b, offset)
     cols = ["snr_a", "snr_b", "delta", "pairs", "km_a", "bearing_a", "km_b", "bearing_b"]
     if pairs.empty:
         return pd.DataFrame(columns=cols, index=pd.Index([], name="skimmer")), pd.Series(dtype=float)
-    pairs["delta"] = pairs["snr_a"] - pairs["snr_b"]
     by_round = pairs.groupby("round")["delta"].agg(["mean", "size"])
     round_means = by_round.loc[by_round["size"] >= 3, "mean"]  # a round only counts if enough receivers heard both
     per = pairs.groupby("spotter").agg(snr_a=("snr_a", "median"), snr_b=("snr_b", "median"),
@@ -646,6 +651,33 @@ def widen_for_fading(lo, hi, mean, round_means):
     return min(lo, mean - t * se), max(hi, mean + t * se)
 
 
+def group_round_means(pairs, members):
+    """The average A minus B in each round, from the receivers in `members` only. A round needs 3 of them, as for the whole test.
+    In a small group that can leave too few rounds to measure the fading (4), and then every round any of them heard counts."""
+    by_round = pairs[pairs["spotter"].isin(members)].groupby("round")["delta"].agg(["mean", "size"])
+    enough = by_round.loc[by_round["size"] >= 3, "mean"]
+    return enough if len(enough) >= 4 else by_round["mean"] if len(by_round) >= 4 else enough
+
+
+def strength_range(deltas, pairs=None):
+    """The 95 % range of the average of `deltas` (A minus B, one per receiver, indexed by receiver): the one rule for the whole
+    test and for every part of it (a direction, a distance, DX), so the same receivers always get the same range. `pairs` is the
+    table of pair_differences for an alternating test, whose range is widened for the fading seen in these receivers' own rounds;
+    None for a test without pairs, where a few receivers get the t interval because a bootstrap comes out too narrow."""
+    x = deltas.to_numpy(dtype=float)
+    n = len(x)
+    if n < 2:
+        return math.nan, math.nan
+    lo, hi = bootstrap_mean_ci(x)
+    mean = float(x.mean())
+    if pairs is not None:
+        return widen_for_fading(lo, hi, mean, group_round_means(pairs, deltas.index))
+    if n < 40:
+        half = t_crit(n - 1) * float(x.std(ddof=1)) / math.sqrt(n)
+        return mean - half, mean + half
+    return lo, hi
+
+
 def distance_bins(units):
     """(edges in km, labels) for the distance breakdown, in the user's units."""
     k = KM_PER_MILE if units == "mi" else 1.0
@@ -659,7 +691,7 @@ def _bin_of(series, inner_edges):
     return pd.Series(np.searchsorted(inner_edges, series.to_numpy(), side="right"), index=series.index)
 
 
-def _breakdown(ta, tb, shared, bin_a, bin_b, bin_shared, labels, widen=0.0, allow_counts=True, left=None, bin_left=None):
+def _breakdown(ta, tb, shared, bin_a, bin_b, bin_shared, labels, widen=0.0, allow_counts=True, left=None, bin_left=None, pairs=None):
     """One row per bin. `left` are the stations that heard both but that the Receiver by receiver setting left out (too few
     reports): each row counts them (`left`) and gives their average (`left_delta`), so a bin they alone fill is not shown as
     empty. They never change the row's own figures or its call."""
@@ -671,13 +703,19 @@ def _breakdown(ta, tb, shared, bin_a, bin_b, bin_shared, labels, widen=0.0, allo
         left_delta = float(lf["delta"].mean()) if n_left else math.nan
         sh = shared[bin_shared == i]
         delta = float(sh["delta"].mean()) if len(sh) else math.nan
+        unsettled = False
         call, basis = "", ""  # "" not None: pandas turns a missing string into NaN, which is truthy
         if len(sh) >= BIN_MIN_SHARED and abs(delta) >= DIRECTION_EDGE_DB:
             lo, hi = bootstrap_mean_ci(sh["delta"].to_numpy(), n_boot=1500, alpha=BIN_ALPHA)
-            if lo - widen > 0 or hi + widen < 0:  # about 14 bins are checked at once, so each must hold up at a stricter level
-                call, basis = ("A" if delta > 0 else "B"), "stronger"
+            own_lo, own_hi = strength_range(sh["delta"], pairs)  # and the range shown for these receivers must leave out zero too
+            # about 14 bins are checked at once, so each must hold up at a stricter level
+            if lo - widen > 0 or hi + widen < 0:
+                if own_lo > 0 or own_hi < 0:
+                    call, basis = ("A" if delta > 0 else "B"), "stronger"
+                else:
+                    unsettled = True  # one side louder but not surely: no call, and not one for the other side by counting either
         hint = ""  # a clear difference in how many receivers heard each side, which a short test cannot call: worth a look
-        if not call and abs(na - nb) >= max(3, 0.3 * max(na, nb)):
+        if not call and not unsettled and abs(na - nb) >= max(3, 0.3 * max(na, nb)):
             if allow_counts:
                 call, basis = ("A" if na > nb else "B"), "more receivers"
             else:
@@ -687,22 +725,22 @@ def _breakdown(ta, tb, shared, bin_a, bin_b, bin_shared, labels, widen=0.0, allo
     return pd.DataFrame(rows)
 
 
-def distance_breakdown(ta, tb, shared, units, widen=0.0, allow_counts=True, left=None):
+def distance_breakdown(ta, tb, shared, units, widen=0.0, allow_counts=True, left=None, pairs=None):
     edges_km, labels = distance_bins(units)
     inner = edges_km[1:-1]
     has_left = left is not None and len(left)
     return _breakdown(ta, tb, shared, _bin_of(ta["km"], inner), _bin_of(tb["km"], inner),
                       _bin_of(shared["km_a"], inner), labels, widen, allow_counts,
-                      left if has_left else None, _bin_of(left["km_a"], inner) if has_left else None)
+                      left if has_left else None, _bin_of(left["km_a"], inner) if has_left else None, pairs)
 
 
-def direction_breakdown(ta, tb, shared, widen=0.0, allow_counts=True, left=None):
+def direction_breakdown(ta, tb, shared, widen=0.0, allow_counts=True, left=None, pairs=None):
     def sector(bearing):
         return ((bearing + 22.5) % 360 // 45).astype(int)
     has_left = left is not None and len(left)
     return _breakdown(ta, tb, shared, sector(ta["bearing"]), sector(tb["bearing"]),
                       sector(shared["bearing_a"]), SECTOR_NAMES, widen, allow_counts,
-                      left if has_left else None, sector(left["bearing_a"]) if has_left else None)
+                      left if has_left else None, sector(left["bearing_a"]) if has_left else None, pairs)
 
 
 # ------------------------------------------------------------------ who was actually listening
@@ -773,7 +811,7 @@ def analyze(spots_a, spots_b, locs, home, power_a=None, power_b=None, normalize=
     offset = (power_a - power_b) if (normalize and power_a is not None and power_b is not None) else 0.0
     tb = tb.assign(snr=tb["snr"] + offset)
     paired = "round" in spots_a.columns and "round" in spots_b.columns
-    round_means = None
+    round_means = pairs = None
     cut_a, cut_b, cut_info = spots_a, spots_b, None
     ta_s, tb_s = ta, tb
     how = "linear" if (linear and not paired) else "snr"
@@ -791,6 +829,7 @@ def analyze(spots_a, spots_b, locs, home, power_a=None, power_b=None, normalize=
             cut_a, cut_b = spots_a, spots_b
     if paired:
         shared, round_means = paired_shared(cut_a, cut_b, locs, home, offset)
+        pairs = pair_differences(cut_a, cut_b, offset)
     else:
         shared = ta_s.join(tb_s, how="inner", lsuffix="_a", rsuffix="_b")
         shared["delta"] = shared["snr_a"] - shared["snr_b"]
@@ -843,15 +882,9 @@ def analyze(spots_a, spots_b, locs, home, power_a=None, power_b=None, normalize=
 
     d = shared["delta"].to_numpy()
     n = len(d)
-    lo, hi = bootstrap_mean_ci(d) if n >= 2 else (math.nan, math.nan)
+    lo, hi = strength_range(shared["delta"], pairs)
     mean = float(d.mean()) if n else math.nan
     sd = float(d.std(ddof=1)) if n >= 2 else math.nan
-    if not paired and 2 <= n < 40:
-        # with only a few stations the bootstrap range comes out too narrow; use the t interval instead
-        t_value = t_crit(n - 1)
-        lo, hi = mean - t_value * sd / math.sqrt(n), mean + t_value * sd / math.sqrt(n)
-    if paired and n >= 2:
-        lo, hi = widen_for_fading(lo, hi, mean, round_means)
     gap = shared["gap"].to_numpy()
     wins_a, wins_b = int((gap > 0).sum()), int((gap < 0).sum())
     p_ahead = math.nan  # how likely it is that the side the average favours really is ahead
@@ -878,7 +911,7 @@ def analyze(spots_a, spots_b, locs, home, power_a=None, power_b=None, normalize=
             dx_call = "A" if far_a["km"] > far_b["km"] else "B"
 
     return {
-        "ta": ta, "tb": tb, "shared": shared, "shared_all": shared_all, "shared_left": shared_left,
+        "ta": ta, "tb": tb, "shared": shared, "shared_all": shared_all, "shared_left": shared_left, "pairs": pairs,
         "reach": {"a": len(heard_a), "b": len(heard_b), "only_a": only_a, "only_b": only_b, "both": both,
                   "p": reach_p, "call": reach_call, "rounds": reach_rounds, "lead": reach_lead, "chance": reach_chance, "spots_a": len(spots_a), "spots_b": len(spots_b),
                   "spots_all_a": n_all_a, "spots_all_b": n_all_b},
@@ -887,9 +920,9 @@ def analyze(spots_a, spots_b, locs, home, power_a=None, power_b=None, normalize=
                      "wins_a": wins_a, "wins_b": wins_b, "ties": n - wins_a - wins_b,
                      "p_sign": mcnemar_exact(wins_a, wins_b), "call": strength_call, "lean": lean},
         "dx": {"a": far_a, "b": far_b, "call": dx_call},
-        "distance": (distance_breakdown(ta, tb, shared, units, widen, not few_pairs, shared_left)
+        "distance": (distance_breakdown(ta, tb, shared, units, widen, not few_pairs, shared_left, pairs)
                      if n or len(ta) or len(tb) else pd.DataFrame()),
-        "direction": direction_breakdown(ta, tb, shared, widen, not few_pairs, shared_left),
+        "direction": direction_breakdown(ta, tb, shared, widen, not few_pairs, shared_left, pairs),
         "power": {"a": power_a, "b": power_b, "offset": offset,
                   "applied": bool(offset), "mismatch": power_a is not None and power_b is not None
                   and abs(power_a - power_b) >= 0.5, "normalize": normalize},

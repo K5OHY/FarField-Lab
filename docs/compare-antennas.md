@@ -54,7 +54,7 @@ A side is called ahead only when the whole range is on its side of zero and the 
 The same answer as pictures, at the top of the result, in one small card:
 
 - **One line:** the verdict, plus *but it depends on direction* when each antenna was stronger somewhere. Under it, the main numbers: the dB with its 95% range, how many stations it rests on, and how many rounds each was stronger in.
-- **Who was louder, and where:** one thin bar per row. Blue to the left = A louder, orange to the right = B louder. Bar = average, line = 95% range. The number names the winner (*Doublet +3.5 dB*). ✓ = sure (the range is clear of zero). A grey row = not sure.
+- **Who was louder, and where:** one thin bar per row. Blue to the left = A louder, orange to the right = B louder. Bar = average, line = 95% range. The number names the winner (*Doublet +3.5 dB*). ✓ = sure (the range is clear of zero). A grey row = not sure. Why: see [Directional antennas](#directional-antennas).
   - Rows: **Overall**, then the directions that stood out (or the front, sides and back of a directional antenna, if you set one), then **DX**. The number after each row's name is how many stations.
 - **Compass rose:** the same colours by direction. A wire antenna is drawn as a dashed line, a beam as an arrow.
 - **Counts:** A against B for *Heard you*, *Only one*, *DX stations* and *Farthest*. ✔ = clearly more.
@@ -251,6 +251,14 @@ Set it in **Check how this test was set up** → **Directional antenna (optional
 
 The groups are in the **Quick look** card. Each shows who was louder there, from the stations that heard both: ✓ = sure, grey = not sure. A wire is usually best broadside and a vertical off the ends, so the overall figure can look close even when each wins its own directions.
 
+**Why a direction can be not sure**, even with many stations:
+
+- Fading on your end moves every station up or down together, once per transmission. More stations do not average that out. More A/B pairs do.
+- So each direction's range is widened by how much its own pairs disagree, the same way as **Overall**.
+- *Example.* 20m doublet test, *In between*, 29 stations: the four pairs gave the doublet +3.7, +0.7, -0.4 and +2.3 dB. Average +1.5 dB, range -1.4 to +4.3 → not sure.
+- To settle it: a longer test (16–28 transmissions), and again on another day.
+- Several directions are checked at once, so now and then one gets a ✓ by luck. Trust a ✓ more when it fits how the antenna should work, or when it comes back in a second test.
+
 </details>
 
 ### How the comparison works
@@ -331,7 +339,7 @@ $$\bar{G} = \frac{1}{N} \sum_{r=1}^{N} G_r$$
 
 This gives equal weight to each receiver callsign, not to each place. Receivers at one site share a path and a noise level, so they are not fully independent, and where several share a site the stated range can be narrower than the real uncertainty.
 
-**The 95% range** says how uncertain that average is, and the app uses a few methods depending on the test. For the standard comparison it resamples the receivers (a bootstrap). For an alternating test it also widens that range when needed to allow for fading from one pair of transmissions to the next, which moves every receiver together. For short unpaired tests and for the linear-power check it uses the Student t interval, $\bar{G} \pm t_{0.975,N-1} s/\sqrt{N}$, where $s$ is the standard deviation of the $G_r$ and $t$ is the Student t critical value for $N-1$ degrees of freedom. A range is not a guarantee that the true difference lies inside it.
+**The 95% range** says how uncertain that average is, and the app uses a few methods depending on the test. For the standard comparison it resamples the receivers (a bootstrap). For an alternating test it also widens that range when needed to allow for fading from one pair of transmissions to the next, which moves every receiver together. Each direction and the DX row get their range the same way, from their own receivers and pairs. For short unpaired tests and for the linear-power check it uses the Student t interval, $\bar{G} \pm t_{0.975,N-1} s/\sqrt{N}$, where $s$ is the standard deviation of the $G_r$ and $t$ is the Student t critical value for $N-1$ degrees of freedom. A range is not a guarantee that the true difference lies inside it.
 
 </details>
 
@@ -361,7 +369,7 @@ In a long-blocks test there are no pairs, so the Signal advantage and the Averag
 - **Strength.** Only stations that heard both sides count, so each station is its own control. It needs at least 5 stations that heard both sides. Each station's difference is averaged, with a 95% range. A side wins if the whole range favours it and the gap is at least 1 dB. A smaller gap is called *no meaningful difference*, meaning either that the range sits inside 1 dB or that a lead is real but too small to matter; it does not prove the antennas are identical.
 - **Reach.** How many different stations heard each side. For WSPR it is judged one pair of transmissions at a time, because fading on your end moves every receiver together. It needs at least 6 decisive pairs, ones where one antenna reached more stations (ties don't count), so a short test often can't call it. For RBN and long-block tests, which have no pairs, reach is judged on the stations that heard only one side, and needs at least 4 of them.
 - **Too close to call** means the data aren't strong enough to separate the antennas. One may look ahead, but ordinary variation could explain the gap, and the summary says how often a lead that size, in that direction, would still appear if the two truly reached equally (for example about 12% of the time). That is not the same as the antennas being equal, and it is not the probability that one is better. For RBN it also says how much more data would settle it.
-- **Direction and distance** are only called when at least 4 stations heard both sides there, the gap is at least 2 dB, and a stricter 99% range agrees. With this many sectors checked at once, treat a direction result as a lead to follow up, not a finding.
+- **Direction and distance** are only called when at least 4 stations heard both sides there, the gap is at least 2 dB, a stricter 99% range agrees, and the range shown for those stations is clear of zero. With this many sectors checked at once, treat a direction result as a lead to follow up, not a finding.
 - **Two ways of averaging.** The dB average and the linear (power) average are explained under *How the comparison works*, above. The **Linear average** tab shows both so you can check that they agree.
 - **Fairness.** For WSPR only receivers that were on the band during both sides' transmissions count, and cycles heard by 2 or fewer receivers, or by under 5% of the usual number, are ignored when normal cycles are heard by many more (usually a few receivers with a wrong clock, which also happens in a slot where you skipped a transmission). A cycle with no partner on the other antenna is left out. If no A and B transmissions are within 10 minutes of each other, the test still runs, comparing all of each receiver's A and B reports, with a warning that the band may have changed in between. Power differences are corrected (WSPR carries the power). Every skimmer counts on its own, even several at one place. They see the same sky, so a place with many receivers weighs more in the average. If A and B were sent more than about 10 minutes apart, the summary warns that the time of day could explain the difference.
 

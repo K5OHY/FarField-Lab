@@ -4,6 +4,7 @@ contains the true difference. Run it with the number of simulated tests per row 
 
     python simulate_validation.py 300             (the main table)
     python simulate_validation.py 250 ablation    (starts with complete data and adds one problem at a time, for coverage)
+    python simulate_validation.py 200 directions  (equal antennas: how often a direction is marked sure when nothing is there)
 
 The results depend on the noise this makes up (see `experiment`), so they test the program's logic, not real propagation. The
 real-data checks are in docs/METHODOLOGY.md."""
@@ -13,6 +14,7 @@ import time
 import numpy as np
 import pandas as pd
 
+from compare_reach import WIRE, aim_breakdown
 from compare_stats import analyze, default_labels, split_by_labels
 
 HOME = (39.0, -77.0)
@@ -32,6 +34,16 @@ def experiment(rng, names, locs, true_gain_b, n_tx, pattern, shared_fade=0.6, re
     every report has its own noise (`report_sd`), the band drifts steadily by `drift_sd` dB over an hour, a receiver listens in
     a given slot with probability `listen`, and a report below `floor` dB is not decoded (`floor=None` keeps every report). Returns (call, mean, low, high, n) of the
     program's strength result, where mean is A minus B, or None when nothing could be compared."""
+    an = simulated(rng, names, locs, true_gain_b, n_tx, pattern, shared_fade, report_sd, pattern_sd, drift_sd, listen, floor)
+    if an is None:
+        return None
+    s = an["strength"]
+    return s["call"], s["mean"], s["lo"], s["hi"], s["n"]
+
+
+def simulated(rng, names, locs, true_gain_b, n_tx, pattern, shared_fade=0.6, report_sd=3.0, pattern_sd=1.5, drift_sd=2.0,
+              listen=0.85, floor=-28.0):
+    """The program's whole analysis of one simulated test (see `experiment`), or None when nothing could be compared."""
     base_a = rng.normal(-17, 6, N_RX)
     base_b = base_a + true_gain_b + rng.normal(0, pattern_sd, N_RX)
     times = pd.date_range("2026-01-01 12:00", periods=n_tx, freq="2min")
@@ -51,8 +63,7 @@ def experiment(rng, names, locs, true_gain_b, n_tx, pattern, shared_fade=0.6, re
     a, b = a[a["round"].notna()], b[b["round"].notna()]
     if a.empty or b.empty:
         return None
-    s = analyze(a, b, locs, HOME, None, None, True, "mi", exposure=None)["strength"]
-    return s["call"], s["mean"], s["lo"], s["hi"], s["n"]
+    return analyze(a, b, locs, HOME, None, None, True, "mi", exposure=None)
 
 
 def main(runs=150, seed=2026):
@@ -110,8 +121,37 @@ def ablation(runs=200, seed=7, true_gain=3.0):
         print(f"{label:44s} " + " ".join(cells))
 
 
+def directions(runs=200, seed=11, n_txs=(8, 12, 24)):
+    """Equal antennas, split into the three groups of a wire (broadside, in between, off the ends): how often a group is marked
+    sure although nothing is there, with the fading in each group's own rounds counted (what the program does) and left out.
+    Returns {transmissions: {'counted' or 'left out': (share of groups marked, share of tests with a mark)}}."""
+    print(f"{runs} simulated tests per row, antennas equal in every direction.\n")
+    print(" tx | fading   | a direction marked sure | a test with at least one | 95% range holds the truth")
+    found = {}
+    for n_tx in n_txs:
+        rng = np.random.default_rng(seed)
+        names, locs = _receivers(rng)
+        tally = {"counted": [0, 0, 0, 0], "left out": [0, 0, 0, 0]}  # groups, marked, tests, tests with a mark
+        for _ in range(runs):
+            an = simulated(rng, names, locs, 0.0, n_tx, "ABBA")
+            if an is None:
+                continue
+            for way, pairs in (("counted", an["pairs"]), ("left out", None)):
+                t = aim_breakdown(an["ta"], an["tb"], an["shared"], 135, WIRE, pairs=pairs).dropna(subset=["lo"])
+                marked = int(((t["lo"] > 0) | (t["hi"] < 0)).sum())
+                for i, x in enumerate((len(t), marked, 1, marked > 0)):
+                    tally[way][i] += x
+        found[n_tx] = {}
+        for way, (groups, marked, tests, some) in tally.items():
+            found[n_tx][way] = (marked / groups, some / tests)
+            print(f" {n_tx:>2} | {way:8s} | {100 * marked / groups:>22.0f}% | {100 * some / tests:>23.0f}% | {100 - 100 * marked / groups:>24.0f}%")
+    return found
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[2] == "ablation":
         ablation(int(sys.argv[1]))
+    elif len(sys.argv) > 2 and sys.argv[2] == "directions":
+        directions(int(sys.argv[1]))
     else:
         main(int(sys.argv[1]) if len(sys.argv) > 1 else 150)
