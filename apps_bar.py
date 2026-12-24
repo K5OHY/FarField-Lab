@@ -2,6 +2,9 @@
 
 The other apps load it from https://k5ohy.github.io/bar.js, which Streamlit does not allow, so this is a copy: change both. Its links open a
 new tab, so a loaded log or test is not lost."""
+from html import escape
+from urllib.parse import urlencode, urlsplit
+
 APPS = (("Antenna Bench", "", "https://k5ohy.github.io/antenna-bench/"),
         ("FarField", " Lab", ""),
         ("HF Terrain", " Lab", "https://hfta-lab.web.app/"),
@@ -20,6 +23,14 @@ CSS = """
   @media print { .k5bar { display: none; } .stApp { top: 0; } }
 </style>
 """
+
+
+def count_html(page, url):
+    """An unseen picture that counts the visit to this page at https://k5ohy.goatcounter.com (no cookies). Only on the live site: "" anywhere else."""
+    if urlsplit(url or "").hostname != "farfieldlab.streamlit.app":
+        return ""
+    query = urlencode({"p": f"/farfield-lab/{page.url_path}", "t": f"FarField Lab: {page.title}"})
+    return f'<img src="https://k5ohy.goatcounter.com/count?{escape(query)}" alt="" style="position:absolute;width:1px;height:1px;opacity:0">'
 
 
 def bar_html():
