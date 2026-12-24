@@ -733,6 +733,7 @@ class ComparePage(unittest.TestCase):
     def test_the_two_verticals_example_gives_the_result_of_the_real_test(self):
         """K5OHY's quarter-wave against a 2 element vertical on 1 Nov 2026: 16 slots from 18:38, four in the middle left out, so 12
         transmissions, judged on receivers with at least 3 reports on each antenna. Same figures as the link he shared."""
+        from views import test_link
         at = page("compare_page").run()
         open_example(at, "vert2")
         self.assertEqual(errors(at), [])
@@ -740,6 +741,7 @@ class ComparePage(unittest.TestCase):
         self.assertEqual((ss["cmp_name_a"], ss["cmp_name_b"], ss["band_choice"], ss["test_start"], ss["test_cycles"]),
                          ("Quarter-wave vertical", "2 el vertical", "20m", "18:38", 16))
         self.assertEqual(ss["rx_min_reports_pair"], 3)
+        self.assertEqual((ss["cmp_aim_side"], ss["cmp_aim_kind"], ss["cmp_aim_deg"]), ("B", test_link.AIM_KINDS["beam"], 45))  # it was pointed NE
         metrics = {m.label: (m.value, m.delta) for m in at.main.metric}
         self.assertEqual(metrics["Signal advantage"][0], "+2.7 dB")
         self.assertEqual(metrics["Signal advantage"][1], "87 receivers")

@@ -132,14 +132,14 @@ AIM_KEYS = ("cmp_aim_side", "cmp_aim_kind", "cmp_aim_deg", "cmp_aim_pick")  # th
 def start_example(which):
     """The example buttons, each set up and loaded so the result shows straight away. 'map' is K5OHY's Reverse Beacon Network
     spots of 23 Oct 2025 on the My spots page. On the Compare page, 'rbn' is a quick CW check by frequency (27 Sep 2026, loop on 14069.5 against dipole on 14070.5), 'quick' is the same day's test of 12 transmissions alternating a 40m loop and a
-    20m dipole, 'vert2' is K5OHY's quarter-wave vertical against a 2 element vertical on 1 Nov 2026 (16 transmissions, four left out), 'dxc20' and 'dxc40' are Callum's (M0MCX, DX Commander) delta loop against a vertical, each sent under its own
+    20m dipole, 'vert2' is K5OHY's quarter-wave vertical against a 2 element vertical pointed NE on 1 Nov 2026 (16 transmissions, four left out), 'dxc20' and 'dxc40' are Callum's (M0MCX, DX Commander) delta loop against a vertical, each sent under its own
     callsign, on 14 Jan 2026, 'doublet15', 'doublet17' and 'doublet20' are K5OHY's vertical against a 44 ft doublet (a wire
     running 315°) on 20 Dec 2026, 'rez' is KI8R's REZ against an MC-750 over 16 and 17 Apr 2026, and 'long' is Dale N3HXZ's test of 26 Aug 2026: a Performer (tuned elevated quarter-wave) against an untuned 17 ft whip on a 5:1 unun at ground level,
     alternating 30 minute blocks, 18 of them from 12:00 to 21:00 UTC (the half hour after that is left out, as Dale asked), judged on stations with 40 or more reports per antenna as in his
     write-up."""
     ss = st.session_state
     ss["callsign_b_in"] = ""  # only the two-callsign examples use a second callsign
-    for key in AIM_KEYS:      # and only the doublet's tests have a directional antenna
+    for key in AIM_KEYS:      # and only some have a directional antenna
         ss.pop(key, None)
     if which in ("dxc20", "dxc40"):
         twenty = which == "dxc20"
@@ -152,7 +152,7 @@ def start_example(which):
         ss.update(callsign_in="K5OHY", grid_in="", src_in=WSPR_SOURCE, span_in="Single day", day_in=date(2026, 11, 1),
                   band_choice="20m", cmp_name_a="Quarter-wave vertical", cmp_name_b="2 el vertical",
                   test_mode="After every transmission", test_cycles=16, test_start="18:38", test_order="A, B, B, A …",
-                  rx_min_reports_pair=3, _example="vert2")
+                  rx_min_reports_pair=3, cmp_aim_side="B", cmp_aim_kind=AIM_KINDS["beam"], cmp_aim_deg=45, _example="vert2")
         ss["_log_pending"] = {8: None, 9: None, 10: None, 11: None}  # four transmissions in the middle left out, as he did
     elif which == "long":
         ss.update(callsign_in="N3HXZ", grid_in="", src_in=WSPR_SOURCE, span_in="Single day", day_in=date(2026, 8, 26),
@@ -263,7 +263,7 @@ def example_banner(ss):
                 "on 12 two-minute transmissions from 18:00 UTC, in the order A, B, B, A.")
     elif which == "vert2":
         st.info("This is an example: a real WSPR test from K5OHY on 1 November 2026. A quarter-wave vertical (A) and a 2 element "
-                "vertical (B) took turns on two-minute transmissions from 18:38 UTC, in the order A, B, B, A. Four transmissions in "
+                "vertical pointed NE (B) took turns on two-minute transmissions from 18:38 UTC, in the order A, B, B, A. Four transmissions in "
                 "the middle were left out of the test, and receivers need at least 3 reports on each antenna.")
     elif which == "rbn":
         st.info("This is an example: a quick CW check from K5OHY on 27 September 2026, on the Reverse Beacon Network. A 40m loop (A) "

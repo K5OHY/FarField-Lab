@@ -12,6 +12,7 @@ from functools import lru_cache
 from charts import COLOR_A, COLOR_B, esc
 from compare_reach import BEAM, sure_side
 from compare_stats import KM_PER_MILE, SECTOR_NAMES
+from rbn_data import country_location
 
 SIZE = 236                                               # the map's radius in its own drawing units
 REACHES = (300, 500, 1000, 1500, 2000, 3000, 4000, 6000, 8000, 12000)   # how far the map can go, in the page's unit
@@ -119,7 +120,8 @@ def _stations(an):
 
 
 def _corner_labels(parts, aim, names):
-    """The dB of each shaded direction, written in the free corner nearest to it. A group on both sides of a wire is named once."""
+    """The dB of each shaded direction, written in the free corner nearest to it. A group on both sides of a wire is named once.
+    Returns (the drawing, the boxes it fills)."""
     corners, done = {}, set()
     for row, side, lo, hi, _ in sorted(parts, key=lambda p: -p[4]):
         if row["label"] in done:
@@ -132,18 +134,31 @@ def _corner_labels(parts, aim, names):
         where = min(nearest[:2], key=lambda c: (round(abs((mid - c + 180) % 360 - 180) / 23), len(corners.get(c, []))))
         text = (f"{_short(names[side], 14)} {_db(row['delta'])}" if aim else f"{row['label'].replace('Toward ', '')} {_db(row['delta'])}")
         corners.setdefault(where, []).append((side, text))
-    out = []
+    out, boxes = [], []
     for corner, lines in corners.items():
         right, top = corner < 180, corner in (45, 315)
         for i, (side, text) in enumerate(lines[:3]):
             y = -SIZE - 14 + 20 * i if top else SIZE + 6 - 20 * (min(len(lines), 3) - 1 - i)
+            size = 17 if len(lines) == 1 and aim else 15
+            wide = .56 * size * len(text)
+            boxes.append((298 - wide if right else -298, y - .75 * size, 298 if right else wide - 298, y + 4))
             out.append(f'<text class="{side}" x="{298 if right else -298}" y="{y}" text-anchor="{"end" if right else "start"}" '
-                       f'font-size="{17 if len(lines) == 1 and aim else 15}" font-weight="700" fill="currentColor">{esc(text)}</text>')
-    return "".join(out)
+                       f'font-size="{size}" font-weight="700" fill="currentColor">{esc(text)}</text>')
+    return "".join(out), boxes
 
 
-def _rim(far, names, k, units):
-    """Stations beyond the map: an arrow at its edge for each, and the farthest of each cluster named with its distance."""
+SHORT_COUNTRY = {"United States": "USA", "Fed. Rep. of Germany": "Germany", "European Russia": "Russia", "Asiatic Russia": "Russia"}
+
+
+def _country(call):
+    """The country a station is in, from its callsign ('' when it cannot be told)."""
+    found = country_location(str(call).split("-")[0])
+    return SHORT_COUNTRY.get(found[2], found[2]) if found else ""
+
+
+def _rim(far, names, k, units, taken=()):
+    """Stations beyond the map: an arrow at its edge for each, and the farthest of each cluster named with its country and distance.
+    `taken` = the boxes (left, top, right, bottom) other words already fill."""
     out, clusters = [], []
     for s in sorted(far, key=lambda s: s[2]):
         if clusters and s[2] - clusters[-1][0][2] < 24:
@@ -156,22 +171,35 @@ def _rim(far, names, k, units):
         who = "heard both" if heard == "both" else f"heard only {names[heard]}"
         cls = "" if heard == "both" else f' class="{heard}"'
         out.append(f'<path{cls} d="M-5 0L0 -11L5 0Z" transform="rotate({bearing:.1f}) translate(0 {-SIZE - 3})" fill="currentColor">'
-                   f'<title>{esc(name)} · {km / k:,.0f} {units} · {esc(who)}</title></path>')
+                   f'<title>{esc(name)}{esc(" · " + _country(name) if _country(name) else "")} · {km / k:,.0f} {units} · {esc(who)}</title></path>')
+    taken = list(taken) + [(x - 7, y - 7, x + 7, y + 7) for x, y in (_at(SIZE + 8, s[2]) for s in far)]
     for cluster in sorted(clusters, key=lambda c: -max(s[1] for s in c))[:MAX_RIM]:
         lead = max(cluster, key=lambda s: s[1])
         first = cluster[0][2]
         mid = first + sum((s[2] - first) % 360 for s in cluster) / len(cluster)
         x, y = _at(SIZE + 25, mid)
-        cls = f' class="{lead[3]}"' if lead[3] != "both" else ""
-        right = x > 0
-        if abs(x) > 195:                                 # beside the map: against the drawing's edge, clear of the arrow
-            ends = [_at(SIZE + 8, s[2])[1] for s in cluster]
-            x, y, anchor = (298 if right else -298), max(ends) + 20 if y > 0 else min(ends) - 24, "end" if right else "start"
-        else:
-            anchor = "start" if right else "end"
         more = f" +{len(cluster) - 1}" if len(cluster) > 1 else ""
-        out.append(f'<text{cls} x="{x:.0f}" y="{y:.0f}" text-anchor="{anchor}" font-size="13" fill="currentColor">{esc(_short(str(lead[0]), 13))}{more}</text>'
-                   f'<text x="{x:.0f}" y="{y + 14:.0f}" text-anchor="{anchor}" font-size="12" fill="currentColor" opacity=".7">{lead[1] / k:,.0f} {units}</text>')
+        lines = [t for t in (_short(str(lead[0]), 11) + more, _short(_country(lead[0]), 12), f"{lead[1] / k:,.0f} {units}") if t]
+        tall, wide, right, beside = 14 * (len(lines) - 1), 6.6 * max(map(len, lines)), x > 0, abs(x) > 195
+        for step in (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5):              # the first place near the arrow that is free
+            top = min(max((y + 8 if y > 0 else y - tall) + 13 * step, -248), 244 - tall)
+            edge = (SIZE + 3) ** 2 - min(abs(top - 10), abs(top + tall + 2), 0 if top < 10 < top + tall + 20 else 999) ** 2
+            clear = math.sqrt(max(edge, 0)) + 4                          # how far out the map reaches beside these lines
+            if beside:                                                   # against the drawing's edge
+                x, anchor = (298 if right else -298), "end" if right else "start"
+            else:                                                        # over or under the map, right by its edge
+                x, anchor = (max(clear, abs(x)) if right else -max(clear, abs(x))), "start" if right else "end"
+            box = (x - wide if anchor == "end" else x, top - 10, x if anchor == "end" else x + wide, top + tall + 3)
+            inner = min(abs(box[0]), abs(box[2]))
+            if inner >= clear - 6 and max(abs(box[0]), abs(box[2])) <= 299 and not any(
+                    box[0] < b[2] and b[0] < box[2] and box[1] < b[3] and b[1] < box[3] for b in taken):
+                break
+        else:
+            continue                                     # no room: its arrow still says it when pointed at
+        taken.append(box)
+        cls = f' class="{lead[3]}"' if lead[3] != "both" else ""
+        out += [f'<text{"" if n else cls} x="{x:.0f}" y="{top + 14 * n:.0f}" text-anchor="{anchor}" font-size="{12 if n else 13}" '
+                f'fill="currentColor" opacity="{.7 if n else 1}">{esc(t)}</text>' for n, t in enumerate(lines)]
     return "".join(out)
 
 
@@ -214,7 +242,8 @@ def map_svg(an, rows, names, units, home, aim):
     out.append('<circle r="5" fill="#fff" stroke="#0b1119" stroke-width="1.5"/>')
     out.append(f'<text y="{-r + 15}" text-anchor="middle" font-size="12" fill="#fff" opacity=".7">N</text>'
                f'<text y="{r - 8}" text-anchor="middle" font-size="12" fill="#fff" opacity=".7">{reach:,} {units}</text>')
-    out += [_rim(far, names, k, units), _corner_labels(parts, aim, names)]
+    corner, taken = _corner_labels(parts, aim, names)
+    out += [_rim(far, names, k, units, taken), corner]
     svg = (f'<svg viewBox="-300 -268 600 516" role="img" aria-label="Map of the {len(stations):,} stations that heard you, coloured by the louder side">'
            + "".join(out) + "</svg>")
     return svg, {"reach": reach, "far": bool(far), "shaded": bool(parts), "alone": bool(alone), "small": bool(small)}
@@ -332,7 +361,8 @@ def picture_help(an, units, aim=None, rounds=None):
     """What the pictures mean, in short lines (markdown), for the fold under the card."""
     s, r = an["strength"], an["reach"]
     lines = ["**The map** · a dot = a station that heard both, in the louder side's colour. Bigger = bigger difference. Shaded = sure, and the "
-             "stations there agree. Point at a dot for its name."]
+             "stations there agree. Point at a dot for its name.",
+             "**▲ at the map's edge** · a station farther away, in its true direction: the short way round the globe. So Australia can be west or northwest."]
     if s["n"] and not math.isnan(s["mean"]):
         lines.append(f"**How much louder** · needle = average of the {s['n']:,} stations compared, bright band = 95% range. Band clear of *even* → sure.")
     lines.append(f"**Who heard you** · A {r['a']:,}, B {r['b']:,}. Grey = heard both.")

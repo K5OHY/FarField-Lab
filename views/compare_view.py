@@ -118,7 +118,8 @@ CHARTS_KEPT = 40           # the chart pictures remembered for one visitor: a wh
 def _chart(where, make, *args, **kwargs):
     """Shows the chart make(*args, **kwargs) in `where`, as st.pyplot would, keeping the picture for the same inputs (ui_common.kept_chart). Turning a chart into a
     picture was nearly half the time every click on this page took."""
-    kept_chart(where, make, *args, _store="compare_charts", _keep=CHARTS_KEPT, **kwargs)
+    kept_chart(where, make, *args, _store="compare_charts", _keep=CHARTS_KEPT,
+               _shared=bool(st.session_state.get("_example")), **kwargs)
 
 
 def frequency_groups(spots, gap_khz):

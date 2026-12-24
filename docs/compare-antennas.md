@@ -56,7 +56,7 @@ The answer as pictures, at the top of the result. Blue = A, orange = B.
 - **One line:** the verdict, plus *but it depends on direction* when each antenna was stronger somewhere.
 - **The map:** a dot = a station that heard both, in the louder side's colour. Bigger = bigger difference. A ring = heard only that one.
   - Shaded = a direction that is sure, and where the stations on the map agree. Its dB is in the nearest corner.
-  - The map goes far enough for 9 in 10 stations. An arrow at the edge = a station farther away.
+  - The map goes far enough for 9 in 10 stations. An arrow at the edge = a station farther away, with its country, in its true direction (the short way round the globe, so Australia can be west or northwest).
   - A wire antenna is drawn as a dashed line, a beam as an arrow, if you set one.
 - **How much louder:** the needle is the average, the bright band its 95% range. Band clear of *even* → sure.
 - **Who heard you:** a dot for each station: only A, both (grey), only B.
@@ -115,7 +115,7 @@ The app asks WSPR or RBN sources for spots of your callsign (or callsigns), and 
 **Just looking? Open an example.** Click **Show me an example** on the Compare page for a list of ten real tests, each with its result. **Open** loads the full result, set up the way the test was run:
 
 - **Vertical vs 44 ft doublet** (K5OHY, 20 December 2026): the same pair on 15m, 17m and 20m, 8 transmissions each. The doublet is a wire, so these also show the result by direction. On 20m it is too close to call overall, but each antenna was stronger in its own direction.
-- **Quarter-wave vs 2 element vertical** (K5OHY, 20m, 1 November 2026): 16 transmissions with four in the middle left out.
+- **Quarter-wave vs 2 element vertical** (K5OHY, 20m, 1 November 2026): 16 transmissions with four in the middle left out. The 2 element was pointed NE, so this also shows front, sides and back.
 - **40m loop vs 20m dipole** (K5OHY, 20m): 12 WSPR transmissions, and the same pair as a quick CW check on the Reverse Beacon Network, on 14069.5 and 14070.5 kHz.
 - **17 ft whip vs Performer** (Dale, N3HXZ, 20m): nine hours, switched every 30 minutes. The whip was on a 5:1 unun at ground level, and the Performer is a tuned elevated quarter-wave.
 - **REZ (25 ft whip) vs MC-750 (17 ft whip)** (KI8R, 40m, 16 and 17 April 2026 UTC): 30 transmissions in three sessions, from a DX Engineering video. The whips are different lengths, so some of the difference may be the longer whip, not the antenna.

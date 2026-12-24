@@ -530,9 +530,9 @@ def _t_two_sided_p(t, df, steps=4000):
     if t == 0:
         return 1.0
     norm = math.exp(math.lgamma((df + 1) / 2) - math.lgamma(df / 2)) / math.sqrt(df * math.pi)
-    pdf = lambda x: norm * (1 + x * x / df) ** (-(df + 1) / 2)  # noqa: E731
     h = t / steps
-    total = pdf(0) + pdf(t) + sum((4 if i % 2 else 2) * pdf(i * h) for i in range(1, steps))
+    y = norm * (1 + np.square(np.arange(steps + 1) * h) / df) ** (-(df + 1) / 2)
+    total = float(y[0] + y[-1] + 4 * y[1:-1:2].sum() + 2 * y[2:-1:2].sum())
     return max(0.0, min(1.0, 1 - 2 * total * h / 3))
 
 

@@ -87,6 +87,33 @@ class TheMap(unittest.TestCase):
         self.assertTrue(has["far"] and has["alone"])
         self.assertIn("only Doublet", re.search(r"<title>R18 .*?</title>", svg).group(0))
 
+    def test_an_arrow_points_the_true_way_and_says_the_country(self):
+        far = [("VK6PVL", 18113.0, 291.9, "both", None), ("DP0GVN", 13580.0, 157.7, "both", None), ("Q0XXX", 15000.0, 80.0, "A", None)]
+        svg = cp._rim(far, NAMES, 1.609344, "mi")
+        xml.dom.minidom.parseString(f"<svg>{svg}</svg>")
+        for name, _, bearing, _, _ in far:
+            self.assertRegex(svg, rf'rotate\({bearing}\)[^>]*><title>{name} ')
+        self.assertIn("VK6PVL Australia 11,255 mi", _words(svg))
+        self.assertIn("DP0GVN Antarctica 8,438 mi", _words(svg))
+        self.assertIn("Q0XXX 9,321 mi", _words(svg))                                # no country known: just the distance
+
+    def test_words_at_the_edge_never_cover_each_other_or_an_arrow(self):
+        import random
+        pick = random.Random(1)
+        parts = [({"label": f"Toward {d}", "delta": -4.4}, "B", c - 22, c + 22, 5) for d, c in (("NE", 45), ("N", 0), ("SE", 135), ("S", 180), ("W", 270))]
+        _, corner = cp._corner_labels(parts, None, NAMES)
+        for _ in range(300):
+            far = [(pick.choice(["VK6PVL", "DP0GVN", "ZS6GL", "EA8/DF4UE-RP"]), pick.uniform(1e4, 19e3), pick.uniform(0, 360), "both", None)
+                   for _ in range(pick.randint(1, 9))]
+            boxes = list(corner)
+            for x, y, anchor, text in re.findall(r'<text[^>]*? x="(-?\d+)" y="(-?\d+)" text-anchor="(\w+)"[^>]*>([^<]*)', cp._rim(far, NAMES, 1.609344, "mi", corner)):
+                x, y, wide = float(x), float(y), 6 * len(text)
+                box = (x - wide if anchor == "end" else x, y - 9, x if anchor == "end" else x + wide, y + 2)
+                self.assertFalse([b for b in boxes if box[0] < b[2] and b[0] < box[2] and box[1] < b[3] and b[1] < box[3]], (text, far))
+                self.assertFalse([s for s in far for p in [cp._at(cp.SIZE + 8, s[2])] if box[0] < p[0] < box[2] and box[1] < p[1] < box[3]], (text, far))
+                self.assertTrue(-300 <= box[0] and box[2] <= 300 and -268 <= box[1] and box[3] <= 248, (text, box))
+                boxes.append(box)
+
     def test_the_map_holds_nine_in_ten_stations(self):
         self.assertEqual(cp.map_reach([900] * 9 + [9000]), 1000)
         self.assertEqual(cp.map_reach([900] * 8 + [9000] * 2), 12000)

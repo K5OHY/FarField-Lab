@@ -6,6 +6,7 @@ import io
 import json
 import pickle
 import re
+import threading
 from pathlib import Path
 
 import matplotlib.colors as mcolors
@@ -353,10 +354,20 @@ def github_url():
 CHART_PICTURE = {"bbox_inches": "tight", "dpi": 200, "format": "png"}      # what st.pyplot uses, so a kept picture looks exactly as before
 
 
-def kept_chart(where, make, *args, _store="kept_charts", _keep=40, _width="stretch", **kwargs):
+SHARED_CHARTS_KEPT = 200   # pictures of the examples kept for everyone: about 15 for each of the ten
+
+
+@st.cache_resource(show_spinner=False)
+def _shared_charts():
+    """The example pictures already drawn since the app started, the same for every visitor: {inputs: png}, and the lock to change it with."""
+    return {}, threading.Lock()
+
+
+def kept_chart(where, make, *args, _store="kept_charts", _keep=40, _width="stretch", _shared=False, **kwargs):
     """Shows the chart make(*args, **kwargs) in `where`, as st.pyplot would. Turning a chart into a picture takes a good part of a second, and most clicks change
     nothing a chart shows, so the picture is kept for this visitor (in st.session_state[_store], the last `_keep` of them) for the same inputs and shown again as
-    it is. Anything that changes the chart (other spots, names, a setting) is different inputs and makes a new picture."""
+    it is. Anything that changes the chart (other spots, names, a setting) is different inputs and makes a new picture. `_shared` (the examples, which are the
+    same for everyone) keeps it for all visitors as well, so an example is drawn once and then opens quickly."""
     try:
         key = (make.__module__, make.__qualname__, hashlib.sha1(pickle.dumps((args, kwargs), protocol=5)).hexdigest())
     except Exception:                                    # inputs that cannot be fingerprinted: drawn as before
@@ -364,10 +375,18 @@ def kept_chart(where, make, *args, _store="kept_charts", _keep=40, _width="stret
         return
     kept = st.session_state.setdefault(_store, {})
     png = kept.pop(key, None)                            # taken out and put back last, so the oldest is the one let go
+    if png is None and _shared:
+        png = _shared_charts()[0].get(key)
     if png is None:
         buffer = io.BytesIO()
         make(*args, **kwargs).savefig(buffer, **CHART_PICTURE)
         png = buffer.getvalue()
+        if _shared:
+            pictures, lock = _shared_charts()
+            with lock:
+                pictures[key] = png
+                while len(pictures) > SHARED_CHARTS_KEPT:
+                    pictures.pop(next(iter(pictures)))
     kept[key] = png
     while len(kept) > _keep:
         kept.pop(next(iter(kept)))

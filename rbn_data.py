@@ -232,6 +232,11 @@ def country_continent(country):
     return _cty_cache.get("continents", {}).get(country)
 
 
+# What a receiver adds to its callsign to say what it is, not where: /SDR, /SDR1, /SWL, /KIWI, /LOOP, /RX1, /729. No country's prefix is three
+# letters or more without a digit among them, or only digits.
+_STATION_TAG = re.compile(r"^([A-Z]{3,}\d*|RX\d*|\d+)$")
+
+
 def country_location(callsign):
     """Approximate (lat, lon, country) of the DXCC entity for a callsign, or None."""
     prefixes, exact = _load_cty()
@@ -239,7 +244,12 @@ def country_location(callsign):
 
     if "/" in call:  # portable: KH6/K5OHY -> use the prefix part; K5OHY/P -> the base call
         a, b = call.split("/")[:2]
-        call = a if (len(b) <= 2 or b in ("QRP", "MM", "AM") or len(a) <= len(b)) else b
+        if re.match(r"^(SDR|SWL)\d*$", a):                # SDR/HB9ABC; SDR/JN69BA has only a grid square and SWL/HU1UB a made-up call, so no country
+            call = "" if a.startswith("SWL") or re.match(r"^[A-R]{2}\d\d[A-X]{2}$", b) else b
+        elif b.startswith("SWL") and not re.search(r"\d", a):    # PLANB/SWL: a listener's own name, not a call
+            call = ""
+        else:
+            call = a if (len(b) <= 2 or _STATION_TAG.match(b) or len(a) <= len(b)) else b
 
     if call in exact:
         return exact[call]
