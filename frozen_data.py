@@ -89,8 +89,7 @@ def nearby(lat, lon, radius_km, start, end):
 import gzip
 from io import StringIO
 
-LOOKUP_NAMES = ("places", "dx_places", "reference_places", "pota_park", "sota_summit", "space_history", "donki_events", "3830_list", "3830_scores", "3830_call",
-                "3830_place", "field_spots")
+LOOKUP_NAMES = ("places", "dx_places", "reference_places", "pota_park", "sota_summit", "space_history", "donki_events", "3830_list", "3830_scores", "field_spots")
 
 
 def _enc(obj):

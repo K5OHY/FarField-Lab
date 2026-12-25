@@ -116,34 +116,42 @@ def scores_3830_url(text):
     return f"https://www.3830scores.com/editionscores.php?arg={m.group(3)}" if m else None
 
 
-def place_3830(arg, station, final):
-    """Your place in your class in one 3830 session, from its score page: {'rank', 'entries', 'class'}, or None when the station is not on it.
-    Only the answer is kept, on disk: a settled session (`final`) is read once, a recent one again after 6 hours."""
-    import log_contest as kc
-    if not re.fullmatch(r"[A-Za-z0-9]+", str(arg or "")):
-        return None
-    key = f"{arg}|{station}"
-    hit = disk_cache.get_frame("3830place", key)
-    if hit is not None:
-        frame, meta = hit
-        if meta.get("final") or time.time() - meta.get("at", 0) < 6 * 3600:
-            return None if frame.empty else {"rank": int(frame.iloc[0]["rank"]), "entries": int(frame.iloc[0]["entries"]), "class": str(frame.iloc[0]["class"])}
-    resp = requests.get(f"https://www.3830scores.com/editionscores.php?arg={arg}", headers=HEADERS, timeout=30)
-    resp.raise_for_status()
-    found = kc.place_in(resp.text, station)
-    frame = pd.DataFrame([found]) if found else pd.DataFrame(columns=["rank", "entries", "class"])
-    disk_cache.put_frame("3830place", key, frame, {"at": time.time(), "final": bool(final)})
-    return found
+GAP_3830_S = 1.5               # 3830 refuses a reader that asks for many pages quickly, and goes on refusing for minutes: its pages are asked for this far apart
+BUSY_WAITS_S = (5, 15)         # and when it does refuse, how long to wait before each new try
+BUSY_MAX_S = 20                # no longer than this when it says itself how long
+REFUSED_S = 60                 # after that it is left alone this long: every page of it fails at once, so nothing on the Log page waits for a site that refuses
+_refused_3830 = float("-inf")  # when it last refused for good
+_next_3830 = 0.0               # no 3830 page is asked for before this time, whoever asks (time.monotonic)
+_lock_3830 = threading.Lock()
 
 
-@st.cache_data(show_spinner=False, ttl=3600)
-def load_3830_call(call):
-    """The text of 3830scores.com's search by call (findcall.php) for one callsign: every score it posted, read when a contest log is loaded
-    for the history of your scores; kept an hour, so a score posted after the log was first loaded shows up soon."""
-    call = str(call or "").strip().upper()
-    if not re.fullmatch(r"[A-Z0-9]{3,10}", call):
-        raise ValueError("not a callsign")
-    resp = requests.post("https://www.3830scores.com/findcall.php", data={"call": call}, headers=HEADERS, timeout=30)
+class TooManyRequests(RuntimeError):
+    """3830scores.com has refused more pages for now."""
+
+
+def _read_3830(url):
+    """The text of one 3830scores.com page, at least GAP_3830_S after the one before it. Only its lists of sessions and of scores are read: its
+    robots.txt asks programs to leave the search by call, the comments and some other pages alone. When the site says
+    it is busy (429 or 503) everyone waits and this one tries again, twice; after that TooManyRequests is raised, here and for the next REFUSED_S."""
+    global _next_3830, _refused_3830
+    if time.monotonic() - _refused_3830 < REFUSED_S:
+        raise TooManyRequests("3830scores.com is refusing more pages for now")
+    for wait in BUSY_WAITS_S + (None,):
+        with _lock_3830:
+            now = time.monotonic()
+            at = max(now, _next_3830)
+            _next_3830 = at + GAP_3830_S
+        if at > now:
+            time.sleep(at - now)
+        resp = requests.get(url, headers=HEADERS, timeout=30)
+        if resp.status_code not in (429, 503):
+            break
+        if wait is None:
+            _refused_3830 = time.monotonic()
+            raise TooManyRequests("3830scores.com is refusing more pages for now")
+        asked = str(resp.headers.get("Retry-After", ""))
+        with _lock_3830:
+            _next_3830 = max(_next_3830, time.monotonic() + (min(int(asked), BUSY_MAX_S) if asked.isdigit() else wait))
     resp.raise_for_status()
     return resp.text
 
@@ -154,34 +162,13 @@ def load_3830_list(arg):
     scores; kept 12 hours for everyone, so the list is read about twice a day however many logs are loaded."""
     if not re.fullmatch(r"[A-Za-z0-9]+", str(arg or "")):
         raise ValueError("not a 3830 list")
-    resp = requests.get(f"https://www.3830scores.com/listeditions.php?arg={arg}", headers=HEADERS, timeout=30)
-    resp.raise_for_status()
-    return resp.text
-
-
-def edition_saturday(arg):
-    """The Saturday of a past 3830 session listed by month only (NAQP), from the dates of the comments posted on it (log_contest.
-    saturday_from_comments). Kept on disk: a past contest's date never changes. None when the page has no dates."""
-    if not re.fullmatch(r"[A-Za-z0-9]+", str(arg or "")):
-        raise ValueError("not a 3830 session")
-    kept = disk_cache.get_bytes("3830saturday", arg)
-    if kept:
-        return pd.Timestamp(kept.decode())
-    import log_contest
-    resp = requests.get(f"https://www.3830scores.com/editioncomments.php?arg={arg}", headers=HEADERS, timeout=30)
-    resp.raise_for_status()
-    sat = log_contest.saturday_from_comments(resp.text)
-    if sat is not None and sat < pd.Timestamp.now() - pd.Timedelta(days=14):     # comments still coming in for two weeks: keep only settled ones
-        disk_cache.put_bytes("3830saturday", arg, f"{sat:%Y-%m-%d}".encode())
-    return sat
+    return _read_3830(f"https://www.3830scores.com/listeditions.php?arg={arg}")
 
 
 @st.cache_data(show_spinner=False, ttl=6 * 3600)
 def load_3830(url):
     """The text of a 3830scores.com score list, fetched once when the user gives its link (claimed scores change little after a contest)."""
-    resp = requests.get(url, headers=HEADERS, timeout=30)
-    resp.raise_for_status()
-    return resp.text
+    return _read_3830(url)
 
 
 @st.cache_data(show_spinner=False, ttl=24 * 3600, max_entries=20)

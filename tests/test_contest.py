@@ -249,22 +249,19 @@ class Naqp(unittest.TestCase):
         e = kc.parse_3830_list(NAQP)
         self.assertEqual([x["label"] for x in e], ["January 2026", "August 2025", "January 2025", "August 2024", "January 2024"])
         self.assertTrue(e[0]["undated"])
-        saturdays = {"JAN25": T("2025-01-11"), "JAN24": T("2024-01-13")}
-        plan = kc.band_plan(self.log(), e, saturday_of=saturdays.get)
+        plan = kc.band_plan(self.log(), e)
         self.assertEqual([(x["arg"], x["window"][0]) for x in plan["chosen"]],
                          [("JAN26", T("2026-01-10")), ("JAN25", T("2025-01-11")), ("JAN24", T("2024-01-13"))])
         self.assertEqual(plan["rel"], (pd.Timedelta(hours=17), pd.Timedelta(hours=30)))     # one evening, not two UTC days
         self.assertEqual(plan["days"], [])
         self.assertEqual(kc.openings_plan(plan)["rel"], plan["rel"])
 
-    def test_a_year_that_cannot_be_placed_is_left_out(self):
-        plan = kc.band_plan(self.log(), kc.parse_3830_list(NAQP), saturday_of={"JAN25": T("2025-01-11")}.get)
-        self.assertEqual([x["arg"] for x in plan["chosen"]], ["JAN26", "JAN25"])
-
-    def test_the_saturday_from_the_comment_dates(self):
-        page = "Posted 2022-01-16 ... 2022-01-16 ... 2022-01-17 ... 2022-01-16"           # NAQP January 2022 ran on the 3rd Saturday
-        self.assertEqual(kc.saturday_from_comments(page), T("2022-01-15"))
-        self.assertIsNone(kc.saturday_from_comments("no dates"))
+    def test_the_saturday_of_each_year(self):
+        for month, saturday in (("2026-01", "2026-01-10"), ("2025-01", "2025-01-11"), ("2024-01", "2024-01-13"),
+                                ("2022-01", "2022-01-15"),                               # New Year's Day on a Saturday: it ran on the 3rd (3830's comments)
+                                ("2026-08", "2026-08-01"), ("2025-08", "2025-08-02")):
+            self.assertEqual(kc.naqp_saturday(T(month + "-01")), T(saturday), month)
+        self.assertIsNone(kc.naqp_saturday(T("2026-05-01")))
 
 
 class FindingTheSession(unittest.TestCase):
@@ -297,93 +294,50 @@ class FindingTheSession(unittest.TestCase):
         self.assertTrue(all(arg.isalnum() for arg in kc.LISTS_3830.values()))
 
 
-def _call_row(name, score, call="K5OHY", cls="Single Op", power="LP"):
-    return (f'<tr><td></td><td><a href="editionscores.php?arg=X">{name}</a> &nbsp;</td><td><a href="showrumor.php?arg=Y">{call}</a> &nbsp;</td>'
-            f'<td>{cls} &nbsp;</td><td>{power} &nbsp;</td><td class="trght">{score}</td></tr>')
-
-
-def _year(y):
-    return (f'<tr><td class="blightgray"><strong>{y}</strong></td><td class="blightgray">Contest</td><td class="blightgray">Call Used</td>'
-            '<td class="blightgray">Class</td><td class="blightgray tctr">Power</td><td class="blightgray tctr">Score</td></tr>')
-
-
-CALL_PAGE = ('<p>Search for call: <strong>K5OHY</strong></p><table>' + _year(2026) + _call_row("CWopsT 1900Z Sep 23", "8,281")
-             + _call_row("CWopsT 1300Z Sep 23", "6,000") + "<tr><td>&nbsp;</td></tr>" + _call_row("KRC SST Sep 18", "1,100") + _year(2025)
-             + _call_row("CWopsT 1900Z Dec 17", "11,881") + _call_row("CWOpen 1200Z-1559Z", "51,240") + _call_row("ARRL FD Jun 28", "11,536", "KD5C(K5OHY)", "4A")
-             + _call_row("CWopsT 1900Z Oct 1", "4,000") + "</table>")
+def _classes(**ranked):
+    """A session's classes as parse_3830 gives them: Single_Op_LP=[("K5OHY", 9409), …], best first."""
+    return {name.replace("_", " "): pd.DataFrame({"rank": range(1, len(rows) + 1), "station": [s for s, _ in rows], "score": [float(x) for _, x in rows]})
+            for name, rows in ranked.items()}
 
 
 class YourHistory(unittest.TestCase):
-    def test_every_score_is_read_with_its_contest_session_and_year(self):
-        h = kc.parse_3830_call(CALL_PAGE)
-        self.assertEqual(len(h), 7)
-        self.assertEqual(h["contest"].value_counts().to_dict(), {"CWT": 4, "SST": 1, "CW Open": 1, "Field Day": 1})
-        cwt = h[h["contest"] == "CWT"]
-        self.assertEqual(list(cwt["date"]), [T("2025-10-01 19:00"), T("2025-12-17 19:00"), T("2026-09-23 13:00"), T("2026-09-23 19:00")])     # oldest first
-        self.assertEqual(list(cwt["score"]), [4000, 11881, 6000, 8281])
-        self.assertTrue(pd.isna(h.loc[h["contest"] == "CW Open", "date"].iloc[0]))         # CW Open: its hours, no date
-        self.assertEqual(h.loc[h["contest"] == "Field Day", "call_used"].iloc[0], "KD5C(K5OHY)")
-        self.assertEqual(h.loc[h["contest"] == "SST", "date"].iloc[0], T("2026-09-18"))
-        self.assertTrue(kc.parse_3830_call("").empty)
+    """Your scores and places over the sessions the contest cards read anyway: only 3830's score lists, never its search by call."""
 
-    def test_the_newest_scores_under_current_are_read_too(self):
-        """3830 lists a call's newest scores under Current, above the years: K5OHY's CWT of 23 Dec 2026 was missing from the chart."""
-        page = CALL_PAGE.replace("<table>", "<table>" + _year("Current") + _call_row("ARRL 10 Dec 12", "22,152", cls="SO CW Unlimited")
-                                 + _call_row("CWopsT 1900Z Dec 23", "9,409") + "<tr><td>&nbsp;</td></tr>", 1)
-        h = kc.parse_3830_call(page, now=T("2026-12-24 12:00"))
-        self.assertEqual(len(h), 9)
-        self.assertEqual((h.iloc[-1]["contest"], h.iloc[-1]["date"], h.iloc[-1]["score"]), ("CWT", T("2026-12-23 19:00"), 9409))
-        self.assertEqual(h.loc[h["session"] == "CWopsT 1900Z Dec 17", "year"].item(), 2025)                 # the years' own scores keep theirs
+    def editions(self):
+        week = lambda d: (T(f"2026-12-{d:02d} 18:50"), T(f"2026-12-{d:02d} 20:10"))
+        return [{"arg": f"D{d}", "label": f"1900Z Dec {d} 2026", "window": week(d)} for d in (23, 16, 9, 2)]
+
+    def test_it_is_read_from_the_score_lists_oldest_first(self):
+        e = self.editions()
+        pages = [(e[0], _classes(Single_Op_LP=[("N5AW", 12000), ("K5OHY", 9409), ("W1AAA", 100), ("W2AAA", 50)])),
+                 (e[1], _classes(Single_Op_LP=[("N5AW", 12000)])),                         # you did not post this one
+                 (e[2], None),                                                             # could not be read
+                 (e[3], _classes(Single_Op_HP=[("K5OHY", 10000), ("W1AAA", 90)]))]        # another class that day
+        h = kc.your_history(pages, "K5OHY")
+        self.assertEqual(h["label"].tolist(), ["02 Dec 2026", "23 Dec 2026"])
+        self.assertEqual(h["score"].tolist(), [10000, 9409])
+        self.assertEqual(list(zip(h["rank"], h["entries"], h["class"], h["top"])), [(1, 2, "Single Op HP", 50.0), (2, 4, "Single Op LP", 50.0)])
+        self.assertEqual(h["this"].tolist(), [False, True])
+        self.assertTrue(kc.your_history(pages, "ZZ9ZZZ").empty)
+
+    def test_every_card_compares_the_same_sessions(self):
         log = log_of(rec("W1AAA", "190100").replace("20260923", "20261223"))
-        s = kc.history_summary(h, "CWT", log, now=T("2026-12-24 12:00"))
-        self.assertEqual((s["sessions"], s["this"]["score"], s["this"]["place"]), (5, 9409, 2))
-        january = kc.parse_3830_call(page, now=T("2027-01-03 12:00"))                                       # still under Current after New Year
-        self.assertEqual(january.iloc[-1]["date"], T("2026-12-23 19:00"))
-        new = kc.parse_3830_call("<table>" + _year("Current") + _call_row("CWopsT 0300Z Dec 24", "900") + "</table>", now=T("2026-12-23 21:30"))
-        self.assertEqual(new["date"].item(), T("2026-12-24 03:00"))                                         # a computer some hours behind UTC
+        self.assertEqual([e["arg"] for e in kc.editions_for(log, self.editions())], ["D23", "D16", "D9", "D2"])
+        self.assertEqual([e["arg"] for e in kc.band_plan(log, self.editions())["chosen"]], ["D23", "D16", "D9", "D2"])
+        self.assertEqual(kc.editions_for(log_of(rec("W1AAA", "030000")), self.editions()), [])
 
-    def test_the_summary_finds_this_log_and_the_trend(self):
-        h = kc.parse_3830_call(CALL_PAGE)
-        s = kc.history_summary(h, "CWT", TheLog().log(), now=T("2026-12-04"))        # the log is 23 Sep, 19:00–19:18
-        self.assertEqual((s["sessions"], s["since"], s["best"], s["best_session"]), (4, 2025, 11881, "1900Z Dec 17 2025"))
-        self.assertEqual((s["n_last"], s["median"], s["median_before"]), (3, 8281, 4000))      # 1 Oct 2025 is more than 12 months back
-        self.assertEqual(s["this"]["score"], 8281)
-        self.assertEqual(s["this"]["place"], 2)                                      # your 2nd best CWT
-        self.assertIsNone(kc.history_summary(h, "MST"))
-        self.assertIsNone(kc.history_summary(h, "CWT", log_of(rec("W1AAA", "030000")))["this"])
-
-
-class YourPlace(unittest.TestCase):
-    def test_each_history_row_keeps_its_score_page(self):
-        h = kc.parse_3830_call(CALL_PAGE)
-        self.assertEqual(set(h["arg"]), {"X"})
+    def test_the_call_on_the_air(self):
         self.assertEqual(kc.history_station("KD5C(K5OHY)"), "KD5C")
         self.assertEqual(kc.history_station("k5ohy"), "K5OHY")
 
-    def test_your_place_on_a_score_page(self):
-        classes = kc.parse_3830(PAGE)["classes"]
-        name, me = next((n, t.iloc[-1]) for n, t in classes.items() if len(t) > 1)       # the last of a class with more than one entry
-        self.assertEqual(kc.place_in(PAGE, me["station"]), {"rank": int(me["rank"]), "entries": len(classes[name]), "class": name})
-        self.assertIsNone(kc.place_in(PAGE, "ZZ9ZZZ"))
-
-    def test_a_session_settles_after_two_weeks(self):
-        now = T("2026-12-04")
-        self.assertTrue(kc.settled({"date": T("2026-11-01 19:00"), "year": 2026}, now))
-        self.assertFalse(kc.settled({"date": T("2026-12-02 19:00"), "year": 2026}, now))
-        self.assertTrue(kc.settled({"date": pd.NaT, "year": 2025}, now))                  # CW Open: by its year
-        self.assertFalse(kc.settled({"date": pd.NaT, "year": 2026}, now))
-
-    def test_the_best_place_is_by_the_share_of_the_class(self):
-        now = pd.Timestamp.now()
-        places = pd.DataFrame({"rank": [11, 4, None, 30], "entries": [173, 40, None, 150], "class": ["Single Op LP"] * 4,
-                               "label": ["1900Z Sep 23", "1300Z Jan 7", "1900Z Jan 7", "1900Z Oct 7"], "year": [2026, 2025, 2025, 2026],
-                               "date": [now - pd.Timedelta(days=70), now - pd.Timedelta(days=700), now - pd.Timedelta(days=700), now - pd.Timedelta(days=58)]})
-        p = kc.place_summary(places)
-        self.assertEqual(p["best"]["rank"], 11)                                           # 11 of 173 (6%) beats 4 of 40 (10%)
-        self.assertEqual(p["known"], 3)
-        self.assertAlmostEqual(p["top_median"], (11 / 173 * 100 + 30 / 150 * 100) / 2)
-        self.assertIsNone(kc.place_summary(places.iloc[2:3]))
-
+    def test_only_3830s_session_and_score_lists_are_read(self):
+        """3830's robots.txt asks programs to leave its search by call, comments and other pages alone."""
+        import re
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1]
+        for name in ("data_sources.py", "views/log_view.py", "build_log_examples.py", "log_contest.py"):
+            pages = set(re.findall(r"3830scores\.com/(\w+\.php)", (root / name).read_text(encoding="utf-8")))
+            self.assertLessEqual(pages, {"editionscores.php", "listeditions.php"}, name)
 
 
 if __name__ == "__main__":

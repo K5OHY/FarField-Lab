@@ -90,14 +90,16 @@ class TheContests(unittest.TestCase):
         import log_contest as kc
         for key in CONTESTS:
             saved = fz._lookups(key)
-            for name in ("3830_list", "3830_scores", "3830_call", "3830_place", "field_spots"):
+            for name in ("3830_list", "3830_scores", "field_spots"):
                 self.assertIn(name, saved, f"{key}: {name}")
             page = fz._dec(saved["3830_scores"][0][1])
             mine, me = kc.find_entry(kc.parse_3830(page)["classes"], "K5OHY")
             self.assertIsNotNone(me, key)
             self.assertGreater(len(fz._dec(saved["field_spots"][0][1])), 100, key)
-        hist = kc.parse_3830_call(fz._dec(fz._lookups("cwt-0923")["3830_call"][0][1]))
-        self.assertGreaterEqual(int((hist["contest"] == "CWT").sum()), 62)                # the history the CWT example is there to show
+            chosen = kc.editions_for(log_of(key), kc.parse_3830_list(fz._dec(saved["3830_list"][0][1])))
+            for e in chosen:                                                              # every session its history and yearly cards compare
+                self.assertTrue(any(e["arg"] in args for args, _ in saved["3830_scores"]), f"{key}: {e['label']}")
+            self.assertGreaterEqual(len(chosen), 3, key)
 
 
 class TheLookups(unittest.TestCase):

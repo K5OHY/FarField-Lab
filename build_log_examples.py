@@ -144,8 +144,8 @@ def _retry(fn, *args, tries=4):
 def contest_years_lookups(log, list_page, home, radius_km):
     """The contest band and field in other years (log_view._contest_years): the WSPR receiver counts of each earlier session and their 3830 scores."""
     import log_contest as kc
-    from data_sources import edition_saturday, load_3830, load_nearby_band, near_us, rbn_band_cq, rbn_from_collector
-    plan = kc.band_plan(log, kc.parse_3830_list(list_page), saturday_of=edition_saturday)
+    from data_sources import load_3830, load_nearby_band, near_us, rbn_band_cq, rbn_from_collector
+    plan = kc.band_plan(log, kc.parse_3830_list(list_page))
     if plan is None:
         return {}
     scores = []
@@ -154,7 +154,7 @@ def contest_years_lookups(log, list_page, home, radius_km):
         scores.append(((url,), load_3830(url)))
     station = max(lc.log_origin(log)[0].upper().split("/"), key=len)
     band_years, rbn_years = [], []
-    plans = [kc.band_plan(log, kc.parse_3830_list(list_page), day=d, saturday_of=edition_saturday) for d in plan["days"]] or [plan]
+    plans = [kc.band_plan(log, kc.parse_3830_list(list_page), day=d) for d in plan["days"]] or [plan]
     for p in [dict(q, band=band) for q in plans for band in q["bands"]]:   # every day and band the page offers; RBN over the Openings card's stretch
         band_years.append((kc.band_key(p, home, radius_km), kc.count_editions(p, home, radius_km, load_nearby_band, kc.receiver_continent)))
         whole = kc.openings_plan(p)
@@ -188,9 +188,9 @@ def add_contest_years(key):
 
 def contest_lookups(log, days, home=None, radius_km=None):
     """A contest log's reads of 3830scores.com and of RBN for the other stations, as the page makes them (see log_view._contest_compare and _contest_history): the contest's
-    list of sessions, this session's claimed scores, the other stations' CQ spots in the classes beside yours, your 3830 history and your place in each of its sessions."""
+    list of sessions, this session's claimed scores, the other stations' CQ spots in the classes beside yours, and the earlier sessions' scores."""
     import log_contest as kc
-    from data_sources import load_3830, load_3830_call, load_3830_list, place_3830, rbn_field_spots
+    from data_sources import load_3830, load_3830_list, rbn_field_spots
     name, out = kc.contest_name(log), {}
     if not name:
         return out
@@ -211,14 +211,6 @@ def contest_lookups(log, days, home=None, radius_km=None):
             out["field_spots"] = [((calls,), rbn_field_spots(tuple(days), calls, start, end))]
         if home is not None:
             out.update(contest_years_lookups(log, page, home, radius_km))
-    station = max(call.upper().split("/"), key=len)
-    page = load_3830_call(station)
-    out["3830_call"] = [((station,), page)]
-    hist = kc.parse_3830_call(page)
-    for _, r in hist[hist["contest"] == name].iterrows():
-        if r["arg"]:
-            who = kc.history_station(r["call_used"])
-            out.setdefault("3830_place", []).append(((r["arg"], who), place_3830(r["arg"], who, kc.settled(r)) or {}))
     return out
 
 
@@ -308,8 +300,8 @@ def build(key):
     lookups = build_lookups(log, spots, days, (lat, lon), radius)
     print(f"   lookups saved: {len(lookups['places'][0][1])} stations placed, {len(lookups.get('pota_park', [])) + len(lookups.get('sota_summit', []))} park or summit records, "
           f"space weather {'with' if lookups.get('donki_events') else 'without'} a storm to explain"
-          + (f"; contest: {len(lookups['field_spots'][0][1]) if lookups.get('field_spots') else 0} CQ spots of others, {len(lookups.get('3830_place', []))} 3830 places"
-             if lookups.get("3830_call") else ""))
+          + (f"; contest: {len(lookups['field_spots'][0][1]) if lookups.get('field_spots') else 0} CQ spots of others, {len(lookups.get('3830_scores', []))} 3830 score lists"
+             if lookups.get("3830_list") else ""))
     print(f"   saved: {len(spots)} spots of you, {len(listening)} skimmer slots, {len(nearby)} WSPR spots over {len(covered)} stretch(es); a grid of {len(grid_of)} boxes", flush=True)
 
 

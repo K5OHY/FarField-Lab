@@ -740,8 +740,8 @@ def highlights_html(first, far, lines, dated=False):
         rows = "".join(f"<tr><td><b>{escape(r.name)}</b></td><td>{escape(r.call)}</td><td>{r.band}</td><td>{r.time:{clock}}</td><td class=\"n\">{escape(_hm(r.since)) if r.since >= 1 else 'first'}</td></tr>"
                        for r in first.itertuples())
         a = f'<div><h5>When each other continent first answered</h5><table><tr><th>Continent</th><th>Station</th><th>Band</th><th>UTC</th><th>Into the session</th></tr>{rows}</table></div>'
-    else:
-        a = '<div><h5>When each other continent first answered</h5><p class="none">No contact outside your own continent.</p></div>'
+    else:                                              # nothing outside your own continent: no table with nothing in it
+        a = ""
     def far_row(r):
         who = ", ".join(r.calls[:3]) + (f" and {len(r.calls) - 3} more" if len(r.calls) > 3 else "") if r.approx else r.call
         rough = (f'<br><small title="Placed only by country, so the distance is rough and it does not take the place of the contact above">farther, by country only: '
@@ -1595,6 +1595,8 @@ def followers_html(log, summary, rows=LADDER_ROWS, many_days=False):
     if summary.get("summit_to_summit"):
         facts.append(_fact("Summit to summit", f"<b>{summary['summit_to_summit']} contacts</b> with {summary['summits']} summit{'s' if summary['summits'] != 1 else ''}."))
     head = f'<div class="lc"><div class="lc-card"><h4>Who followed you</h4><p class="sub">{followers_headline(rep)}</p>'
+    if not len(rep) and log["band"].nunique() == 1:    # one band only (a CWT): nobody could follow you to another, so the card keeps its notes and not that heading
+        return f'<div class="lc"><div class="lc-card"><h4>Session notes</h4><div class="lc-facts">{"".join(facts)}</div></div></div>' if facts else ""
     if not len(rep):                                   # the headline already says nobody was worked on more than one band: no second sentence, no empty column
         return head + f'<div class="lc-facts">{"".join(facts)}</div></div></div>'
     ladder = ladder_html(rep, bands_top_down(log), rows)

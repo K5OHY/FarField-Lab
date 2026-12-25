@@ -31,7 +31,7 @@ import share_video as sv
 import share_video_3d as sv3
 import space_weather as sw
 from compare_stats import locate as skimmer_location
-from data_sources import (edition_saturday, load_3830, load_3830_call, load_3830_list, place_3830, rbn_field_spots, scores_3830_url, _settled, download_rbn_day, load_contact_places, load_nearby, load_nearby_band, load_pota_park, near_us, rbn_band_cq, rbn_from_collector, load_rbn_listening, load_reference_places, load_sota_roll,
+from data_sources import (load_3830, load_3830_list, rbn_field_spots, scores_3830_url, _settled, download_rbn_day, load_contact_places, load_nearby, load_nearby_band, load_pota_park, near_us, rbn_band_cq, rbn_from_collector, load_rbn_listening, load_reference_places, load_sota_roll,
                           load_sota_summit, place_old_skimmers, sota_activator,
                           skimmer_data)
 from maps import build_map, great_circle, p2p_map, park_map, reach_map
@@ -676,9 +676,10 @@ def _home_continent(call):
         return "NA"
 
 
-def _reach_map(grid, places, home, metric, f_band_default=None, digest=""):
+def _reach_map(grid, log, home, metric, skimmers, digest=""):
     """A heat map of where nearby WSPR reached on one band, in a box of its own under the openings: the receiving stations that decoded the WSPR transmitters near you (as you chose to read them: what
-    was decoded, or what looked strong enough for your power), hotter where a place decoded them in more half hours, with your station and your contacts on that band. It can be
+    was decoded, or what looked strong enough for your power), hotter where a place decoded them in more half hours, with your station and your contacts on that band, placed as the contact map
+    places them. It opens on the band with the most contacts. It can be
     limited to the half hours you logged a contact on the band, to set the reach beside where you were, and to receivers farther than ground-wave distance."""
     with st.container(border=True):
         st.markdown("#### Heat map: where WSPR from near you was heard")
@@ -688,11 +689,12 @@ def _reach_map(grid, places, home, metric, f_band_default=None, digest=""):
             st.caption("There is no WSPR picture for this log.")
             return
         c1, c2 = st.columns([1, 2])
-        band = c1.selectbox("Band", bands, index=bands.index(f_band_default) if f_band_default in bands else 0, key=f"log_reach_band_{digest[:8]}")
+        busiest = next((b for b in log["band"].value_counts().index if b in bands), bands[0])
+        band = c1.selectbox("Band", bands, index=bands.index(busiest), key=f"log_reach_band_{digest[:8]}")
         when = c2.radio("When", ["The whole session", "Only the half hours I logged a contact on this band"], horizontal=True, key="log_reach_when")
         far = st.checkbox(f"Leave out receivers within {lo.REGIONAL_MIN_KM} km", value=True, key="log_reach_far",
                           help="Receivers this close can hear you by ground wave and cover the map in heat, so they are left out unless you untick this.")
-        mine = places[places["band"] == band]
+        mine = log[log["band"] == band]
         slots = None
         if when != "The whole session":
             slots = {pd.Timestamp(t).floor(f"{grid.attrs.get('bin_min', lc.CONDITIONS_SLOT_MIN)}min") for t in mine["time"]}
@@ -700,10 +702,15 @@ def _reach_map(grid, places, home, metric, f_band_default=None, digest=""):
         if points.empty:
             st.caption(f"No receiving station decoded WSPR near you on {band} in that time" + (", with the distance set above." if far else "."))
             return
-        st.iframe(reach_map(points, mine, home, band).get_root().render(), height=470)
+        rows = list(mine.drop_duplicates("call")[["call", "state", "country"]].itertuples(index=False, name=None))
+        placed = _places_for(rows, digest, skimmers, _log_grids(log), log.attrs.get("call_places"), _ref_grids(log))
+        dots = lc.where_worked(mine, placed).rename(columns={"lat": "c_lat", "lon": "c_lon"})
+        missing = mine["call"].nunique() - dots["call"].nunique()
+        st.iframe(reach_map(points, dots, home, band).get_root().render(), height=470)
         strong = "" if metric == "heard" else " · only reports strong enough for your power"
         most = int(points["windows"].max())
-        st.caption(f"{len(points)} receivers · often = up to {most} half hour{'s' if most != 1 else ''}{strong} · ★ = you · white dots = your {band} contacts · "
+        st.caption(f"{len(points)} receivers · often = up to {most} half hour{'s' if most != 1 else ''}{strong} · ★ = you · white dots = your {band} contacts"
+                   + (f" ({missing} not placed)" if missing else "") + " · "
                    "blank may = no receiver")
 
 
@@ -716,6 +723,7 @@ def _openings_section(grid, log, home, power, mode, zone, radius_km, skimmers, d
     are followed by 'look at one box', which shows the evidence behind a bar or box. It is a fragment, so choosing a destination, a band or a time redraws only this section and
     not the whole page; it is drawn once, with the RBN spots when they have been read (`spots`, `rbn_ok`). The sentence for the row of findings is left in session_state
     for the page to read on its next full run."""
+    grid = grid[grid["band"].isin(kc.contest_bands(log, grid["band"].unique()))]        # a contest log: no openings on bands contests leave alone (30, 17, 12m)
     places = _kept(digest, ("places", tuple(home)), lambda: lc.contact_places(log, home))
     names_shown = list(lh.DX_VIEWS.values())
     show = st.segmented_control("Nearby WSPR shows", names_shown, default=names_shown[0], key="log_dx_view",
@@ -792,7 +800,7 @@ def _openings_section(grid, log, home, power, mode, zone, radius_km, skimmers, d
                          help="Off by default: looking up the WSPR window takes a moment each time the band or the time changes, so it is done only when you ask for it.")
         box_slot = st.empty()
     ev_km = lo.REGIONAL_MIN_KM if (regional and (cards or by_dest)) else min_km
-    _reach_map(grid, places, home, lo.METRIC[metric_view], f_band_default=(focus[0] if focus else None), digest=digest)
+    heat_hold = st.container()                                 # filled after the openings are drawn: placing the stations the first time takes a few seconds
 
     def draw(spots, rbn_ok):
         metric = lo.METRIC[metric_view]
@@ -844,6 +852,8 @@ def _openings_section(grid, log, home, power, mode, zone, radius_km, skimmers, d
         return headline
 
     st.session_state["log_openings_headline"] = draw(spots, rbn_ok) or ""
+    with heat_hold:
+        _reach_map(grid, log, home, lo.METRIC[metric_view], skimmers, digest=digest)
     with st.expander("Another view: the percent of stations that could have heard you"):
         st.html(lh.CSS + lh.conditions_html(grid, lc.conditions_notes(grid), power, mode, zone))
     with st.expander("What each box rests on: the time bins, the WSPR behind them and where your contacts were"):
@@ -1073,11 +1083,6 @@ def _3830_scores(url):
     return saved if saved is not None else load_3830(url)
 
 
-def _3830_call(station):
-    saved = frozen_data.lookup("3830_call", station)
-    return saved if saved is not None else load_3830_call(station)
-
-
 def _field_spots(days, calls, start, end):
     """The other stations' CQ spots (rbn_field_spots); an example keeps them for its stations, cut here to the stretch asked for."""
     saved = frozen_data.lookup("field_spots", calls)
@@ -1094,132 +1099,71 @@ def _html_escape(s):
 HOUR_COLOURS = ["#e6a117", "#6f8cff", "#20b2aa", "#c77dff"]
 
 
-def _history_table_html(hist):
-    """Every contest the call posted on 3830: sessions, since, best, the median of the last 12 months, the last score."""
-    now = pd.Timestamp.now()
-    head = "".join(f'<th style="text-align:{a};padding:5px 8px;opacity:.7;font-weight:600">{h}</th>'
-                   for h, a in (("Contest", "left"), ("Sessions", "right"), ("Since", "right"), ("Best", "right"), ("Median 12 mo", "right"), ("Last", "right")))
-    body = []
-    for name, d in sorted(hist.groupby("contest"), key=lambda kv: -len(kv[1])):
-        recent = d[d["date"] > now - pd.Timedelta(days=365)]
-        last = d.iloc[-1]
-        cells = (_html_escape(name), str(len(d)), str(int(d["year"].min())), f"{int(d['score'].max()):,}",
-                 f"{int(recent['score'].median()):,}" if len(recent) else "—", f"{int(last['score']):,} <span style=\"opacity:.6\">{_html_escape(last['label'])} {last['year']}</span>")
-        body.append('<tr style="border-top:1px solid rgba(128,128,128,.2)">' + "".join(
-            f'<td style="padding:5px 8px;text-align:{"left" if i == 0 else "right"}">{c}</td>' for i, c in enumerate(cells)) + "</tr>")
-    return f'<table style="width:100%;border-collapse:collapse;font-size:.9rem"><tr>{head}</tr>{"".join(body)}</table>'
-
-
-def _history_places(rows):
-    """Your place in your class in each of these history rows' sessions (one 3830 score page each; a settled session is read once and kept),
-    as columns rank, entries and class beside the rows. A page that cannot be read leaves that session's place empty."""
-    from concurrent.futures import ThreadPoolExecutor
-    jobs = [(i, r["arg"], kc.history_station(r["call_used"]), kc.settled(r)) for i, r in rows.iterrows() if r["arg"]]
-    found = {}
-    for i, arg, station, _ in jobs:                                     # an example keeps its places: read here, as worker threads cannot see which example is open
-        saved = frozen_data.lookup("3830_place", arg, station)
-        if saved is not None:
-            found[i] = saved or None
-    jobs = [j for j in jobs if j[0] not in found]
-    bar = st.progress(0.0, text="Reading your place in each session on 3830…") if len(jobs) > 3 else None
-
-    def one(job):
-        i, arg, station, final = job
+def _class_pages(chosen):
+    """The classes on 3830's score list of each of these sessions: [(session, classes or None when it could not be read)]. Read once for every card."""
+    pages = []
+    for e in chosen:
         try:
-            return i, place_3830(arg, station, final)
+            pages.append((e, kc.parse_3830(_3830_scores(f"https://www.3830scores.com/editionscores.php?arg={e['arg']}"))["classes"]))
         except Exception:
-            return i, None
-    with ThreadPoolExecutor(max_workers=3) as pool:                     # a few at a time, to go easy on the site
-        for n, (i, got) in enumerate(pool.map(one, jobs), 1):
-            found[i] = got
-            if bar:
-                bar.progress(n / len(jobs), text=f"Reading your place in each session on 3830… {n} of {len(jobs)}")
-    if bar:
-        bar.empty()
-    return rows.assign(rank=[(found.get(i) or {}).get("rank") for i in rows.index], entries=[(found.get(i) or {}).get("entries") for i in rows.index],
-                       **{"class": [(found.get(i) or {}).get("class") for i in rows.index]})
-
-
-def _place_text(row):
-    """A place in class as the history caption gives it: "#11 of 189 = top 6%"."""
-    return f"#{int(row['rank'])} of {int(row['entries'])} = top {row['rank'] / row['entries'] * 100:.0f}%"
+            pages.append((e, None))
+    return pages
 
 
 def _contest_history(log, call, contest):
-    """Your claimed scores on 3830 for this contest over time (one line for each session hour), with the session of this log marked, a line on
-    the best, the last 12 months against the 12 before and where this one stands; and every contest you posted, in a box."""
+    """Your claimed scores and places on 3830 in this log's session and the earlier ones like it: the score lists the class card reads, and no others."""
     import altair as alt
-    st.markdown("##### Your history · 3830")
-    station = max(str(call or "").upper().split("/"), key=len)          # K5OHY/P → K5OHY: 3830 lists the call itself
+    arg = kc.LISTS_3830.get(contest)
+    if not arg:
+        return                                                          # the class card says 3830 is not set up for this contest
     try:
-        with st.spinner("Reading your scores on 3830…"):
-            hist = kc.parse_3830_call(_3830_call(station))
-    except Exception as exc:
-        st.caption(f"3830scores.com could not be read just now ({exc.__class__.__name__}) → no history")
+        chosen = kc.editions_for(log, kc.parse_3830_list(_3830_list(arg)))
+    except Exception:
+        return                                                          # and it says when 3830 could not be read
+    if len(chosen) < 2:
         return
-    if hist.empty:
-        st.caption(f"No scores posted on 3830 for {station}")
+    weekly = contest in kc.WEEKLY
+    st.markdown("##### Your history · 3830")
+    pages = _class_pages(chosen)
+    lost = sum(classes is None for _, classes in pages)
+    station = max(str(call or "").upper().split("/"), key=len)          # K5OHY/P → K5OHY: 3830 lists the call itself
+    h = kc.your_history(pages, station)
+    span = f"the last {len(chosen)} sessions at {chosen[0]['label'][:5]}" if weekly else f"{kc.edition_name(chosen[-1])}–{kc.edition_name(chosen[0])}"
+    if lost:
+        st.caption(f"⚠ 3830 could not be read for {lost} of {len(chosen)} {'sessions' if weekly else 'years'} → try again in a few minutes")
+    if h.empty:
+        st.caption(f"{station} is not on 3830 in {span}")
         return
-    s = kc.history_summary(hist, contest, log)
-    if s is None:
-        st.caption(f"No {contest} scores posted on 3830 for {station}")
-    else:
-        parts = [f"**{contest}:** {s['sessions']} session{'s' if s['sessions'] != 1 else ''} since {s['since']}", f"best {s['best']:,} ({s['best_session']})"]
-        if s["median"] is not None:
-            trend = ""
-            if s["median_before"]:
-                trend = f" {'↑' if s['median'] > s['median_before'] else '↓' if s['median'] < s['median_before'] else '='} from {s['median_before']:,}"
-            parts.append(f"last 12 months: median {s['median']:,}{trend}")
-        if s["this"]:
-            parts.append(f"this one {s['this']['score']:,} = your #{s['this']['place']} of {s['sessions']}")
-        st.markdown(" · ".join(parts))
-        placed = _history_places(hist[hist["contest"] == contest])
-        p = kc.place_summary(placed)
-        if p:
-            b = p["best"]
-            line = [f"**Place in class:** best #{b['rank']} of {b['entries']} {b['class']} ({b['label']})"]
-            if p["top_median"] is not None:
-                line.append(f"last 12 months: typically top {p['top_median']:.0f}%")
-            if s["this"]:
-                mine = placed.loc[s["this"]["index"]]
-                if pd.notna(mine["rank"]):
-                    line.append(f"this one #{int(mine['rank'])} of {int(mine['entries'])} (top {mine['rank'] / mine['entries'] * 100:.0f}%)")
-            st.markdown(" · ".join(line))
-        d = placed[placed["date"].notna()].copy()
-        if len(d) >= 2:
-            d["hour"] = d["label"].str.extract(r"^(\d{4}Z)", expand=False).fillna(contest)
-            d["this"] = [bool(s["this"]) and i == s["this"]["index"] for i in d.index]
-            hours = sorted(d["hour"].unique())
-            colour = alt.Color("hour:N", title=None, scale=alt.Scale(domain=hours, range=HOUR_COLOURS[:len(hours)] or ["#e6a117"]),
-                               legend=alt.Legend(orient="top-left") if len(hours) > 1 else None)
-            tip = [alt.Tooltip("session:N", title="Session"), alt.Tooltip("year:Q", title="Year", format="d"), alt.Tooltip("score:Q", title="Score", format=","),
-                   alt.Tooltip("power:N", title="Power"), alt.Tooltip("call_used:N", title="Call")]
-            base = alt.Chart(d).encode(x=alt.X("date:T", title=None), y=alt.Y("score:Q", title="claimed score"), color=colour, tooltip=tip)
-            layers = [base.mark_line(strokeWidth=1.3, opacity=0.8), base.mark_circle(size=34, opacity=1)]
-            if d["this"].any():
-                layers.append(alt.Chart(d[d["this"]]).mark_point(size=260, shape="circle", filled=False, strokeWidth=2.5, color="#ffffff").encode(
-                    x="date:T", y="score:Q", tooltip=tip))
-            st.altair_chart(alt.layer(*layers).properties(height=230), width="stretch")
-            ranked = d.dropna(subset=["rank"]).copy()
-            if len(ranked) >= 2:              # the place in class as the share of the class ahead of you: 'top 6%' is #11 of 173; best at the top
-                ranked["top"] = (ranked["rank"] / ranked["entries"] * 100).round(1)
-                ranked["place"] = ["#" + f"{int(r)} of {int(n)} {c}" for r, n, c in zip(ranked["rank"], ranked["entries"], ranked["class"])]
-                ptip = [alt.Tooltip("session:N", title="Session"), alt.Tooltip("year:Q", title="Year", format="d"), alt.Tooltip("place:N", title="Place"),
-                        alt.Tooltip("top:Q", title="Top %")]
-                pbase = alt.Chart(ranked).encode(x=alt.X("date:T", title=None), y=alt.Y("top:Q", title="top % of class", scale=alt.Scale(reverse=True, zero=True)),
-                                                 color=alt.Color("hour:N", scale=alt.Scale(domain=hours, range=HOUR_COLOURS[:len(hours)] or ["#e6a117"]), legend=None),
-                                                 tooltip=ptip)
-                players = [pbase.mark_line(strokeWidth=1.3, opacity=0.8), pbase.mark_circle(size=34, opacity=1)]
-                if ranked["this"].any():
-                    players.append(alt.Chart(ranked[ranked["this"]]).mark_point(size=260, shape="circle", filled=False, strokeWidth=2.5, color="#ffffff").encode(
-                        x="date:T", y="top:Q", tooltip=ptip))
-                st.altair_chart(alt.layer(*players).properties(height=170), width="stretch")
-            here = placed.loc[s["this"]["index"]] if s["this"] else None
-            example = (f" ({_place_text(here)})" if here is not None and pd.notna(here["rank"]) else "")
-            st.caption(f"Claimed scores and places as posted on 3830 · place = top % of your class{example}" + (" · ○ = this log" if d["this"].any() else ""))
-    with st.expander(f"All your 3830 scores · {len(hist)} in {hist['contest'].nunique()} contests"):
-        st.html(_history_table_html(hist))
-        st.caption(f"[3830 search for {station} ↗](https://www.3830scores.com/) · the site's Search box · scores as claimed, before any log checking")
+    place = lambda r: f"#{int(r['rank'])} of {int(r['entries'])} = top {r['top']:.0f}%"
+    best, top = h.loc[h["score"].idxmax()], h.loc[h["top"].idxmin()]
+    parts = [f"**{contest}:** on 3830 in {len(h)} of {span}" if weekly else f"**{contest}:** on 3830 in {len(h)} of {len(chosen)} years ({span})"]
+    if len(h) > 1:
+        if not best["this"]:                       # when this log is the best, the line on it says so
+            parts.append(f"best score {best['score']:,.0f} ({best['label']})")
+        if not top["this"]:
+            parts.append(f"best place {place(top)} ({top['label']})")
+    mine = h[h["this"]]
+    if len(mine):
+        m = mine.iloc[0]
+        parts.append(f"this one {m['score']:,.0f} · {place(m)}" + (f" · your #{int((h['score'] > m['score']).sum()) + 1} score and #{int((h['top'] < m['top']).sum()) + 1} place of {len(h)}" if len(h) > 1 else ""))
+    st.markdown(" · ".join(parts))
+    if len(h) < 2:
+        return
+    d = h.assign(place=[f"#{r} of {n} {c}" for r, n, c in zip(h["rank"], h["entries"], h["class"])])
+    tip = [alt.Tooltip("label:N", title="Session" if weekly else "Year"), alt.Tooltip("score:Q", title="Score", format=","), alt.Tooltip("place:N", title="Place"),
+           alt.Tooltip("top:Q", title="Top %")]
+    short = lambda name: name.rsplit(" ", 1)[0] if weekly else name                       # 23 Dec 2026 → 23 Dec: six fit side by side
+    names = [short(kc.edition_name(e)) for e in chosen[::-1]]
+    d["at"] = d["label"].map(short)
+    x = alt.X("at:N", title=None, sort=names, scale=alt.Scale(domain=names), axis=alt.Axis(labelAngle=0))
+    for column, y, colour in zip(st.columns(2), (alt.Y("score:Q", title="claimed score"),
+                                                 alt.Y("top:Q", title="top % of class", scale=alt.Scale(reverse=True, zero=True))), HOUR_COLOURS):
+        base = alt.Chart(d).encode(x=x, y=y, tooltip=tip)
+        layers = [base.mark_line(strokeWidth=1.6, opacity=0.8, color=colour), base.mark_circle(size=60, opacity=1, color=colour)]
+        if len(mine):
+            layers.append(alt.Chart(d[d["this"]]).mark_point(size=260, shape="circle", filled=False, strokeWidth=2.5, color="#ffffff").encode(x=x, y=y, tooltip=tip))
+        column.altair_chart(alt.layer(*layers).properties(height=200), width="stretch")
+    st.caption("Claimed scores and places as posted on 3830 · place = top % of your class" + (" · ○ = this log" if len(mine) else ""))
 
 
 def _find_3830(log):
@@ -1513,7 +1457,7 @@ def _contest_years(log, call, contest, home, radius_km, power, home_cont, standi
         editions = kc.parse_3830_list(_3830_list(arg))
     except Exception:
         return None, None, None
-    plan = kc.band_plan(log, editions, pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timedelta(minutes=5), saturday_of=edition_saturday)
+    plan = kc.band_plan(log, editions, pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timedelta(minutes=5))
     if plan is None:
         return None, None, None
     if len(plan["days"]) > 1 or len(plan["bands"]) > 1:
@@ -1522,8 +1466,7 @@ def _contest_years(log, call, contest, home, radius_km, power, home_cont, standi
             names = {f"{d:%a %d %b}": d for d in plan["days"]}
             picked_day = day_col.pills("Day", list(names), default=f"{plan['day']:%a %d %b}", key=f"contest_years_day_{digest}", label_visibility="collapsed")
             if picked_day and names[picked_day] != plan["day"]:
-                plan = kc.band_plan(log, editions, pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timedelta(minutes=5), names[picked_day],
-                                    saturday_of=edition_saturday) or plan
+                plan = kc.band_plan(log, editions, pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timedelta(minutes=5), names[picked_day]) or plan
         if len(plan["bands"]) > 1:
             picked = band_col.pills("Band", plan["bands"], default=plan["band"], key=f"contest_years_band_{digest}_{plan['day']:%Y%m%d}", label_visibility="collapsed")
             if picked:
@@ -1719,10 +1662,11 @@ def _versus_table_html(a, b, la, lb, conts):
 def _contest_versus(log, contest, heard, opened, home_cont):
     """This log beside another log of the same contest (another year, or another station's): the numbers, the day, each hour with the skimmers, the
     signal at the skimmers that heard both, and what each worked. The other log is uploaded here; nothing is kept once the page is cleared."""
-    st.markdown("##### This log vs another year")
+    other_is = "session" if contest in kc.WEEKLY else "year"
+    st.markdown(f"##### This log vs another {other_is}")
     n = st.session_state.get("log_upload_n", 0)
-    up = st.file_uploader("Another log of this contest (ADIF) · another year, or another station's", key=f"log_other_file_{n}",
-                          help="Your log from another year of this contest, or someone else's log of the same contest. It is set beside this one: the same "
+    up = st.file_uploader(f"Another log of this contest (ADIF) · another {other_is}, or another station's", key=f"log_other_file_{n}",
+                          help=f"Your log from another {other_is} of this contest, or someone else's log of the same contest. It is set beside this one: the same "
                                "weekdays, hour by hour. The file is used for this visit only.")
     if up is not None and st.session_state.get("log_other_id") != up.file_id:
         st.session_state["log_other"] = (up.name, up.getvalue())
@@ -1742,7 +1686,7 @@ def _contest_versus(log, contest, heard, opened, home_cont):
         st.error(str(exc))
         return
     if other[["call", "time"]].reset_index(drop=True).equals(log[["call", "time"]].reset_index(drop=True)):
-        st.warning("That is the same log as the one above. Pick another year's log.")
+        st.warning(f"That is the same log as the one above. Pick another {other_is}'s log.")
         return
     theirs = kc.contest_name(other)
     if theirs != contest:
@@ -1944,22 +1888,10 @@ def _rbn_tables_html(rows, home, dx, step, base, rel):
 def _field_section(log, call, contest, chosen, power, standing, weekly):
     """Your class on 3830 in this edition and the earlier ones: did the whole field go down with you?"""
     station = max(str(call or "").upper().split("/"), key=len)
-    pages = []
     with st.spinner("Reading the 3830 scores of other years…"):
-        for e in chosen:
-            try:
-                pages.append((e, kc.parse_3830(_3830_scores(f"https://www.3830scores.com/editionscores.php?arg={e['arg']}"))["classes"]))
-            except Exception:
-                pages.append((e, None))
+        pages = _class_pages(chosen)
     mine = (standing or {}).get("standing", {}).get("class")
-    history_cls = None
-    try:
-        hist = kc.parse_3830_call(_3830_call(station))
-        h = hist[hist["contest"] == contest]
-        if len(h):
-            history_cls = f"{h.iloc[-1]['cls']} {h.iloc[-1]['power']}".strip()
-    except Exception:
-        pass
+    history_cls = next((name for name, _ in (kc.find_entry(c, station) for _, c in pages if c) if name), None)      # not posted yet: the class you were last in
     biggest = max((c for _, c in pages if c), key=lambda c: sum(len(t) for t in c.values()), default=None)
     cls = kc.field_class(biggest or {}, mine, history_cls, power)
     if not cls:
@@ -2656,10 +2588,10 @@ def log_page():
             _contest_chart(log, heard if len(spots) else None)
         with contest_compare:
             standing = _contest_compare(log, call, heard if len(spots) else None, [d for d in days if d not in unread], digest)
-        with contest_history:
-            _contest_history(log, call, contest)
         with contest_years:
             verdict, rbn, opened = _contest_years(log, call, contest, home, radius_km, power, home_cont, standing, digest)
+        with contest_history:
+            _contest_history(log, call, contest)
         with contest_versus:
             _contest_versus(log, contest, heard if len(spots) else None, opened, home_cont)
         top = _verdict_lines(log, verdict, rbn, home_cont, opened)

@@ -43,6 +43,18 @@ def contest_name(log):
     return NAMES.get(ids.mode().iloc[0], ids.mode().iloc[0]) if len(ids) else ""
 
 
+WEEKLY = ("CWT", "MST", "SST")      # held every week: another log of the same contest is another session's, not another year's
+NO_CONTEST_BANDS = ("60m", "30m", "17m", "12m")      # contests leave these bands alone
+
+
+def contest_bands(log, bands):
+    """`bands` without those contests are not held on, for a log that says it is from a contest; a band worked in the log always stays."""
+    if not contest_name(log):
+        return list(bands)
+    worked = set(log["band"])
+    return [b for b in bands if b in worked or b not in NO_CONTEST_BANDS]
+
+
 def has_run_marks(log):
     """True when the log marks each contact as run or S&P (N1MM does), or marks the run contacts and leaves the rest blank: a QRZ copy of an
     N1MM log keeps APP_N1MM_ISRUNQSO only where it is 1, so there a blank is S&P (no contact says S&P, at least one says run)."""
@@ -201,113 +213,10 @@ def find_edition(editions, log):
     return best
 
 
-# The contest names on 3830's search by call ("CWopsT 1900Z Sep 23"), by the name contest_name gives them; others keep 3830's own name.
-HISTORY_NAMES = {"CWopsT": "CWT", "ICWC MST": "MST", "KRC SST": "SST", "CWOpen": "CW Open", "CQWW CW": "CQ WW CW", "CQWPX CW": "CQ WPX CW",
-                 "ARRLDX CW": "ARRL DX CW", "ARRL FD": "Field Day", "ARRLSS CW": "Sweepstakes CW", "ARRL SS CW": "Sweepstakes CW", "NAQP CW": "NAQP CW",
-                 "IARU HF": "IARU HF"}
-HISTORY_COLUMNS = ["contest", "session", "label", "date", "year", "call_used", "cls", "power", "score", "window", "arg"]
-_SCORES_ARG = re.compile(r'editionscores\.php\?(?:c=1&(?:amp;)?)?arg=([A-Za-z0-9]+)', re.I)
-PLACE_FINAL_DAYS = 14    # a session's claimed scores are taken as settled this long after it: its place is then read once
-
-
-CURRENT = "Current"      # 3830's heading over a call's newest scores, above the years: no year is written for them
-
-
-def _latest_year(label, now):
-    """The year of a session under 3830's Current heading: the latest one that has already started (Dec 23 read in January was last year's)."""
-    window = _edition_window(now.year, label)
-    if window and window[0] != "hours" and window[0] > now + pd.Timedelta(days=1):      # a day to spare: now is this computer's time, 3830's is UTC
-        return now.year - 1
-    return now.year
-
-
-def parse_3830_call(page, now=None):
-    """3830scores.com's search by call (findcall.php): every score the call posted, as a table of contest (its usual name: CWT, MST, SST…),
-    session (as 3830 writes it, "CWopsT 1900Z Sep 23"), label ("1900Z Sep 23"), date (the session's start, UTC; none for CW Open, whose list
-    gives only its hours), year, call_used ("KD5C(K5OHY)" when operating another station), cls, power, score and window (as _edition_window
-    gives it, to match a log) and arg (its score page on 3830). Oldest first. The year is written on a header row above each year's scores;
-    the newest scores come first, under Current instead of a year (_latest_year)."""
-    now = pd.Timestamp.now() if now is None else now
-    rows, heading = [], None
-    for r in _ROW.findall(page or ""):
-        cells = [_text(c) for c in _CELL.findall(r)]
-        if len(cells) >= 2 and cells[1] == "Contest" and (cells[0] == CURRENT or re.fullmatch(r"\d{4}", cells[0])):
-            heading = cells[0]
-            continue
-        if len(cells) != 6 or not cells[1] or _number(cells[5]) is None or heading is None:
-            continue
-        words = cells[1].split()
-        for k in range(1, len(words)):
-            label = " ".join(words[k:])
-            year = _latest_year(label, now) if heading == CURRENT else int(heading)
-            window = _edition_window(year, label)
-            if window:
-                prefix = " ".join(words[:k])
-                break
-        else:
-            continue
-        date = pd.NaT if window[0] == "hours" else window[0] + (pd.Timedelta(minutes=EARLY_MIN) if "Z " in label else pd.Timedelta(0))
-        link = _SCORES_ARG.search(r)
-        rows.append({"contest": HISTORY_NAMES.get(prefix, prefix), "session": cells[1], "label": label, "date": date, "year": year,
-                     "call_used": cells[2], "cls": cells[3], "power": cells[4], "score": _number(cells[5]), "window": window,
-                     "arg": link.group(1) if link else ""})
-    out = pd.DataFrame(rows, columns=HISTORY_COLUMNS)
-    return out.sort_values(["year", "date"], na_position="first", kind="stable").reset_index(drop=True)
-
-
-def place_in(page, station):
-    """Where `station` placed in one 3830 score list: {'rank', 'entries' (in its class), 'class'}, or None when it is not on it."""
-    classes = parse_3830(page)["classes"]
-    mine, me = find_entry(classes, station)
-    return None if me is None else {"rank": int(me["rank"]), "entries": int(len(classes[mine])), "class": mine}
-
-
 def history_station(call_used):
-    """The call on the air in a history row: 'KD5C(K5OHY)' (K5OHY operating KD5C) → 'KD5C'."""
-    return str(call_used).split("(")[0].strip().upper()
-
-
-def settled(row, now=None):
-    """True when a history row's session is old enough that its claimed scores, and so its place, will not change (PLACE_FINAL_DAYS)."""
-    now = pd.Timestamp.now() if now is None else now
-    if pd.notna(row["date"]):
-        return now - row["date"] > pd.Timedelta(days=PLACE_FINAL_DAYS)
-    return int(row["year"]) < now.year
-
-
-def place_summary(places):
-    """The places of one contest's sessions (a table with rank, entries, class and date, as the page reads them): the best (by share of the
-    class beaten), and the median 'top %' of the last 12 months. None when no place is known."""
-    d = places.dropna(subset=["rank"])
-    if d.empty:
-        return None
-    d = d.assign(top=d["rank"] / d["entries"] * 100)
-    best = d.loc[d["top"].idxmin()]
-    recent = d[d["date"] > pd.Timestamp.now() - pd.Timedelta(days=365)]
-    return {"best": {"rank": int(best["rank"]), "entries": int(best["entries"]), "class": best["class"], "label": f"{best['label']} {best['year']}"},
-            "top_median": float(recent["top"].median()) if len(recent) else None, "known": len(d)}
-
-
-def history_summary(hist, contest, log=None, now=None):
-    """One contest in a call's 3830 history: how many sessions and since when, the best (score and session), the median of the last 12 months and
-    of the 12 before, and, with `log`, the session the log is from ('this': its score and its place among your own scores, 1 = your best).
-    None when the call posted nothing for that contest."""
-    d = hist[hist["contest"] == contest]
-    if d.empty:
-        return None
-    now = pd.Timestamp.now() if now is None else now
-    year_ago, two_ago = now - pd.Timedelta(days=365), now - pd.Timedelta(days=730)
-    last, before = d[d["date"] > year_ago], d[(d["date"] <= year_ago) & (d["date"] > two_ago)]
-    best = d.loc[d["score"].idxmax()]
-    out = {"contest": contest, "sessions": len(d), "since": int(d["year"].min()), "first": d["date"].min(), "best": int(best["score"]),
-           "best_session": best["label"] + f" {best['year']}", "median": int(last["score"].median()) if len(last) else None, "n_last": len(last),
-           "median_before": int(before["score"].median()) if len(before) else None, "this": None}
-    if log is not None:
-        hit = find_edition([{"arg": i, "window": w} for i, w in d["window"].items()], log)
-        if hit:
-            score = int(d.loc[hit["arg"], "score"])
-            out["this"] = {"index": hit["arg"], "score": score, "place": int((d["score"] > score).sum()) + 1}
-    return out
+    """The call on the air in a posted call: 'KD5C(K5OHY)' (K5OHY operating KD5C) → 'KD5C'. 3830 writes a zero as Ø ('WØUO'); RBN and logs write
+    W0UO, so the zero is written their way and the two match."""
+    return str(call_used).split("(")[0].strip().upper().replace("Ø", "0")
 
 
 def parse_3830(page):
@@ -334,7 +243,7 @@ def parse_3830(page):
             continue
         f = dict(zip(header, cells))
         posted = f.get("call", "")
-        classes[current].append({"call": posted, "station": posted.split("(")[0].strip().upper(), "qsos": _number(f.get("qsos")),
+        classes[current].append({"call": posted, "station": history_station(posted), "qsos": _number(f.get("qsos")),
                                  "mults": _number(f.get("mults")), "score": _number(f.get("score")), "club": f.get("club", ""),
                                  "op_mode": f.get("opmode", ""), "remote": f.get("remote", "") == "x"})
     out = {}
@@ -348,7 +257,7 @@ def parse_3830(page):
 
 def find_entry(classes, call):
     """(class, row) of `call` in the parsed classes (the call on the air, so K5OHY finds K5OHY(@K5XX) too), or (None, None)."""
-    call = call.strip().upper()
+    call = history_station(call)
     for name, t in classes.items():
         hit = t[t["station"] == call]
         if len(hit):
@@ -491,10 +400,21 @@ def comparable_editions(editions, this, n=YEARS_BACK):
     return out
 
 
-def settle_edition(edition, log=None, saturday_of=None):
-    """A session 3830 lists by month only (NAQP: 'undated') placed on its weekend: from this log's first contact in it, else from
-    `saturday_of(arg)` (its Saturday, from 3830's comments on it). The window becomes that Saturday 0000Z and two days. None when it cannot be
-    placed; any other session comes back as it is."""
+def naqp_saturday(month):
+    """The Saturday NAQP CW runs on, from the month 3830 lists it by (its first day): the second full weekend of January, a week later when New Year's
+    Day is a Saturday (2022), as the ARRL RTTY Roundup then takes the second; the first full weekend of August. None for any other month."""
+    first = pd.Timestamp(month).normalize().replace(day=1)
+    if first.month not in (1, 8):
+        return None
+    saturday = first + pd.Timedelta(days=(5 - first.weekday()) % 7)
+    if first.month == 1:
+        saturday += pd.Timedelta(days=14 if saturday == first else 7)
+    return saturday
+
+
+def settle_edition(edition, log=None):
+    """A session 3830 lists by month only (NAQP: 'undated') placed on its weekend: from this log's first contact in it, else from the contest's own
+    rule (naqp_saturday). The window becomes that Saturday 0000Z and two days. None when it cannot be placed; any other session comes back as it is."""
     if not edition or not edition.get("undated"):
         return edition
     sat = None
@@ -504,25 +424,11 @@ def settle_edition(edition, log=None, saturday_of=None):
         if len(t):
             first = t.min().normalize()
             sat = first - pd.Timedelta(days=(first.weekday() - 5) % 7)
-    if sat is None and saturday_of is not None:
-        try:
-            sat = saturday_of(edition["arg"])
-        except Exception:
-            sat = None
+    if sat is None:
+        sat = naqp_saturday(edition["window"][0])
     if sat is None:
         return None
-    sat = pd.Timestamp(sat).normalize()
     return {k: v for k, v in edition.items() if k != "undated"} | {"window": (sat, sat + pd.Timedelta(days=2))}
-
-
-def saturday_from_comments(page):
-    """The Saturday of a weekend contest from its 3830 comments page: most posts carry the date they were posted, and most are posted the day the
-    contest ends or the day after; the Saturday on or before the commonest date. None when the page has no dates."""
-    dates = re.findall(r"\b(20\d{2}-\d{2}-\d{2})\b", page or "")
-    if not dates:
-        return None
-    day = pd.Timestamp(max(set(dates), key=dates.count))
-    return day - pd.Timedelta(days=(day.weekday() - 5) % 7)
 
 
 def edition_base(edition):
@@ -646,16 +552,35 @@ def field_row(classes, cls, station):
     return row
 
 
-def band_plan(log, editions, now=None, day=None, saturday_of=None):
+def editions_for(log, editions):
+    """This log's session and the earlier ones like it (comparable_editions), newest first, each on its own weekend: the sessions every contest card
+    compares, so their 3830 pages are read once for all of them. Empty when the log's session is not on the list, or has no day (CW Open)."""
+    this = settle_edition(find_edition(editions, log), log)
+    return [e for e in (settle_edition(e) for e in comparable_editions(editions, this)) if e]
+
+
+def your_history(pages, station):
+    """Your claimed score and place in each of these sessions, from their 3830 score lists: a table, oldest first, of label (edition_name), date, score,
+    rank, entries, class, top (the share of the class, % from the top) and this (True for the log's own session, the first of `pages`). `pages`:
+    [(edition, its classes from parse_3830)]. A session whose list you are not on has no row."""
+    rows = []
+    for i, (edition, classes) in enumerate(pages):
+        name, me = find_entry(classes or {}, station)
+        if me is not None:
+            n = len(classes[name])
+            rows.append({"label": edition_name(edition), "date": pd.Timestamp(edition_base(edition)), "score": me["score"], "rank": int(me["rank"]), "entries": n,
+                         "class": name, "top": round(int(me["rank"]) / n * 100, 1), "this": i == 0})
+    return pd.DataFrame(rows[::-1], columns=["label", "date", "score", "rank", "entries", "class", "top", "this"])
+
+
+def band_plan(log, editions, now=None, day=None):
     """What the band card needs, from a contest log and its contest's 3830 sessions: {'chosen' (comparable_editions), 'band' (the log's busiest),
     'bands', 'rel' (band_span for `day`, cut at `now` for a contest still going on, the same for every edition), 'step', 'weekly', 'day' (the day
-    shown) and 'days' (log_days; one for a one-hour session)}, or None when there is nothing to compare (no session found, or none earlier).
-    `saturday_of(arg)` places an earlier session 3830 lists by month only (settle_edition)."""
-    this = settle_edition(find_edition(editions, log), log)
-    chosen = comparable_editions(editions, this)
-    chosen = [e for e in (settle_edition(e, saturday_of=saturday_of) for e in chosen) if e]      # NAQP: each earlier one on its weekend
+    shown) and 'days' (log_days; one for a one-hour session)}, or None when there is nothing to compare (no session found, or none earlier)."""
+    chosen = editions_for(log, editions)
     if len(chosen) < 2:
         return None
+    this = chosen[0]
     rel0, rel1, step = band_span(log, this, day)
     if this.get("evening"):                     # NAQP: the whole evening, an hour before the start to the end, as one session
         rel0, rel1, step = pd.Timedelta(hours=this["evening"][0] - 1), pd.Timedelta(hours=this["evening"][1]), 60
