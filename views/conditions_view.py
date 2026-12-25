@@ -11,6 +11,7 @@ import ionosphere as iono
 import live_rbn
 import rbn_clues
 import space_weather as sw
+import sun_week
 from data_sources import find_home, skimmer_data
 from ui_common import KM_PER_MILE, _views, brand_strip, kept_chart, load_settings, page_guide, preview
 from maps import reach_map
@@ -202,6 +203,7 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
     strip = dash.strip_html(sw.readings(data), est, units)
     if strip:                    # NOAA and the MUF service both out of reach: nothing to show (an empty box would stop the whole page)
         st.html(strip)
+    week_slot = st.container()   # the sun's last seven days go here, but are read last, so a slow source never holds up the page
 
     left, right = st.columns([1.5, 1])
     grid_slot = left.container(border=True)
@@ -357,11 +359,34 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
             "- **It assumes your antenna matches theirs** unless you enter a difference.\n"
             "- **Reports lag by a few minutes**, so this shows the last half hour or so, not this second.")
 
+    week = sun_week.week_html(_sun_week())
+    with week_slot:
+        if week:
+            st.html(week)
+        _worst_storms()
+
 
 @st.cache_data(ttl=900, show_spinner=False)
 def _space_weather():
     """NOAA's current space weather, cached for 15 minutes."""
     return sw.fetch()
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _sun_week():
+    """The sun's last seven days (GFZ Potsdam, NOAA, and NASA when there was a storm), cached for 15 minutes. None when the Kp can't be read."""
+    return sun_week.read(datetime.now(timezone.utc).replace(tzinfo=None))
+
+
+@st.fragment
+def _worst_storms():
+    """The worst geomagnetic storms of this solar cycle, folded: pick one for its week's chart. Saved with the app, so nothing is asked for."""
+    storms = {s["label"]: s for s in sun_week.worst_storms()}
+    if not storms:
+        return
+    with st.expander(f"⚡ **Worst storms of this cycle** · {len(storms)} at G4 or worse", key="worst_storms"):
+        picked = st.pills("Pick a storm", list(storms), default=next(iter(storms)), required=True, key="storm_pick", label_visibility="collapsed")
+        st.html(sun_week.storm_html(storms[picked]))
 
 
 def _space_weather_card(boxed=True):

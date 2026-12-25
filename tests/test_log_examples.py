@@ -169,6 +169,7 @@ class TheLookups(unittest.TestCase):
         self.assertIn("G5", text)
         self.assertIn("NASA's DONKI links it to", text)
         self.assertIn("while the storm was under way", text)
+        self.assertEqual({c["hit"] for c in story["storms"][0]["cmes"]}, {pd.Timestamp("2024-05-10 16:36"), pd.Timestamp("2024-05-11 09:30")})     # NASA links them to two arrivals
 
 
 class TheStripping(unittest.TestCase):

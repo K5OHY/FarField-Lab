@@ -25,12 +25,16 @@ GST = [{"gstID": "2024-05-10T15:00:00-GST-001", "startTime": "2024-05-10T15:00Z"
         "linkedEvents": [{"activityID": "2024-05-08T22:24:00-CME-001"}, {"activityID": "2024-05-09T09:24:00-CME-001"}, {"activityID": "2024-05-10T16:36:00-IPS-001"}]}]
 CME = [{"activityID": "2024-05-08T22:24:00-CME-001", "startTime": "2024-05-08T22:24Z", "sourceLocation": "S20W17", "activeRegionNum": 13664, "note": "x",
         "cmeAnalyses": [{"isMostAccurate": False, "speed": 500.0}, {"isMostAccurate": True, "speed": 1257.0, "enlilList": [{"estimatedShockArrivalTime": "2024-05-10T18:10Z"}]}],
-        "linkedEvents": [{"activityID": "2024-05-08T21:08:00-FLR-001"}, {"activityID": "2024-05-10T15:00:00-GST-001"}]},
+        "linkedEvents": [{"activityID": "2024-05-08T21:08:00-FLR-001"}, {"activityID": "2024-05-10T15:00:00-GST-001"}, {"activityID": "2024-05-11T09:30:00-IPS-001"}]},
        {"activityID": "2024-05-09T09:24:00-CME-001", "startTime": "2024-05-09T09:24Z", "sourceLocation": "S20W25", "activeRegionNum": 13664, "note": "",
-        "cmeAnalyses": [{"isMostAccurate": True, "speed": 1330.0}], "linkedEvents": [{"activityID": "2024-05-09T08:45:00-FLR-001"}, {"activityID": "2024-05-10T15:00:00-GST-001"}]},
+        "cmeAnalyses": [{"isMostAccurate": True, "speed": 1330.0}], "linkedEvents": [{"activityID": "2024-05-09T08:45:00-FLR-001"}, {"activityID": "2024-05-10T15:00:00-GST-001"}, {"activityID": "2024-05-11T09:30:00-IPS-001"}]},
        {"activityID": "2024-05-07T02:12:00-CME-001", "startTime": "2024-05-07T02:12Z", "cmeAnalyses": [], "linkedEvents": []}]
+IPS = [{"activityID": "2024-05-10T14:00:00-IPS-001", "location": "STEREO A", "eventTime": "2024-05-10T14:00Z"}, {"activityID": "2024-05-10T16:36:00-IPS-001", "location": "Earth", "eventTime": "2024-05-10T16:36Z"},
+       {"activityID": "2024-05-11T09:30:00-IPS-001", "location": "Earth", "eventTime": "2024-05-11T09:30Z"}]
+
+
 def found(storms=True, cmes=True):
-    return {"storms": donki.parse_storms(GST) if storms else [], "cmes": donki.parse_cmes(CME) if cmes else [], "own_key": False, "storms_ok": storms, "cmes_ok": cmes, "complete": storms and cmes}
+    return {"shocks": donki.parse_shocks(IPS), "storms": donki.parse_storms(GST) if storms else [], "cmes": donki.parse_cmes(CME) if cmes else [], "own_key": False, "storms_ok": storms, "cmes_ok": cmes, "complete": storms and cmes}
 
 
 # NOAA's flare list as the page has it (class, peak and, in the details, the begin time that the IDs NASA links to carry)
@@ -102,7 +106,7 @@ class TheDonkiReader(unittest.TestCase):
 
     def test_the_events_are_none_only_when_neither_storms_nor_ejections_can_be_read(self):
         def ask(kinds_ok):
-            return lambda kind, a, b: {"GST": GST, "CME": CME}[kind] if kind in kinds_ok else None
+            return lambda kind, a, b: {"GST": GST, "CME": CME, "IPS": IPS}[kind] if kind in kinds_ok else None
         with mock.patch.object(donki, "_fetch", side_effect=ask(set())):
             self.assertIsNone(donki.events("2024-05-08", "2024-05-14"))
         with mock.patch.object(donki, "_fetch", side_effect=ask({"GST"})):
@@ -111,6 +115,7 @@ class TheDonkiReader(unittest.TestCase):
         with mock.patch.object(donki, "_fetch", side_effect=ask({"GST", "CME"})) as fetch:
             whole = donki.events("2024-05-08", "2024-05-14")
         self.assertTrue(whole["complete"])
+        self.assertIsNone(whole["shocks"])                                                                               # the arrivals could not be read: the storm and its causes stand
         self.assertEqual(fetch.call_args_list[1].args[1], T("2024-05-04"))                                                 # an ejection can leave days before the storm it causes
 
 
@@ -143,6 +148,7 @@ class TheStory(unittest.TestCase):
         storm = story["storms"][0]
         self.assertEqual([c["id"][:16] for c in storm["cmes"]], ["2024-05-08T22:24", "2024-05-09T09:24"])
         self.assertEqual(storm["shock"], T("2024-05-10 16:36"))
+        self.assertEqual([c["hit"] for c in storm["cmes"]], [T("2024-05-11 09:30")] * 2)                                    # each ejection's own arrival, not the storm's first shock
         self.assertEqual(storm["flare"]["class"], "X2.2")
         self.assertEqual(story["donki_state"], "ok")
         text = " ".join(story["sentences"])

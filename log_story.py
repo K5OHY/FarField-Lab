@@ -73,13 +73,23 @@ def resolve_flares(found, rows):
     return out
 
 
+def _hit(cme, storm, found):
+    """When an ejection reached Earth: the earliest shock NASA links to the ejection itself that arrived at Earth, or None. Where the list of shocks was not read, only a shock that
+    NASA links to both the ejection and the storm counts, as an ejection's links also hold shocks seen by spacecraft elsewhere."""
+    at_earth = found.get("shocks")
+    if at_earth is None:
+        at_earth = {i: donki.id_time(i) for i in storm["linked"] if _is(i, "IPS")}
+    times = [at_earth[i] for i in cme["linked"] if at_earth.get(i) is not None and at_earth[i] > cme["start"]]
+    return min(times, default=None)
+
+
 def attach_causes(storms, found, flare_by_id=None):
-    """Each storm with what DONKI links to it: `cmes` (the CMEs, earliest first), `flare` (the strongest flare linked to any of them), `shock` (when the interplanetary shock reached
-    Earth, read from the linked event) and `donki` (NASA's own record of the storm), or None for the cause when `found` (donki.events) is None or has no record of it."""
+    """Each storm with what DONKI links to it: `cmes` (the CMEs, earliest first, each with `hit`, when it reached Earth), `flare` (the strongest flare linked to any of them), `shock` (when the interplanetary shock reached
+    Earth, read from the linked event), `stream` (when the linked fast solar wind stream arrived) and `donki` (NASA's own record of the storm), or None for the cause when `found` (donki.events) is None or has no record of it."""
     cmes = {c["id"]: c for c in (found or {}).get("cmes", [])}
     flares = flare_by_id or {}
     for s in storms:
-        s.update({"cmes": [], "flare": None, "shock": None, "donki": None})
+        s.update({"cmes": [], "flare": None, "shock": None, "stream": None, "donki": None})
         if not found:
             continue
         match = [g for g in found["storms"] if s["start"] - timedelta(hours=12) <= g["start"] <= s["end"]]
@@ -87,9 +97,11 @@ def attach_causes(storms, found, flare_by_id=None):
             continue
         g = max(match, key=lambda g: g["max_kp"] or 0)
         s["donki"] = g
-        s["cmes"] = sorted((cmes[i] for i in g["linked"] if _is(i, "CME") and i in cmes), key=lambda c: c["start"])
+        s["cmes"] = sorted((dict(cmes[i], hit=_hit(cmes[i], g, found)) for i in g["linked"] if _is(i, "CME") and i in cmes), key=lambda c: c["start"])
         shocks = sorted(donki.id_time(i) for i in g["linked"] if _is(i, "IPS") and donki.id_time(i) is not None)
         s["shock"] = shocks[0] if shocks else None
+        streams = sorted(donki.id_time(i) for i in g["linked"] if _is(i, "HSS") and donki.id_time(i) is not None)
+        s["stream"] = streams[0] if streams else None
         linked = [flares[i] for c in s["cmes"] for i in c["linked"] if _is(i, "FLR") and i in flares]
         s["flare"] = max(linked, key=lambda f: sw._flare_rank(f["class"])) if linked else None
     return storms
@@ -144,6 +156,8 @@ def _sentences(story, log):
             para.append("What caused it could not be read from NASA's DONKI just now.")
         elif s["donki"] is None:
             para.append("NASA's DONKI has no record of this storm, so its cause is not given here.")
+        elif not s["cmes"] and s["stream"] is not None and not any(_is(i, "CME") for i in s["donki"]["linked"]):
+            para.append(f"NASA's DONKI links it to a fast solar wind stream that reached Earth near {_when(s['stream'])}, and to no coronal mass ejection.")
         elif not s["cmes"] and not story["cmes_ok"]:
             para.append("NASA's DONKI lists the storm, but the ejections linked to it could not be read just now.")
         elif not s["cmes"]:
@@ -164,7 +178,9 @@ def _sentences(story, log):
                 text += f", with {ls.article(top['class'])} {top['class']} flare that peaked at {top['peak']:%H:%M} UTC." if top else "."
             para.append(text)
             if s["shock"] is not None:
-                para.append(f"The shock from those ejections reached Earth near {_when(s['shock'])}.")
+                para.append(f"The first shock NASA links to the storm reached Earth near {_when(s['shock'])}.")
+            if s["stream"] is not None:
+                para.append(f"DONKI also links a fast solar wind stream that reached Earth near {_when(s['stream'])}.")
         if last < s["start"]:
             para.append(f"Your last contact was {_span(s['start'] - last)} before the storm began.")
         elif first > s["end"]:

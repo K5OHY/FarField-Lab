@@ -19,13 +19,14 @@ os.chdir(HERE)
 
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
+RUNNERS = tempfile.TemporaryDirectory(prefix="farfield_tests_", ignore_cleanup_errors=True)     # one for each process: test runs side by side never read a file another is writing
 NETWORK = os.environ.get("RBN_TEST_NETWORK") == "1"
 needs_network = unittest.skipUnless(NETWORK, "set RBN_TEST_NETWORK=1 to run the checks that use the internet")
 
 
 def page(function, **params):
     """A page run on its own, as the menu would, with the web address parameters given."""
-    runner = os.path.join(tempfile.gettempdir(), f"rbn_{function}_runner.py")
+    runner = os.path.join(RUNNERS.name, f"rbn_{function}_runner.py")
     with open(runner, "w", encoding="utf-8") as f:
         f.write("import sys\nsys.path.insert(0, r'%s')\nimport web\nweb.%s()\n" % (HERE, function))
     at = AppTest.from_file(runner, default_timeout=600)
@@ -61,7 +62,7 @@ def page_after_example(function, key, as_own_spots=False):
     """A page opened right after an example's own button was pressed on another page: the example's spots and settings are
     already in the session, the way they are when a visitor moves between pages. With `as_own_spots` the spots are no longer
     marked as an example, as if the visitor had loaded them themself."""
-    runner = os.path.join(tempfile.gettempdir(), f"rbn_{function}_after_{key}_runner.py")
+    runner = os.path.join(RUNNERS.name, f"rbn_{function}_after_{key}_runner.py")
     lines = ["import sys", "sys.path.insert(0, r'%s')" % HERE, "import streamlit as st", "import web", "from views import inputs",
              "if 'started' not in st.session_state:", "    st.session_state['started'] = True", "    inputs.start_example(%r)" % key]
     if as_own_spots:

@@ -13,7 +13,7 @@ from wspr_data import HEADERS
 
 BASE = "https://api.nasa.gov/DONKI"
 TIMEOUT = 25
-KINDS = ("GST", "CME")        # NASA's flare list (FLR) is not used: its endpoint does not answer, and the flares come from NOAA's list through the HEK, matched by the time in the ID NASA links to
+KINDS = ("GST", "CME", "IPS")        # NASA's flare list (FLR) is not used: its endpoint does not answer, and the flares come from NOAA's list through the HEK, matched by the time in the ID NASA links to
 _REFUSED = False          # a key NASA has refused is not tried again while the app runs
 
 
@@ -103,13 +103,21 @@ def parse_cmes(raw):
     return [c for c in out if c["start"] is not None]
 
 
+def parse_shocks(raw):
+    """{activity id: time} of the interplanetary shocks NASA saw arrive at Earth. Its list also has the ones that reached a spacecraft elsewhere (STEREO A), which are left out."""
+    out = {e.get("activityID"): _stamp(e.get("eventTime")) or id_time(e.get("activityID")) for e in raw or [] if e.get("location") == "Earth"}
+    return {i: t for i, t in out.items() if i and t is not None}
+
+
 def events(start, end):
-    """{'storms', 'cmes', 'own_key', 'storms_ok', 'cmes_ok', 'complete'} for the days from `start` to `end`, or None when neither the storms nor the CMEs could be read (the story then
-    has no 'why'). CMEs are asked for from four days earlier, because an ejection leaves the Sun days before the storm it causes, so the cause of a storm is whole."""
+    """{'storms', 'cmes', 'shocks', 'own_key', 'storms_ok', 'cmes_ok', 'complete'} for the days from `start` to `end`, or None when neither the storms nor the CMEs could be read (the story then
+    has no 'why'). CMEs are asked for from four days earlier, because an ejection leaves the Sun days before the storm it causes, so the cause of a storm is whole.
+    `shocks` is None when that list could not be read: the storm and its causes stand without it."""
     start, end = pd.Timestamp(start), pd.Timestamp(end)
     storms_raw = _fetch("GST", start, end)
     cmes_raw = _fetch("CME", start - timedelta(days=4), end)
     if storms_raw is None and cmes_raw is None:
         return None
-    return {"storms": parse_storms(storms_raw), "cmes": parse_cmes(cmes_raw), "own_key": key_in_use(),
+    shocks_raw = _fetch("IPS", start, end)
+    return {"storms": parse_storms(storms_raw), "cmes": parse_cmes(cmes_raw), "shocks": None if shocks_raw is None else parse_shocks(shocks_raw), "own_key": key_in_use(),
             "storms_ok": storms_raw is not None, "cmes_ok": cmes_raw is not None, "complete": storms_raw is not None and cmes_raw is not None}

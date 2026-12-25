@@ -34,6 +34,8 @@ The **Help** page in the app has one tab for each part: **Start here** (the READ
 | `log_check.py`, `log_check_html.py`, `views/log_view.py` | The Log analysis page: the log set beside RBN and the nearby WSPR (tables only), its look (HTML and SVG), and the page itself |
 | `space_weather.py` | Current space weather from NOAA and a short plain reading of it; Kp, flux and flares for a past session (GFZ Potsdam, NOAA, the NASA HEK) |
 | `log_space.py`, `log_space_html.py` | The Log page's space weather card: the facts (sun, flares, Kp, logged activity, sentences) and its layout |
+| `sun_week.py` | The "Sun · last 7 days" line on the Band conditions page: Kp, solar flux, flares, and each storm with what NASA links it to; the worst storms of this cycle |
+| `build_storms.py` | Makes `examples/worst_storms.json.gz`, the saved G4 and G5 storms of this solar cycle; run it again after a new one |
 | `ionosphere.py` | MUF and foF2 near you from the nearest working ionosondes (GIRO data via KC2G) |
 | `example_data.py`, `examples/`, `build_examples.py` | The examples open saved copies of the real data (spots, where the station is, and for WSPR who was on the band), so they appear at once; `build_examples.py` refreshes them from the internet |
 | `world_land.npz`, `build_world_mask.py` | The land/ocean grid the map is drawn from, and the one-off script that built it |

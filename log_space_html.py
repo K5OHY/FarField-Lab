@@ -239,10 +239,8 @@ def _story_box(story, folded=False):
     for i, c in enumerate(cmes):
         y = 12 + (i % 4) * 9
         x0 = left(c["start"])
-        for s in story["storms"]:
-            if s["shock"] is not None and c in s["cmes"]:
-                x1 = left(s["shock"])
-                ce += f'<i class="sw-arrow" style="left:{x0:.3f}%;width:{max(x1 - x0, 0.3):.3f}%;top:{y}px"></i>'
+        if c.get("hit") is not None:                            # to the shock NASA links to this ejection, which is not always the storm's first
+            ce += f'<i class="sw-arrow" style="left:{x0:.3f}%;width:{max(left(c["hit"]) - x0, 0.3):.3f}%;top:{y}px" title="Reached Earth {c["hit"]:%d %b %H:%M} UTC"></i>'
         speed = f", about {c['speed']:,.0f} km/s" if c.get("speed") else ""
         ce += f'<i class="sw-cme" style="left:{x0:.3f}%;top:{y}px" title="CME launched {c["start"]:%d %b %H:%M} UTC{speed}"></i>'
     for sh in sorted(shocks):
@@ -254,6 +252,8 @@ def _story_box(story, folded=False):
             why = "Ejections could not be read from NASA's DONKI just now."
         elif not story["storms"]:
             why = "No storm to link ejections to."
+        elif story["cmes_ok"] and any(s.get("stream") is not None for s in story["storms"]):
+            why = "None: NASA's DONKI links a fast solar wind stream instead."
         else:
             why = "NASA's DONKI links no ejection to a storm in these days."
         ce += f'<span style="position:absolute;left:8px;top:14px;font-size:12.5px;opacity:.75">{why}</span>'
@@ -270,7 +270,7 @@ def _story_box(story, folded=False):
             + row("Flares", "M and X, at their peak", fl, 44)
             + (row("Ejections from the Sun", "CMEs NASA links to a storm", ce, 62) if story["storms"] else "")
             + f'<div></div><div class="sw-axis">{axis}</div></div>'
-            + '<p class="sw-foot">Times are UTC.' + (" Purple diamonds are ejections at the moment they left the Sun, each with an arrow to the shock NASA links to the storm." if story["storms"] else "") + ' The shaded band is your session.</p>'
+            + '<p class="sw-foot">Times are UTC.' + (" Purple diamonds are ejections at the moment they left the Sun, with an arrow to when NASA says each reached Earth." if story["storms"] else "") + ' The shaded band is your session.</p>'
             + ('</details></div>' if folded else '</div>'))
 
 
