@@ -23,7 +23,6 @@ def main():
     if (BRAND / "farfield-sidebar-logo.png").exists():
         st.logo(str(BRAND / "farfield-sidebar-logo.png"), icon_image=str(BRAND / "farfield-icon-512.png"), size="large")
     st.markdown(CSS, unsafe_allow_html=True)
-    st.markdown(apps_bar.CSS + apps_bar.bar_html(), unsafe_allow_html=True)
     pages = [st.Page(spots_page, title="My spots", icon=":material/cell_tower:", url_path="spots", default=True),
              st.Page(compare_page, title="Compare antennas", icon=":material/balance:", url_path="compare"),
              st.Page(conditions_page, title="Band conditions", icon=":material/public:", url_path="conditions"),
@@ -31,7 +30,9 @@ def main():
              st.Page(help_page, title="Help", icon=":material/help:", url_path="help")]
     ui_common.PAGES.update(zip(("spots", "compare", "conditions", "log", "help"), pages))
     inputs.keep_between_pages()  # so the README and back does not lose a test's setup
-    st.navigation(pages).run()
+    page = st.navigation(pages)
+    st.markdown(apps_bar.CSS + apps_bar.bar_html() + apps_bar.count_html(page, st.context.url), unsafe_allow_html=True)
+    page.run()
     st.sidebar.divider()
     st.sidebar.caption(f"Built by Tim, K5OHY \u00b7 [README and code on GitHub]({github_url()}#readme) \u00b7 long-test method by "
                        "[Dale, N3HXZ](https://www.n3hxz.net/)")
