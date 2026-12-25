@@ -39,7 +39,7 @@ from charts import (
     sector_means,
     slider_trend_chart,
     timeline_chart,
-    verdict_card_html,
+    summary_card_html,
 )
 from compare_stats import (
     BIN_MIN_SHARED,
@@ -714,10 +714,6 @@ def _shared_counts_note(an, noun):
     if n != both:
         text += f" The strength result rests on {n}."
     return text
-
-
-_FOLD_CSS = ("<style>:is(.st-key-full_summary,.st-key-picture_help) details{border:1.5px solid rgba(128,128,128,.55)}"
-             ":is(.st-key-full_summary,.st-key-picture_help) summary:hover{background:rgba(128,128,128,.12)}</style>")
 
 
 def _main_line(an, names):
@@ -1882,13 +1878,8 @@ def compare_view(spots, locs, home, label, callsign, file_date, tiles, show_all,
         q = quick_look(an, verdict, dx_info, aim_table, KM_PER_MILE if units == "mi" else 1)
         _picture_summary(an, q, names, units, home, aim, rounds)
         _quick_look(an, q, names, units, aim)
-        st.markdown(_FOLD_CSS, unsafe_allow_html=True)
-        with st.expander("🖼️ **What do these pictures mean?**", key="picture_help"):
-            st.markdown(picture_help(an, units, aim, rounds))
-        with st.expander("📋 **Every number, in words**, and how sure it is", key="full_summary"):
-            st.caption(_setup_line(sep, names, kind))
-            st.markdown(_summary_tiles_html(an, names, rounds, noun), unsafe_allow_html=True)
-            st.markdown(verdict_card_html(verdict), unsafe_allow_html=True)
+        st.markdown(summary_card_html(verdict, _summary_tiles_html(an, names, rounds, noun), _setup_line(sep, names, kind), picture_help(an, units, aim, rounds)),
+                    unsafe_allow_html=True)
 
     with details:
         st.markdown(_TABS_CSS, unsafe_allow_html=True)

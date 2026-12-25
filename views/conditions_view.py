@@ -373,9 +373,19 @@ def _space_weather():
 
 
 @st.cache_data(ttl=900, show_spinner=False)
+def _sun_week_read():
+    facts = sun_week.read(datetime.now(timezone.utc).replace(tzinfo=None))
+    if facts is None:
+        raise RuntimeError("the Kp could not be read")       # an error is not cached, so the next visit asks again
+    return facts
+
+
 def _sun_week():
-    """The sun's last seven days (GFZ Potsdam, NOAA, and NASA when there was a storm), cached for 15 minutes. None when the Kp can't be read."""
-    return sun_week.read(datetime.now(timezone.utc).replace(tzinfo=None))
+    """The sun's last seven days (NOAA, and NASA when there was a storm), cached for 15 minutes. None when the Kp can't be read."""
+    try:
+        return _sun_week_read()
+    except Exception:
+        return None
 
 
 @st.fragment

@@ -154,6 +154,32 @@ class TodaysSpaceWeather(unittest.TestCase):
         self.assertIn("the latest daily reading, from 26 Nov", " ".join(b for _, b in f["bullets"]))
         self.assertIn("not published yet", html)
 
+    def test_the_last_week_comes_from_noaa_and_from_gfz_only_when_noaa_fails(self):
+        asked = []
+
+        def get(url, **kwargs):
+            asked.append(url)
+            if "planetary-k-index" in url and noaa_up:
+                body = [{"time_tag": "2026-12-23T21:00:00", "Kp": 4.33}, {"time_tag": "2026-12-24T00:00:00", "Kp": 5.67}, {"time_tag": "2026-12-10T00:00:00", "Kp": 9.0}]
+            elif "10cm-flux-30-day" in url:
+                body = [{"time_tag": "2026-12-23T20:00:00", "flux": 88}, {"time_tag": "2026-12-01T20:00:00", "flux": 150}]
+            elif "gfz" in url:
+                index = kwargs["params"]["index"]
+                body = {index: [3.0], "datetime": ["2026-12-24T00:00:00Z"]}
+            else:
+                raise RuntimeError("down")
+            return mock.Mock(json=lambda: body, raise_for_status=lambda: None)
+        window = (pd.Timestamp("2026-12-19"), pd.Timestamp("2026-12-24 02:00"))
+        noaa_up = True
+        with mock.patch.object(sw.requests, "get", side_effect=get), mock.patch.object(sw, "hek_flares", return_value=None):
+            week = sw.history(*window, noaa_first=True)
+            self.assertEqual(week["kp"], [(pd.Timestamp("2026-12-23 21:00"), 4.33), (pd.Timestamp("2026-12-24"), 5.67)])       # what lies outside the week is left out
+            self.assertEqual((week["flux"], week["source"]), ([(pd.Timestamp("2026-12-23"), 88.0)], "NOAA"))
+            self.assertFalse([u for u in asked if "gfz" in u])                                                               # GFZ, which can be slow to answer, is not asked
+            noaa_up = False
+            week = sw.history(*window, noaa_first=True)
+        self.assertEqual((week["kp"], week["source"]), ([(pd.Timestamp("2026-12-24"), 3.0)], "GFZ Potsdam"))
+
     def test_noaas_thirty_day_list_is_used_when_gfz_has_nothing(self):
         rows = [{"time_tag": "2026-11-25T20:00:00", "flux": 88}, {"time_tag": "2026-11-26T20:00:00", "flux": 91}]
         def get(url, params=None, **k):

@@ -36,7 +36,7 @@ For a long test with one antenna for 30 minutes or an hour at a time, or for a q
 3. Click **Load spots**.
 4. The page guesses how you switched. In **Check how this test was set up**, name your antennas if you like, then check **How did you switch antennas?**, **Transmissions in your test**, **Starting at (UTC)**, **Order** and the **Antenna** column against your notes. Fix any row that is wrong. A beam, dipole or doublet? Set **Directional antenna (optional)** too.
 5. Click **This matches what I did: show the result**.
-6. Read the pictures at the top first, then the **Quick look** right under them. The same result in words is in **📋 Every number, in words**.
+6. Read the pictures at the top first, then the **Quick look** right under them. The **Summary** card under them has the same result in words.
 
 ## Read the result
 
@@ -72,7 +72,7 @@ A slim strip right under the pictures:
 - **Compass rose:** the same colours by direction. A wire antenna is drawn as a dashed line, a beam as an arrow.
 - **Counts:** A against B for *DX stations* and *Farthest*. ✔ = clearly more.
 
-Under it, **What do these pictures mean?** explains the card in a few lines, and **📋 Every number, in words** has the whole result and how sure each part is.
+Under it, the **Summary** card says the answer in words. **Every number, and how sure it is** opens the whole result, and **What do these pictures mean?** explains the pictures in a few lines.
 
 ## Look deeper
 

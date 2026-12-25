@@ -209,8 +209,8 @@ class TextIsNeverTakenAsMarkup(unittest.TestCase):
         self.assertNotIn("<img", html)
         self.assertNotIn("<script", html)
         self.assertIn("&lt;img", html)
-        card = charts.verdict_card_html({"winner": "A", "headline": f"**{self.EVIL}** is stronger.", "points": [("\U0001F4E1", self.EVIL)],
-                                         "caveats": [self.EVIL]})
+        card = charts.summary_card_html({"winner": "A", "headline": f"**{self.EVIL}** is stronger.", "points": [("\U0001F4E1", self.EVIL)],
+                                         "caveats": [self.EVIL], "selection": [self.EVIL]}, setup=self.EVIL, pictures=self.EVIL)
         self.assertNotIn("<img", card)
         self.assertNotIn("<script", card)
 
@@ -318,21 +318,33 @@ class PairByPairGain(unittest.TestCase):
 
 
 class VerdictCard(unittest.TestCase):
-    """The summary card is labelled and shows every evidence line, none hidden behind a click."""
+    """The summary card is labelled and always shows the answer; one button opens every evidence line, the other what the pictures mean."""
 
     POINTS = [("📡", "**Reach:** r"), ("📶", "**Strength:** s"), ("🌍", "far"),
               ("📏", "**By distance:** d"), ("🧭", "**By direction:** e"), ("🔁", "**Consistency:** c")]
 
     def card(self, points):
         import charts
-        return charts.verdict_card_html({"winner": "B", "headline": "**B is stronger.**", "points": points, "caveats": ["careful"]})
+        return charts.summary_card_html({"winner": "B", "headline": "**B is stronger.**", "points": points, "caveats": ["careful"]}, "<i>tiles</i>", "Assumed setup: x.",
+                                        "**The map** · a dot\n\nBand clear of *even*")
 
     def test_it_is_labelled_the_verdict(self):
         self.assertIn(">Summary</div>", self.card(self.POINTS))
 
-    def test_every_line_and_caveat_is_shown(self):
+    def test_the_answer_shows_without_opening_anything(self):
+        shut = self.card(self.POINTS).split("<details")[0]
+        self.assertIn("<b>B is stronger.</b>", shut)
+
+    def test_the_two_buttons_open_the_numbers_and_the_picture_help(self):
+        _, numbers, pictures = self.card(self.POINTS).split("<details")
+        for part in ("Every number, and how sure it is", "<i>tiles</i>", "Consistency:", "careful", "Assumed setup: x."):
+            self.assertIn(part, numbers)
+        for part in ("What do these pictures mean?", "<b>The map</b> · a dot", "<i>even</i>"):
+            self.assertIn(part, pictures)
+        self.assertNotIn("\n", self.card(self.POINTS))                      # a blank line would end the HTML for the page's markdown
+
+    def test_every_line_and_caveat_is_in_it(self):
         html = self.card(self.POINTS)
-        self.assertNotIn("<details", html)
         for word in ("Reach:", "Strength:", "far", "By distance:", "By direction:", "Consistency:", "careful"):
             self.assertIn(word, html)
 

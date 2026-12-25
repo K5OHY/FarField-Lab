@@ -50,7 +50,7 @@ def window(now):
 def read(now, timeout=10):
     """The week's readings up to a naive UTC time: facts() of `space_weather.history` and, only when the week holds a storm, NASA's DONKI. None when the Kp could not be read."""
     start, _ = window(now)
-    history = sw.history(start, now, timeout)
+    history = sw.history(start, now, timeout, noaa_first=True)
     return facts(history, donki.events(start, now) if log_story.kp_storms(history.get("kp")) else None, now)
 
 
@@ -68,7 +68,7 @@ def facts(history, found, now, start=None):
     storms = log_story.attach_causes(log_story.kp_storms(kp), found, log_story.resolve_flares(found, rows))
     big = None if every is None else [(t, c) for t, c in every if c[:1] in ("M", "X")]
     return {"start": start, "end": end, "now": now, "kp": kp, "flux": sorted((t, v) for t, v in history.get("flux") or [] if start <= t <= now and t < end), "flares": big,
-            "small": len(every) - len(big) if every is not None else 0, "storms": storms, "storms_read": bool(found and found.get("storms_ok")),
+            "small": len(every) - len(big) if every is not None else 0, "source": history.get("source") or "GFZ Potsdam", "storms": storms, "storms_read": bool(found and found.get("storms_ok")),
             "cmes_read": bool(found and found.get("cmes_ok"))}
 
 
@@ -263,5 +263,5 @@ def _chart(f):
     return (f'{storms}<div class="s7-g">'
             + row("Kp", "3-hour steps", bars, high) + row("Solar flux", "daily", flux, fh) + row("Flares", "M and X", flares, flare_h)
             + (row("CMEs", "Sun → Earth", cmes, cme_h) if cmes else "")
-            + f'<div></div><div class="s7-a">{axis}</div></div><p class="s7-f">UTC{key} · Kp, flux: GFZ Potsdam · flares: NOAA'
+            + f'<div></div><div class="s7-a">{axis}</div></div><p class="s7-f">UTC{key} · Kp, flux: {f["source"]} · flares: NOAA'
             + (" · storm cause: NASA DONKI" if f["storms"] else "") + "</p>")

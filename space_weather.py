@@ -38,7 +38,7 @@ def _rows(text):
     return out
 
 
-GFZ = "https://kp.gfz-potsdam.de/app/json/"      # GFZ Potsdam's Kp and solar flux archive (CC BY 4.0): any past date
+GFZ = "https://kp.gfz.de/app/json/"               # GFZ Potsdam's Kp and solar flux archive (CC BY 4.0): any past date
 EVENTS = "/json/edited_events.json"              # SWPC's list of solar events, kept for about a month
 
 
@@ -50,12 +50,20 @@ def _gfz(index, start, end, timeout):
     return [(pd.Timestamp(t).tz_localize(None), float(v)) for t, v in zip(body["datetime"], body[index])]
 
 
-def history(start, end, timeout=20):
-    """Space weather over a past stretch of time (naive UTC `start` and `end`): 'kp' as (start of the 3 hours, Kp), 'flux' as (day, solar
-    flux), and 'flares' as (time of the peak, class such as 'C2.1') from the X-ray events NOAA still lists. Each part is None when it could not
-    be read; 'flares' is also None when the stretch is older than NOAA's list. Never raises."""
-    start, end = pd.Timestamp(start), pd.Timestamp(end)
-    out = {"kp": None, "flux": None, "flares": None, "flare_details": {}, "flare_source": None, "flux_latest": None}
+def _noaa_week(start, end, timeout):
+    """NOAA's own (Kp, daily flux) between two times, as _gfz gives them: its lists hold the last seven days of Kp and thirty of flux. Flux is None when only that list fails."""
+    kp = sorted((_stamp(r["time_tag"]), float(r["Kp"])) for r in _get("kp", timeout) if r.get("Kp") is not None)
+    kp = [(t, v) for t, v in kp if t + timedelta(hours=3) > start and t < end]
+    try:
+        flux = sorted((_stamp(r["time_tag"]).floor("D"), float(r["flux"])) for r in _get("flux30", timeout) if r.get("flux"))
+        flux = [(t, v) for t, v in flux if start.floor("D") <= t < end]
+    except Exception:
+        flux = None
+    return kp, flux
+
+
+def _gfz_into(out, start, end, timeout):
+    """Fills in the Kp and the flux of `out` from GFZ Potsdam."""
     try:
         out["kp"] = [(t, v) for t, v in _gfz("Kp", start.floor("D"), end.ceil("D"), timeout) if t + timedelta(hours=3) > start and t < end]
     except Exception:
@@ -66,6 +74,24 @@ def history(start, end, timeout=20):
         pass
     if out["flux"] is not None and not out["flux"]:                  # the day's flux is not out yet (it is measured at local noon in Canada and published later): the latest earlier one
         out["flux_latest"] = latest_flux(start, timeout)
+
+
+def history(start, end, timeout=20, noaa_first=False):
+    """Space weather over a past stretch of time (naive UTC `start` and `end`): 'kp' as (start of the 3 hours, Kp), 'flux' as (day, solar
+    flux), and 'flares' as (time of the peak, class such as 'C2.1') from the X-ray events NOAA still lists. Each part is None when it could not
+    be read; 'flares' is also None when the stretch is older than NOAA's list. Never raises. `noaa_first`, for the last days only: the Kp and flux come from NOAA, and from GFZ
+    Potsdam when NOAA has no Kp; 'source' says which."""
+    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    out = {"kp": None, "flux": None, "flares": None, "flare_details": {}, "flare_source": None, "flux_latest": None, "source": "GFZ Potsdam"}
+    if noaa_first:
+        try:
+            kp, flux = _noaa_week(start, end, timeout)
+            if kp:
+                out.update(kp=kp, flux=flux, source="NOAA")
+        except Exception:
+            pass
+    if out["kp"] is None:
+        _gfz_into(out, start, end, timeout)
     try:
         resp = requests.get(SWPC + EVENTS, headers=HEADERS, timeout=timeout)
         resp.raise_for_status()

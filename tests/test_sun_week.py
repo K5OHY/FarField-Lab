@@ -176,6 +176,18 @@ class TheWorstStorms(unittest.TestCase):
             self.assertEqual(sun.worst_storms(), [])
 
 
+class ThePage(unittest.TestCase):
+    def test_a_week_that_could_not_be_read_is_asked_for_again(self):
+        from views import conditions_view as cv
+        cv._sun_week_read.clear()
+        self.addCleanup(cv._sun_week_read.clear)
+        week = {"kp": "the week"}
+        with mock.patch.object(sun, "read", side_effect=[None, week, AssertionError("asked again")]):
+            self.assertIsNone(cv._sun_week())
+            self.assertEqual(cv._sun_week(), week)                       # the failure was not remembered
+            self.assertEqual(cv._sun_week(), week)                       # the answer is, for 15 minutes
+
+
 class TheLogPage(unittest.TestCase):
     def story(self, found):
         log = pd.DataFrame({"time": [T("2026-12-23 19:00"), T("2026-12-23 20:00")], "band": "20m", "call": "K1ABC"})

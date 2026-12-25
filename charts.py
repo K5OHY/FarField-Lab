@@ -1,5 +1,6 @@
 """The charts and tables for a comparison and for the session: direction, distance, relative gain, timeline, scoreboard."""
 import math
+import re
 
 import matplotlib.dates as mdates
 import numpy as np
@@ -739,20 +740,38 @@ def breakdown_table(df, names, first_col, noun):
     return view.style.apply(tint, axis=1)
 
 
-def verdict_card_html(v):
-    """The overall answer in a card tinted for the winner (blue = A, orange = B, grey = neither), labelled Summary."""
-    color = {"A": COLOR_A, "B": COLOR_B}.get(v["winner"], COLOR_TIE)
-    points = "".join(f'<li style="margin:7px 0">{icon} {_bold(text)}</li>' for icon, text in v["points"])
-    caveats = "".join(f'<div style="margin-top:6px">⚠️ {_bold(c)}</div>' for c in v["caveats"])
-    picked = v.get("selection") or []
-    if picked:      # the counts behind the receivers used: there when wanted, folded so the summary stays short
-        caveats += ('<details style="margin-top:8px"><summary style="cursor:pointer">How receivers were selected</summary>'
-                    + "".join(f'<div style="margin-top:6px">{_bold(c)}</div>' for c in picked) + '</details>')
-    return (f'<div style="border-left:6px solid {color};background:{color}1c;border-radius:10px;padding:16px 22px;'
-            f'margin:4px 0 16px 0"><div style="font-size:.75rem;letter-spacing:.1em;text-transform:uppercase;opacity:.7;'
-            f'margin-bottom:4px">Summary</div><div style="font-size:1.3rem;line-height:1.45">{_bold(v["headline"])}</div>'
-            f'<ul style="list-style:none;padding:0;margin:12px 0 0 0;font-size:.95rem">{points}</ul>'
-            f'<div style="font-size:.85rem;opacity:.8;margin-top:8px">{caveats}</div></div>')
+_CARD_CSS = """<style>.sumcard{border:1px solid var(--edge);border-left:6px solid var(--side);background:var(--tint);border-radius:10px;padding:12px 18px 14px 16px;margin:0 0 8px 0}
+.sumcard .lb{font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;font-weight:700;opacity:.65;margin-bottom:2px}.sumcard .hd{font-size:1.15rem;line-height:1.45}
+.sumcard .bt{display:flex;flex-wrap:wrap;gap:8px 10px;margin-top:10px}.sumcard .bt>details[open]{flex:1 1 100%;min-width:0}
+.sumcard .bt>details>summary{display:inline-block;list-style:none;cursor:pointer;border:1px solid rgba(128,128,128,.6);border-radius:8px;padding:5px 13px;font-size:.9rem}
+.sumcard .bt>details>summary::-webkit-details-marker{display:none}.sumcard .bt>details>summary:hover{filter:brightness(1.15)}
+.sumcard .bt>details.main>summary{background:var(--side);border-color:var(--side);color:var(--ink);font-weight:700}
+.sumcard .bt>details>summary .shut,.sumcard .bt>details[open]>summary .open{display:inline}.sumcard .bt>details>summary .open,.sumcard .bt>details[open]>summary .shut{display:none}
+.sumcard .in{margin-top:12px;font-size:.95rem}.sumcard .in ul{list-style:none;padding:0;margin:12px 0 0 0}.sumcard .in li{margin:7px 0}.sumcard .sm{font-size:.85rem;opacity:.8;margin:6px 0}</style>"""
+
+
+def summary_card_html(v, numbers="", setup="", pictures=""):
+    """The overall answer in a card tinted for the winner (blue = A, orange = B, grey = neither), labelled Summary. The answer itself always shows; one button opens the rest of it
+    (`numbers`, the tiles as HTML, the evidence line by line, the warnings and `setup`, what was assumed), the other `pictures`, what the pictures above mean (markdown with **bold**
+    and *italic* only)."""
+    color, ink = {"A": (COLOR_A, "#ffffff"), "B": (COLOR_B, "#16100b")}.get(v["winner"], (COLOR_TIE, "#16100b"))
+    points = "".join(f"<li>{icon} {_bold(text)}</li>" for icon, text in v["points"])
+    notes = "".join(f'<div class="sm">⚠️ {_bold(c)}</div>' for c in v["caveats"])
+    if v.get("selection"):      # the counts behind the receivers used: there when wanted, folded so the summary stays short
+        notes += ('<details class="sm"><summary style="cursor:pointer">How receivers were selected</summary>'
+                  + "".join(f'<div style="margin-top:6px">{_bold(c)}</div>' for c in v["selection"]) + "</details>")
+    if setup:
+        notes += f'<div class="sm">{_bold(setup)}</div>'
+
+    def button(kind, shut, opened, inside):
+        return (f'<details class="{kind}"><summary><span class="shut">▾ {shut}</span><span class="open">▴ {opened}</span></summary>'
+                f'<div class="in">{inside}</div></details>')
+    buttons = button("main", "Every number, and how sure it is", "Hide the numbers", f"{numbers}<ul>{points}</ul>{notes}")
+    if pictures:
+        lines = "".join(f'<div style="margin:7px 0">{re.sub(r"[*](.+?)[*]", r"<i>\1</i>", _bold(line))}</div>' for line in pictures.split("\n\n"))
+        buttons += button("side", "🖼️ What do these pictures mean?", "🖼️ Hide", lines)
+    return (f'{_CARD_CSS}<div class="sumcard" style="--side:{color};--ink:{ink};--tint:{color}1c;--edge:{color}70"><div class="lb">Summary</div>'
+            f'<div class="hd">{_bold(v["headline"])}</div><div class="bt">{buttons}</div></div>').replace("\n", "")
 
 
 def _breakdown_rows(df, names):

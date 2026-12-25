@@ -50,6 +50,14 @@ def pick_start(at, key):
     at.run()
 
 
+def setup_lines(at):
+    """The "Assumed setup" line, which is inside the summary card, as text."""
+    import html
+    import re
+    found = [re.search(r"Assumed setup:[^<]*", m.value) for m in at.main.markdown]
+    return [html.unescape(f.group(0)) for f in found if f]
+
+
 def open_example(at, key):
     """Opens an example on the Compare page the way a visitor does: ask for the examples, then open one."""
     if not [b for b in at.main.button if b.key == f"hero_{key}"]:
@@ -273,7 +281,7 @@ class MySpotsPage(unittest.TestCase):
             at.run()
         self.assertEqual(errors(at), [])
         self.assertEqual(at.session_state["log_example"], key)
-        lookups = ("hamdb", "callook", "hamqth", "pota.app", "sota.org", "lmsal", "gfz-potsdam", "swpc", "api.nasa", "wspr.live", "reversebeacon")
+        lookups = ("hamdb", "callook", "hamqth", "pota.app", "sota.org", "lmsal", "kp.gfz", "swpc", "api.nasa", "wspr.live", "reversebeacon")
         self.assertEqual([u for u in asked if any(h in u for h in lookups)], [], key)
         self.assertGreater(len(at.session_state["log_places"]["places"]), 5)                       # where the stations were came from the saved data
 
@@ -846,7 +854,7 @@ class ComparePage(unittest.TestCase):
         shown = {m.label: m.value for m in at.main.metric}
         self.assertGreater(int(shown["Receivers"]), 50)
         self.assertLess(float(shown["Average gain"].replace(" dB", "")), -3)   # the full dipole (A) was ahead
-        line = [c.value for c in at.main.caption if c.value.startswith("Assumed setup")]
+        line = setup_lines(at)
         self.assertEqual(len(line), 1)
         self.assertIn("A is A (N0CVL/0) and B is B (N0CVL/1), each under its own callsign", line[0])
         self.assertIn("order A A A B B B", line[0])
@@ -1030,7 +1038,7 @@ class ComparePage(unittest.TestCase):
             self.assertIn("40 or more reports", notes[0])
             self.assertTrue(any(c.startswith("Has it settled?") and "5 to 10 receivers" in c for c in caps()))
         with self.subTest("the setup line says which blocks the results use"):
-            line = [c for c in caps() if c.startswith("Assumed setup")]
+            line = setup_lines(at)
             self.assertEqual(len(line), 1)
             self.assertIn("18 blocks of about 30 minutes, 9 on A and 9 on B, from 12:00 to 21:00 UTC", line[0])
 
