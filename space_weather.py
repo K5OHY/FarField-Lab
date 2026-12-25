@@ -1,6 +1,8 @@
 """Current space weather from NOAA's Space Weather Prediction Center (free public feeds), and a short plain-English reading of it
 for HF operators. The numbers are global, not specific to any path: the WSPR picture on the Band conditions page is what is
 actually working near you, and this explains the why and gives an early warning of change."""
+import math
+import re
 from datetime import datetime, timedelta
 
 import pandas as pd
@@ -50,48 +52,100 @@ def _gfz(index, start, end, timeout):
     return [(pd.Timestamp(t).tz_localize(None), float(v)) for t, v in zip(body["datetime"], body[index])]
 
 
-def _noaa_week(start, end, timeout):
-    """NOAA's own (Kp, daily flux) between two times, as _gfz gives them: its lists hold the last seven days of Kp and thirty of flux. Flux is None when only that list fails."""
-    kp = sorted((_stamp(r["time_tag"]), float(r["Kp"])) for r in _get("kp", timeout) if r.get("Kp") is not None)
-    kp = [(t, v) for t, v in kp if t + timedelta(hours=3) > start and t < end]
+def _noaa_month(start, end, timeout):
+    """NOAA's own ({3 hours: Kp}, {day: flux}) between two times, from its lists of the last thirty days. Either is None when its list could not be read."""
+    kp = flux = None
     try:
-        flux = sorted((_stamp(r["time_tag"]).floor("D"), float(r["flux"])) for r in _get("flux30", timeout) if r.get("flux"))
-        flux = [(t, v) for t, v in flux if start.floor("D") <= t < end]
+        kp = {}
+        for r in _rows(_get("geo_text", timeout)):              # the date, the figures of two single stations, then the eight planetary Kp of the day (-1 = not measured yet)
+            for k, v in enumerate(r[-8:]):
+                at = pd.Timestamp(int(r[0]), int(r[1]), int(r[2]), 3 * k)
+                if float(v) >= 0 and start < at + timedelta(hours=3) and at < end:
+                    kp[at] = float(v)
+    except Exception:
+        kp = None
+    try:
+        days = {pd.Timestamp(r["time_tag"]).floor("D"): float(r["flux"]) for r in _get("flux30", timeout) if r.get("flux")}
+        flux = {t: v for t, v in days.items() if start.floor("D") <= t < end}
     except Exception:
         flux = None
     return kp, flux
 
 
-def _gfz_into(out, start, end, timeout):
-    """Fills in the Kp and the flux of `out` from GFZ Potsdam."""
-    try:
-        out["kp"] = [(t, v) for t, v in _gfz("Kp", start.floor("D"), end.ceil("D"), timeout) if t + timedelta(hours=3) > start and t < end]
-    except Exception:
-        pass
-    try:
-        out["flux"] = [(t, v) for t, v in _gfz("Fobs", start.floor("D"), end.ceil("D"), timeout) if v > 0]
-    except Exception:
-        pass
-    if out["flux"] is not None and not out["flux"]:                  # the day's flux is not out yet (it is measured at local noon in Canada and published later): the latest earlier one
-        out["flux_latest"] = latest_flux(start, timeout)
+OMNI = "https://omniweb.gsfc.nasa.gov/cgi/nx1.cgi"        # NASA's OMNI archive: every hour since 1963, about ten days behind. Its Kp is GFZ Potsdam's
 
 
-def history(start, end, timeout=20, noaa_first=False):
-    """Space weather over a past stretch of time (naive UTC `start` and `end`): 'kp' as (start of the 3 hours, Kp), 'flux' as (day, solar
-    flux), and 'flares' as (time of the peak, class such as 'C2.1') from the X-ray events NOAA still lists. Each part is None when it could not
-    be read; 'flares' is also None when the stretch is older than NOAA's list. Never raises. `noaa_first`, for the last days only: the Kp and flux come from NOAA, and from GFZ
-    Potsdam when NOAA has no Kp; 'source' says which."""
-    start, end = pd.Timestamp(start), pd.Timestamp(end)
-    out = {"kp": None, "flux": None, "flares": None, "flare_details": {}, "flare_source": None, "flux_latest": None, "source": "GFZ Potsdam"}
-    if noaa_first:
+def _sun_distance(day):
+    """The Earth's distance from the Sun on a day, in its mean distance (Astronomical Almanac, good to 0.0001)."""
+    g = math.radians(357.528 + 0.9856003 * ((day - pd.Timestamp("2000-01-01 12:00")) / timedelta(days=1)))
+    return 1.00014 - 0.01671 * math.cos(g) - 0.00014 * math.cos(2 * g)
+
+
+def _omni(start, end, timeout):
+    """({3 hours: Kp}, {day: flux}) between two times from NASA's OMNI archive. It gives the flux scaled to the mean distance of the Sun, so that scaling is undone: what was measured
+    at the Earth is what the other sources give. Only the dates are sent."""
+    first, last = start.floor("D"), (end - timedelta(seconds=1)).floor("D")
+    for _ in range(2):
+        resp = requests.get(OMNI, headers=HEADERS, timeout=timeout, params=[("activity", "retrieve"), ("res", "hour"), ("spacecraft", "omni2"), ("start_date", f"{first:%Y%m%d}"),
+                                                                          ("end_date", f"{last:%Y%m%d}"), ("vars", "38"), ("vars", "50")])
+        resp.raise_for_status()
+        span = re.search(r"correct range:\s*(\d{8})\s*-\s*(\d{8})", resp.text)
+        if not span:
+            break
+        first, last = max(first, pd.Timestamp(span[1])), min(last, pd.Timestamp(span[2]))          # it says what it holds when asked for more: ask for that
+        if first > last:
+            return {}, {}
+    kp, flux = {}, {}
+    for year, day, hour, k, f in re.findall(r"^\s*(\d{4})\s+(\d+)\s+(\d+)\s+(\d+)\s+([\d.]+)\s*$", resp.text, re.M):
+        at = pd.Timestamp(int(year), 1, 1) + timedelta(days=int(day) - 1, hours=int(hour))
+        if int(hour) % 3 == 0 and int(k) <= 90 and start < at + timedelta(hours=3) and at < end:
+            kp[at] = round(int(k) * 0.3) / 3                    # 27 stands for 2 2/3
+        if int(hour) == 0 and float(f) < 900:                   # 999.9 = no reading
+            flux[at] = round(float(f) / _sun_distance(at) ** 2, 1)
+    return kp, flux
+
+
+def _now():
+    return pd.Timestamp.now("UTC").tz_localize(None)
+
+
+def _kp_and_flux(start, end, timeout):
+    """(kp, flux, source) over a past stretch, as history() gives them: NOAA for the last thirty days, NASA's OMNI archive before that, and GFZ Potsdam, which does not answer every
+    server, only when neither has any Kp."""
+    kp, flux, source = {}, None, []
+    if end > _now() - timedelta(days=32):
+        found, flux = _noaa_month(start, end, timeout)
+        if found:
+            kp, source = found, ["NOAA"]
+    if not kp or min(kp) > start:
         try:
-            kp, flux = _noaa_week(start, end, timeout)
-            if kp:
-                out.update(kp=kp, flux=flux, source="NOAA")
+            older, sun = _omni(start, min(kp) if kp else end, timeout)
+            if older:
+                kp, source = {**older, **kp}, ["NASA OMNI"] + source
+            flux = {**sun, **(flux or {})} if sun or flux is not None else None
         except Exception:
             pass
-    if out["kp"] is None:
-        _gfz_into(out, start, end, timeout)
+    if not kp:
+        try:
+            wait = min(timeout, 8)
+            kp = {t: v for t, v in _gfz("Kp", start.floor("D"), end.ceil("D"), wait) if t + timedelta(hours=3) > start and t < end}
+            source = ["GFZ Potsdam"]
+            if not flux:
+                flux = {t: v for t, v in _gfz("Fobs", start.floor("D"), end.ceil("D"), wait) if v > 0}
+        except Exception:
+            pass
+    return sorted(kp.items()) if kp else None, None if flux is None else sorted(flux.items()), " and ".join(source)
+
+
+def history(start, end, timeout=20):
+    """Space weather over a past stretch of time (naive UTC `start` and `end`): 'kp' as (start of the 3 hours, Kp), 'flux' as (day, solar
+    flux), 'source' (where those two come from), and 'flares' as (time of the peak, class such as 'C2.1') from the X-ray events NOAA still lists. Each part is None when it
+    could not be read. Never raises."""
+    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    out = {"kp": None, "flux": None, "flares": None, "flare_details": {}, "flare_source": None, "flux_latest": None, "source": ""}
+    out["kp"], out["flux"], out["source"] = _kp_and_flux(start, end, timeout)
+    if out["flux"] is not None and not out["flux"]:                  # the day's flux is not out yet (it is measured at local noon in Canada and published later): the latest earlier one
+        out["flux_latest"] = latest_flux(start, timeout)
     try:
         resp = requests.get(SWPC + EVENTS, headers=HEADERS, timeout=timeout)
         resp.raise_for_status()
@@ -184,18 +238,18 @@ def hek_flares(start, end, timeout=30):
 
 
 def latest_flux(before, timeout=20):
-    """(day, flux) of the latest daily solar flux before a time, from GFZ Potsdam or else NOAA's 30 day list, or None. For a session on a day whose own flux is not published yet."""
-    before = pd.Timestamp(before)
+    """(day, flux) of the latest daily solar flux before a time, from NOAA's 30 day list or else GFZ Potsdam, or None. For a session on a day whose own flux is not published yet."""
+    before = pd.Timestamp(before).floor("D")
     try:
-        found = [(t, v) for t, v in _gfz("Fobs", before.floor("D") - timedelta(days=6), before.floor("D"), timeout) if v > 0 and t < before.floor("D") + timedelta(days=1)]
-        if found:
-            return found[-1]
+        rows = [(pd.Timestamp(r["time_tag"]).floor("D"), float(r["flux"])) for r in _get("flux30", timeout) if r.get("flux")]
+        rows = [(t, v) for t, v in rows if t <= before]
+        if rows:
+            return rows[-1]
     except Exception:
         pass
     try:
-        rows = [(pd.Timestamp(r["time_tag"]).floor("D"), float(r["flux"])) for r in _get("flux30", timeout) if r.get("flux")]
-        rows = [(t, v) for t, v in rows if t <= before.floor("D")]
-        return rows[-1] if rows else None
+        found = [(t, v) for t, v in _gfz("Fobs", before - timedelta(days=6), before, min(timeout, 8)) if v > 0 and t < before + timedelta(days=1)]
+        return found[-1] if found else None
     except Exception:
         return None
 

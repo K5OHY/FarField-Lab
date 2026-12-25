@@ -81,9 +81,14 @@ def _space_history_live(start_iso, end_iso):
 
 
 def _space_history(start_iso, end_iso):
-    """The Kp, solar flux and flares over a past stretch of time, kept for an hour (GFZ Potsdam and NOAA)."""
+    """The Kp, solar flux and flares over a past stretch of time, kept for an hour (NOAA, NASA's OMNI)."""
     saved = frozen_data.lookup("space_history", start_iso, end_iso)
-    return saved if saved is not None else _space_history_live(start_iso, end_iso)
+    if saved is not None:
+        return saved
+    live = _space_history_live(start_iso, end_iso)
+    if not live["kp"]:
+        _space_history_live.clear(start_iso, end_iso)          # a miss is not kept: the next visit asks again
+    return live
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -2539,7 +2544,10 @@ def log_page():
             if weather_html:
                 st.html(lh.CSS + lh.with_id(weather_html, "sec-space"))
                 space_shown = True
-                loading.done("space", "storm" if asked else "no storm")
+                if weather.get("kp"):
+                    loading.done("space", "storm" if asked else "no storm")
+                else:
+                    loading.fail("space", "Kp could not be read")
             else:
                 loading.skip("space", "no data")
     glance_slot.html(lh.CSS + _jumps(contest, park_cards, not cw.empty, rep, hl_shown, space_shown, None, many))

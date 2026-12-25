@@ -1,5 +1,5 @@
 """Makes `examples/worst_storms.json.gz`: the geomagnetic storms of this solar cycle that reached G4 (Kp 8) or worse, each with its week of Kp, solar flux and flares and what NASA's
-DONKI links to it, so the Band conditions page shows them at once. The Kp and flux are GFZ Potsdam's, the flares NOAA's (through NASA's HEK), the links NASA's.
+DONKI links to it, so the Band conditions page shows them at once. The Kp and flux come from space_weather.history, the flares NOAA's (through NASA's HEK), the links NASA's.
 
     python build_storms.py
 
@@ -43,7 +43,7 @@ def one(storm):
              "storms_ok": True, "cmes_ok": True, "complete": True}
     day = storm["start"]
     return {"label": f"{day.day} {day:%b %Y} · Kp {ls.kp_text(storm['peak_kp'])}", "start": storm["start"], "peak_kp": storm["peak_kp"], "from": first,
-            "history": {"kp": history["kp"], "flux": history["flux"], "flares": history["flares"], "flare_details": begins}, "found": found}
+            "history": {"kp": history["kp"], "flux": history["flux"], "source": history["source"], "flares": history["flares"], "flare_details": begins}, "found": found}
 
 
 def main():

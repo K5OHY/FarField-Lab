@@ -309,13 +309,14 @@ def _means_box(f):
 
 def _details(f, story=None):
     lines = []
+    source = escape(f["source"]) + (" (the Kp is GFZ Potsdam's)" if "OMNI" in f["source"] else "")
     if f["kp"]:
-        lines.append(f"<b>Magnetic activity:</b> {len(f['kp'])} three-hour Kp value{'s' if len(f['kp']) != 1 else ''} from GFZ Potsdam ({f['kp'][0][0]:%d %b %H:%M} to {f['kp'][-1][0] + pd.Timedelta(hours=3):%d %b %H:%M} UTC). "
+        lines.append(f"<b>Magnetic activity:</b> {len(f['kp'])} three-hour Kp value{'s' if len(f['kp']) != 1 else ''} from {source} ({f['kp'][0][0]:%d %b %H:%M} to {f['kp'][-1][0] + pd.Timedelta(hours=3):%d %b %H:%M} UTC). "
                      "Kp is worldwide, so it says whether something unusual was going on, not what worked near you.")
     else:
         lines.append("<b>Magnetic activity:</b> not available for these dates.")
     if f["flux_days"]:
-        lines.append("<b>Solar flux:</b> the observed daily 10.7 cm flux from GFZ Potsdam, " + ", ".join(f"{v:.0f} on {t:%d %b}" for t, v in f["flux_days"]) + ".")
+        lines.append(f"<b>Solar flux:</b> the observed daily 10.7 cm flux from {escape(f['source'])}, " + ", ".join(f"{v:.0f} on {t:%d %b}" for t, v in f["flux_days"]) + ".")
     elif f.get("flux_latest"):
         lines.append(f"<b>Solar flux:</b> the flux for the session's own day is not published yet (it comes out later in the day), so this is the latest one, {f['flux_latest'][1]:.0f} on {f['flux_latest'][0]:%d %b}.")
     if f["flares"] is None:
@@ -332,7 +333,7 @@ def _details(f, story=None):
                "unavailable": "NASA's DONKI could not be read just now, so the story says what the Kp shows and not why.",
                "not_needed": "There was no storm (Kp 5 or more) in these days, so NASA's DONKI was not asked for a cause."}[story["donki_state"]]
         extra = "" if story["own_key"] or story["donki_state"] in ("unavailable", "not_needed") else " The page is using NASA's shared demo key, which is limited to a few requests an hour; a key of its own removes the limit."
-        lines.append(f"<b>The story:</b> three days before your session to two days after, from GFZ Potsdam's Kp. {why}{extra}")
+        lines.append(f"<b>The story:</b> three days before your session to two days after, from the same Kp. {why}{extra}")
     lines.append("<b>MUF:</b> not shown. A real MUF needs ionosonde measurements for the time of the session, and this page has no source for them; it is left out rather than guessed.")
     lines.append("<b>Times:</b> all UTC.")
     return '<div class="sw-box"><details><summary>Technical details and data coverage</summary><ul>' + "".join(f"<li>{x}</li>" for x in lines) + "</ul></details></div>"
@@ -351,4 +352,4 @@ def space_html(f, colours, story=None):
             '<p class="sw-sub">The solar background, the magnetic field and the events that can affect HF, set beside the hours you were on the air.</p>'
             f'<div class="sw-line">{escape(f["headline"])}</div>' + _tiles(f, None) + (_story_box(story, folded=quiet_day(f, story)) if story else "") + _timeline(f, colours)
             + _pair(_focus_box(f, colours), _means_box(f)) + _details(f, story)
-            + '<p class="sw-foot">Sources: GFZ Potsdam (Kp and solar flux), NOAA SWPC (flares, through NOAA or NASA\'s HEK for past dates). All times UTC.</p></div></div>')
+            + f'<p class="sw-foot">Sources: {escape(f["source"]) + " (Kp and solar flux), " if f["source"] else ""}NOAA SWPC (flares, through NOAA or NASA\'s HEK for past dates). All times UTC.</p></div></div>')

@@ -202,7 +202,7 @@ def facts(log, wx, home):
         overlap = bands_overlapping(runs, begin, finish) if begin is not None and finish is not None else []
         focus = {"peak": peak, "class": cls, "level": r_level(cls), "bands": bands, "overlap": overlap, "light": daylight_state(sun_elevation(lat, lon, peak)), "detail": detail}
     out = {"start": start, "end": end, "kp": kp, "kp_session": kp_session, "kp_peak": max(kp_session, key=lambda p: p[1]) if kp_session else None, "flux": (sum(v for _, v in flux_days) / len(flux_days)) if flux_days else (latest[1] if latest else None),
-           "flux_days": flux_days, "flux_latest": latest, "flares": flares, "flare_source": wx.get("flare_source"), "flare_details": wx.get("flare_details") or {}, "focus": focus, "runs": runs,
+           "flux_days": flux_days, "source": wx.get("source", "GFZ Potsdam"), "flux_latest": latest, "flares": flares, "flare_source": wx.get("flare_source"), "flare_details": wx.get("flare_details") or {}, "focus": focus, "runs": runs,
            "segments": segments, "events": sun_events(lat, lon, start, end), "contacts_by_light": contacts_light, "home": (lat, lon), "contacts": len(log)}
     out["headline"] = headline(out)
     out["bullets"] = bullets(out)

@@ -50,7 +50,7 @@ def window(now):
 def read(now, timeout=10):
     """The week's readings up to a naive UTC time: facts() of `space_weather.history` and, only when the week holds a storm, NASA's DONKI. None when the Kp could not be read."""
     start, _ = window(now)
-    history = sw.history(start, now, timeout, noaa_first=True)
+    history = sw.history(start, now, timeout)
     return facts(history, donki.events(start, now) if log_story.kp_storms(history.get("kp")) else None, now)
 
 

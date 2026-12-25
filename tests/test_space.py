@@ -125,6 +125,83 @@ class TheFlareList(unittest.TestCase):
         self.assertIn("HEK", out["flare_source"])
 
 
+class WhereThePastComesFrom(unittest.TestCase):
+    """NOAA for the last thirty days, NASA's OMNI before that, and GFZ Potsdam, which does not answer the live site, only when neither has any Kp."""
+
+    NOW = pd.Timestamp("2026-12-25 02:00")
+    FEW = "  0 0 0 0 0 0 0 0"
+    GEO = (":Product: Daily Geomagnetic Data\n#  Date\n"
+           f"2026 11 26     2{FEW}     3{FEW}     4   0.33  2.00  0.67  0.67  1.00  1.00  0.67  2.33\n"
+           f"2026 12 24    33{FEW}    67{FEW}    44   4.33  5.67  4.67  4.00  4.67  5.33  5.67  3.67\n"
+           "2026 12 25    -1 -1-1-1-1-1-1-1-1    -1 -1-1-1-1-1-1-1-1    -1  -1.00 -1.00 -1.00 -1.00 -1.00 -1.00 -1.00 -1.00\n")
+    OMNI = "<pre>YEAR DOY HR  1    2 \n" + "\n".join(f"2026 329 {h:2d} 27 100.0" for h in range(24)) + "\n2026 330  0 13 999.9\n2026 330  3 99 999.9\n</pre>"
+
+    def read(self, start, end, noaa=True, omni=True, gfz=True, held=None):
+        """history() with the given services up; returns it and the hosts asked."""
+        asked = []
+
+        def get(url, params=None, **k):
+            asked.append(next(name for name in ("swpc", "omniweb", "gfz") if name in url))
+            text, body = "", None
+            if "daily-geomagnetic" in url and noaa:
+                text = self.GEO
+            elif "10cm-flux-30-day" in url and noaa:
+                body = [{"time_tag": "2026-11-26T20:00:00", "flux": 95}, {"time_tag": "2026-12-23T20:00:00", "flux": 88}]
+            elif "omniweb" in url and omni:
+                last = dict(params)["end_date"]
+                text = f"INVALID STOP DATE, correct range: 19631128 - {held}" if held and last > held else self.OMNI
+            elif "gfz" in url and gfz:
+                body = {params["index"]: [3.0], "datetime": [f"{pd.Timestamp(start):%Y-%m-%d}T00:00:00Z"]}
+            else:
+                raise RuntimeError("down")
+            return mock.Mock(text=text, json=lambda: body, raise_for_status=lambda: None)
+        with mock.patch.object(sw.requests, "get", side_effect=get), mock.patch.object(sw, "_now", return_value=self.NOW), mock.patch.object(sw, "hek_flares", return_value=None):
+            return sw.history(T(start), T(end)), asked
+
+    def test_the_last_days_come_from_noaa_alone(self):
+        out, asked = self.read("2026-12-24", "2026-12-26")
+        self.assertEqual([v for _, v in out["kp"]], [4.33, 5.67, 4.67, 4.0, 4.67, 5.33, 5.67, 3.67])                 # the hours still to come (-1) are left out
+        self.assertEqual((out["source"], out["flux"]), ("NOAA", []))
+        self.assertEqual(set(asked), {"swpc"})
+
+    def test_an_older_stretch_comes_from_nasa(self):
+        with mock.patch.object(type(self), "NOW", T("2027-06-01")):
+            out, asked = self.read("2026-11-25", "2026-11-26")
+        self.assertEqual((len(out["kp"]), out["source"], len(out["flux"])), (8, "NASA OMNI", 1))
+        self.assertEqual({a for a in asked if a != "swpc"}, {"omniweb"})                                              # neither GFZ nor NOAA's thirty days is needed
+
+    def test_nasas_flux_is_put_back_to_what_was_measured(self):
+        with mock.patch.object(sw.requests, "get", return_value=mock.Mock(text=self.OMNI, raise_for_status=lambda: None)):
+            kp, flux = sw._omni(T("2026-11-25"), T("2026-11-27"), 5)
+        self.assertEqual(kp[T("2026-11-25 03:00")], 8 / 3)                                                           # 27 = 2 2/3
+        self.assertEqual((len(kp), kp[T("2026-11-26")]), (9, 4 / 3))                                                 # 99 = not measured
+        self.assertEqual(list(flux), [T("2026-11-25")])
+        self.assertAlmostEqual(flux[T("2026-11-25")], 102.6, delta=0.2)                                              # the Earth is nearer the Sun in November, so more is measured
+        self.assertAlmostEqual(sw._sun_distance(T("2026-01-03")), 0.9833, places=3)
+        self.assertAlmostEqual(sw._sun_distance(T("2026-07-06")), 1.0167, places=3)
+
+    def test_a_stretch_across_the_two_is_joined_without_a_gap(self):
+        out, _ = self.read("2026-11-25", "2026-11-27")
+        self.assertEqual([t for t, _ in out["kp"]], list(pd.date_range("2026-11-25", periods=16, freq="3h")))
+        self.assertEqual(dict(out["kp"])[T("2026-11-26")], 0.33)                                                     # NOAA's, where both have it
+        self.assertEqual(out["source"], "NASA OMNI and NOAA")
+        self.assertEqual([t for t, _ in out["flux"]], [T("2026-11-25"), T("2026-11-26")])
+
+    def test_nasa_is_asked_again_for_the_days_it_holds(self):
+        out, asked = self.read("2026-11-25", "2026-11-27", noaa=False, held="20261125")
+        self.assertEqual((asked.count("omniweb"), out["source"], len(out["kp"])), (2, "NASA OMNI", 9))
+        out, _ = self.read("2026-11-26", "2026-11-27", noaa=False, gfz=False, held="20261125")
+        self.assertIsNone(out["kp"])
+
+    def test_gfz_is_the_last_resort_and_nothing_read_is_none(self):
+        out, asked = self.read("2026-12-24", "2026-12-25", noaa=False, omni=False)
+        self.assertEqual((out["kp"], out["source"]), ([(T("2026-12-24"), 3.0)], "GFZ Potsdam"))
+        out, _ = self.read("2026-12-24", "2026-12-25", noaa=False, omni=False, gfz=False)
+        self.assertEqual((out["kp"], out["flux"], out["source"]), (None, None, ""))
+        f = ls.facts(log_of(("1300", "20m"), date="20261224"), dict(out, flares=[]), HOME)
+        self.assertIn("Sources: NOAA SWPC", lsh.space_html(f, {}))                                                   # no source is named for what was not read
+
+
 class TodaysSpaceWeather(unittest.TestCase):
     """A session from today: the day's own flux is not published yet, so the latest earlier one is used and said to be that."""
 
@@ -153,32 +230,6 @@ class TodaysSpaceWeather(unittest.TestCase):
         self.assertIn("26 Nov: the session's own day is not published yet", html)
         self.assertIn("the latest daily reading, from 26 Nov", " ".join(b for _, b in f["bullets"]))
         self.assertIn("not published yet", html)
-
-    def test_the_last_week_comes_from_noaa_and_from_gfz_only_when_noaa_fails(self):
-        asked = []
-
-        def get(url, **kwargs):
-            asked.append(url)
-            if "planetary-k-index" in url and noaa_up:
-                body = [{"time_tag": "2026-12-23T21:00:00", "Kp": 4.33}, {"time_tag": "2026-12-24T00:00:00", "Kp": 5.67}, {"time_tag": "2026-12-10T00:00:00", "Kp": 9.0}]
-            elif "10cm-flux-30-day" in url:
-                body = [{"time_tag": "2026-12-23T20:00:00", "flux": 88}, {"time_tag": "2026-12-01T20:00:00", "flux": 150}]
-            elif "gfz" in url:
-                index = kwargs["params"]["index"]
-                body = {index: [3.0], "datetime": ["2026-12-24T00:00:00Z"]}
-            else:
-                raise RuntimeError("down")
-            return mock.Mock(json=lambda: body, raise_for_status=lambda: None)
-        window = (pd.Timestamp("2026-12-19"), pd.Timestamp("2026-12-24 02:00"))
-        noaa_up = True
-        with mock.patch.object(sw.requests, "get", side_effect=get), mock.patch.object(sw, "hek_flares", return_value=None):
-            week = sw.history(*window, noaa_first=True)
-            self.assertEqual(week["kp"], [(pd.Timestamp("2026-12-23 21:00"), 4.33), (pd.Timestamp("2026-12-24"), 5.67)])       # what lies outside the week is left out
-            self.assertEqual((week["flux"], week["source"]), ([(pd.Timestamp("2026-12-23"), 88.0)], "NOAA"))
-            self.assertFalse([u for u in asked if "gfz" in u])                                                               # GFZ, which can be slow to answer, is not asked
-            noaa_up = False
-            week = sw.history(*window, noaa_first=True)
-        self.assertEqual((week["kp"], week["source"]), ([(pd.Timestamp("2026-12-24"), 3.0)], "GFZ Potsdam"))
 
     def test_noaas_thirty_day_list_is_used_when_gfz_has_nothing(self):
         rows = [{"time_tag": "2026-11-25T20:00:00", "flux": 88}, {"time_tag": "2026-11-26T20:00:00", "flux": 91}]
