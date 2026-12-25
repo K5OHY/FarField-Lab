@@ -136,10 +136,10 @@ def place_3830(arg, station, final):
     return found
 
 
-@st.cache_data(show_spinner=False, ttl=12 * 3600)
+@st.cache_data(show_spinner=False, ttl=3600)
 def load_3830_call(call):
     """The text of 3830scores.com's search by call (findcall.php) for one callsign: every score it posted, read when a contest log is loaded
-    for the history of your scores; kept 12 hours."""
+    for the history of your scores; kept an hour, so a score posted after the log was first loaded shows up soon."""
     call = str(call or "").strip().upper()
     if not re.fullmatch(r"[A-Z0-9]{3,10}", call):
         raise ValueError("not a callsign")

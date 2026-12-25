@@ -210,22 +210,36 @@ _SCORES_ARG = re.compile(r'editionscores\.php\?(?:c=1&(?:amp;)?)?arg=([A-Za-z0-9
 PLACE_FINAL_DAYS = 14    # a session's claimed scores are taken as settled this long after it: its place is then read once
 
 
-def parse_3830_call(page):
+CURRENT = "Current"      # 3830's heading over a call's newest scores, above the years: no year is written for them
+
+
+def _latest_year(label, now):
+    """The year of a session under 3830's Current heading: the latest one that has already started (Dec 23 read in January was last year's)."""
+    window = _edition_window(now.year, label)
+    if window and window[0] != "hours" and window[0] > now + pd.Timedelta(days=1):      # a day to spare: now is this computer's time, 3830's is UTC
+        return now.year - 1
+    return now.year
+
+
+def parse_3830_call(page, now=None):
     """3830scores.com's search by call (findcall.php): every score the call posted, as a table of contest (its usual name: CWT, MST, SST…),
     session (as 3830 writes it, "CWopsT 1900Z Sep 23"), label ("1900Z Sep 23"), date (the session's start, UTC; none for CW Open, whose list
     gives only its hours), year, call_used ("KD5C(K5OHY)" when operating another station), cls, power, score and window (as _edition_window
-    gives it, to match a log) and arg (its score page on 3830). Oldest first. The year is written on a header row above each year's scores."""
-    rows, year = [], None
+    gives it, to match a log) and arg (its score page on 3830). Oldest first. The year is written on a header row above each year's scores;
+    the newest scores come first, under Current instead of a year (_latest_year)."""
+    now = pd.Timestamp.now() if now is None else now
+    rows, heading = [], None
     for r in _ROW.findall(page or ""):
         cells = [_text(c) for c in _CELL.findall(r)]
-        if len(cells) >= 2 and re.fullmatch(r"\d{4}", cells[0]) and cells[1] == "Contest":
-            year = int(cells[0])
+        if len(cells) >= 2 and cells[1] == "Contest" and (cells[0] == CURRENT or re.fullmatch(r"\d{4}", cells[0])):
+            heading = cells[0]
             continue
-        if len(cells) != 6 or not cells[1] or _number(cells[5]) is None or year is None:
+        if len(cells) != 6 or not cells[1] or _number(cells[5]) is None or heading is None:
             continue
         words = cells[1].split()
         for k in range(1, len(words)):
             label = " ".join(words[k:])
+            year = _latest_year(label, now) if heading == CURRENT else int(heading)
             window = _edition_window(year, label)
             if window:
                 prefix = " ".join(words[:k])

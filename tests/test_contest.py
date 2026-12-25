@@ -326,6 +326,22 @@ class YourHistory(unittest.TestCase):
         self.assertEqual(h.loc[h["contest"] == "SST", "date"].iloc[0], T("2026-09-18"))
         self.assertTrue(kc.parse_3830_call("").empty)
 
+    def test_the_newest_scores_under_current_are_read_too(self):
+        """3830 lists a call's newest scores under Current, above the years: K5OHY's CWT of 23 Dec 2026 was missing from the chart."""
+        page = CALL_PAGE.replace("<table>", "<table>" + _year("Current") + _call_row("ARRL 10 Dec 12", "22,152", cls="SO CW Unlimited")
+                                 + _call_row("CWopsT 1900Z Dec 23", "9,409") + "<tr><td>&nbsp;</td></tr>", 1)
+        h = kc.parse_3830_call(page, now=T("2026-12-24 12:00"))
+        self.assertEqual(len(h), 9)
+        self.assertEqual((h.iloc[-1]["contest"], h.iloc[-1]["date"], h.iloc[-1]["score"]), ("CWT", T("2026-12-23 19:00"), 9409))
+        self.assertEqual(h.loc[h["session"] == "CWopsT 1900Z Dec 17", "year"].item(), 2025)                 # the years' own scores keep theirs
+        log = log_of(rec("W1AAA", "190100").replace("20260923", "20261223"))
+        s = kc.history_summary(h, "CWT", log, now=T("2026-12-24 12:00"))
+        self.assertEqual((s["sessions"], s["this"]["score"], s["this"]["place"]), (5, 9409, 2))
+        january = kc.parse_3830_call(page, now=T("2027-01-03 12:00"))                                       # still under Current after New Year
+        self.assertEqual(january.iloc[-1]["date"], T("2026-12-23 19:00"))
+        new = kc.parse_3830_call("<table>" + _year("Current") + _call_row("CWopsT 0300Z Dec 24", "900") + "</table>", now=T("2026-12-23 21:30"))
+        self.assertEqual(new["date"].item(), T("2026-12-24 03:00"))                                         # a computer some hours behind UTC
+
     def test_the_summary_finds_this_log_and_the_trend(self):
         h = kc.parse_3830_call(CALL_PAGE)
         s = kc.history_summary(h, "CWT", TheLog().log(), now=T("2026-12-04"))        # the log is 23 Sep, 19:00–19:18
