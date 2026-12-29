@@ -290,11 +290,20 @@ def preview(key, caption):
 
 
 def task_chooser(current):
-    """Four cards, one for each job the app does, each linking to its page (the one you are on is marked). The link sits along the bottom."""
+    """Four cards, one for each job the app does, each linking to its page (the one you are on is marked). The link sits along the bottom.
+    Two by two where there is not room for four, and one below the other on a phone."""
     st.markdown("#### What would you like to do?")
-    st.markdown('<style>[class*="st-key-choose_"] { min-height: 19rem; } [class*="st-key-choose_"] > :last-child { margin-top: auto; }</style>',
-                unsafe_allow_html=True)
-    for col, (key, title, blurb, icon, action) in zip(st.columns(4), CHOOSER):
+    st.markdown("""<style>
+[class*="st-key-choose_"] { min-height: 19rem; } [class*="st-key-choose_"] > :last-child { margin-top: auto; }
+[class*="st-key-choose_"] [data-testid="stPageLink"] a * { white-space: normal; overflow: visible; }   /* a long label wraps instead of being cut off */
+.st-key-chooser { container-type: inline-size; }   /* the room the cards have, which the sidebar changes */
+@container (max-width: 760px) { .st-key-chooser [data-testid="stHorizontalBlock"] { flex-wrap: wrap; }
+  .st-key-chooser [data-testid="stColumn"] { flex: 1 1 calc(50% - 1rem); min-width: calc(50% - 1rem); } }
+@container (max-width: 420px) { .st-key-chooser [data-testid="stColumn"] { min-width: 100%; } }
+</style>""", unsafe_allow_html=True)
+    with st.container(key="chooser"):
+        cols = st.columns(4)
+    for col, (key, title, blurb, icon, action) in zip(cols, CHOOSER):
         with col, st.container(border=True, key=f"choose_{key}"):
             thumb = PICTURES / f"thumb_{key}.jpg"
             if thumb.exists():                  # a real screenshot of what the page produces

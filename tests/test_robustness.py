@@ -504,6 +504,23 @@ class BandConditionsHeatMap(unittest.TestCase):
         from streamlit.proto.ButtonGroup_pb2 import ButtonGroup
         self.assertEqual(ButtonGroup.ClickMode.Name(pills.proto.click_mode), "SINGLE_SELECT")              # one at a time: a new band replaces the last
 
+    def test_all_bands_is_chosen_first_and_brings_every_band_back(self):
+        import re
+        from views import conditions_view as cv
+
+        def row(at):
+            return [p for p in at.get("button_group") if p.proto.label == "Look closer at a band"][0]
+
+        def greyed(at):
+            return any(re.search(r'class="cd-tile[^"]* dim"', h.proto.body) for h in at.get("html"))
+        at = self.run_page()
+        self.assertEqual((errors(at), row(at).value, greyed(at)), ([], cv.ALL_BANDS, False))
+        self.assertEqual(row(at).options[0], cv.ALL_BANDS)
+        at = self.run_page(band="20m")
+        self.assertEqual((errors(at), greyed(at)), ([], True))
+        at = self.run_page(band=cv.ALL_BANDS)
+        self.assertEqual((errors(at), greyed(at)), ([], False))
+
     def test_what_wspr_showed_counts_more_receivers_than_the_estimate(self):
         import re
         from views import conditions_view as cv

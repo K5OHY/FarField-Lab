@@ -321,10 +321,10 @@ def highlights_html(items):
     return f'<div class="cd"><p class="cd-h">Highlights</p>{rows}</div>'
 
 
-def band_buttons_css(key, bands):
+def band_buttons_css(key, bands, first=1):
     """A coloured dot in front of each band button (st.pills with this `key`, in this order), the same colour as that band's dots
-    on the map."""
+    on the map. `first`: which button the first band is, when other buttons come before the bands."""
     rules = "".join(f'.st-key-{key} button:nth-of-type({i}):before {{ content:""; display:inline-block; width:12px; height:12px; '
                     f'border-radius:50%; background:{MAP_COLORS.get(band, "#8a8f98")}; margin-right:7px; }}'
-                    for i, band in enumerate(bands, 1))
+                    for i, band in enumerate(bands, first))
     return f"<style>.st-key-{key} button {{ font-size:15px; }}{rules}</style>"

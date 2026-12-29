@@ -135,6 +135,13 @@ def _dx_badge(result, units, k):
 MAP_STYLES = ["Receivers that would hear you", "Heat map"]
 HEAT_VIEWS = {"estimate": "Estimate for my station", "observed": "What WSPR showed"}      # the same two readings as the Log page's heat map
 HEAT_MAPS_KEPT = 6
+ALL_BANDS = "All bands"
+
+
+def _back_to_all_bands():
+    """Clicking the chosen band again leaves no button chosen, which means every band: show that on the All bands button."""
+    if st.session_state.get("cond_band") is None:
+        st.session_state["cond_band"] = ALL_BANDS
 
 
 def _band_panels(result, focus, bands, units, k, backed=None):
@@ -229,11 +236,11 @@ def _conditions_body(result, power, mode, margin_db, units, k, lat, lon, who, wi
                              help="Receivers that would hear you: each one a dot, at its true direction and distance from you. Heat map: a street map "
                                   "that is hotter where more receivers are, the same kind as the one on the Log analysis page.")
         all_bands = list(bands.index)
-        st.html(dash.band_buttons_css("cond_band", all_bands))
-        picked = st.pills("Look closer at a band", all_bands, selection_mode="single", key="cond_band",      # one band at a time: a new band replaces the last
+        st.html(dash.band_buttons_css("cond_band", all_bands, first=2))      # the first button is All bands
+        picked = st.pills("Look closer at a band", [ALL_BANDS] + all_bands, selection_mode="single", default=ALL_BANDS, key="cond_band", on_change=_back_to_all_bands,      # one band at a time: a new band replaces the last
                           help="Pick a band to show only that band on the map, with a short summary of it, and to outline it in the tiles and "
-                               "the table above. Pick another to switch to it; click the chosen band again to see every band.")
-        focus = [picked] if picked else []
+                               "the table above. Pick another to switch to it; All bands brings every band back.")
+        focus = [picked] if picked in all_bands else []
         with tiles_slot:
             st.html(dash.tiles_html(bands, result["series"], focus, units))
         with grid_slot:
