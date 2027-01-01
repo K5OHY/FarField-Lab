@@ -49,13 +49,15 @@ class Page3D(unittest.TestCase):
         l, r, t, b = map(int, flat.groups())
         self.assertIn(f"SAFE = {{ l: {l}, r: {1080 - r}, t: {t}, b: {1920 - b} }}", sv3.page_source())
 
-    def test_the_story_is_for_the_wide_video_of_a_log_only(self):
+    def test_the_story_is_for_the_video_of_a_log_only(self):
         page = sv3.page_source()
-        self.assertIn("STORY = !TALL && !HEARD;", page)                 # set again each time the shape is changed
+        self.assertIn("STORY = !HEARD;", page)                 # set again each time the shape is changed
         self.assertIn("first.forEach(v => v.title = true)", page)
         self.assertIn(".slice(0, 5)", page)                             # band titles: five at most
         for words in ("Now on ", "Park activated", "Farthest contact", "First DX", "Park to park", "New country"):
             self.assertIn(f'"{words}"', page)
+        for part in ("of PLAN.shown)", "of PLAN.moves)", "bandCounts(C)"):
+            self.assertEqual(page.count(part), 2, part)          # drawn in wide and in tall
 
     def test_a_log_cannot_put_markup_in_the_page(self):
         d = self.data()
