@@ -55,6 +55,18 @@ class Page3D(unittest.TestCase):
         self.assertNotIn("TINT2", page)
         self.assertIn("if(heard>.5){ float hr=", page)         # of who heard you: a line is bright while that station hears you, dim after
 
+    def test_quick_is_a_choice_and_the_full_video_comes_first(self):
+        page = sv3.page_source()
+        self.assertLess(page.index('<option value="full">Full video</option>'), page.index('<option value="quick">'))
+        self.assertIn("let TALL = false, QUICK = false", page)
+        self.assertIn("planStory(); if (QUICK) planQuick();", page)
+        self.assertIn('QUICK ? "-quick" : ""', page)             # its file has a name of its own
+
+    def test_quick_runs_a_steady_clock_for_up_to_a_day(self):
+        page = sv3.page_source()
+        self.assertIn("steady = r1 - r0 <= 1440", page)          # a break is not cut out, so the gray line glides
+        self.assertIn("U.sun.value.copy(sunFor(m))", page)
+
     def test_the_story_is_for_the_video_of_a_log_only(self):
         page = sv3.page_source()
         self.assertIn("STORY = !HEARD;", page)                 # set again each time the shape is changed

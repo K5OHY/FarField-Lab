@@ -333,6 +333,8 @@ class ComparePageClicks(unittest.TestCase):
     def test_a_chart_is_drawn_once_for_the_same_inputs(self):
         from test_app import page_after_example
         from matplotlib.figure import Figure
+        import ui_common
+        ui_common._shared_charts()[0].clear()                                             # another test may have drawn this example already
         at = page_after_example("compare_page", "quick")
         real = Figure.savefig
         made = []

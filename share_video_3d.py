@@ -4,7 +4,8 @@ by a page of its own (share_video_3d.html, with three.js). The page plans everyt
 it), one slow camera move back until home and the main DX are in view, the lists of DX, and the length. North stays near the top,
 and the camera comes closer while only nearer contacts are made. The video of a log also says when the band changes and shows highlights (first DX,
 farthest, park activated, park to park, new country); My spots does not (STORY in the page). A wait of more than 5 minutes between two
-contacts (or spots) is skipped. Wide 16:9 or tall 9:16 (picked in the page's bar). A log's video is its contacts only (no RBN).
+contacts (or spots) is skipped. Wide 16:9 or tall 9:16 (picked in the page's bar). Quick, in the same bar,
+is 9 seconds: a still camera, the clock and the sun run from the first contact to the last in four, and the totals stay. A log's video is its contacts only (no RBN).
 
 Its one world map, right for a station anywhere, is four pictures in static/world3d, which Streamlit serves (enableStaticServing in
 .streamlit/config.toml): NASA Blue Marble and city lights, land heights from the AWS open Terrain Tiles, and Natural Earth borders."""
