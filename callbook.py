@@ -12,7 +12,7 @@ The key is sent in a header to HamQTH and nowhere else: never in an address, a m
 the area of the whole callsign, because a callbook entry is the operator's home, not where the portable station was.
 
 A position of 0 degrees north, 0 degrees east is never used: it is what HamQTH sends when the station never filled in a position, and it put an Ontario station in
-the sea off Africa. The call's area is used instead, which the page calls approximate.
+the sea off Africa. The grid square in the same profile is used instead, and without one the call's area, which the page calls approximate.
 
 Nothing here raises: a call that cannot be found is simply left out, and the caller falls back to the centre of the country. Answers are saved in the disk cache (an
 area for good, a home for the cache's usual life), and a miss is remembered for an hour so the same call is not asked twice."""
@@ -120,9 +120,21 @@ def home_of(call):
         return None
     loc = data.get("location") or {}
     lat, lon = _number(loc.get("lat")), _number(loc.get("lon"))
+    grid = str(loc.get("grid") or "").strip()
     if lat is None or lon is None or no_position(lat, lon):
-        return None
-    return {"lat": lat, "lon": lon, "source": "home", "where": str(loc.get("grid") or "")}
+        lat, lon = _grid_centre(grid)                # a profile can have a good grid and a position of 0 N, 0 E
+        if lat is None:
+            return None
+    return {"lat": lat, "lon": lon, "source": "home", "where": grid}
+
+
+def _grid_centre(grid):
+    """(lat, lon) of the centre of a grid square, or (None, None) when it is not one. JJ00 is the grid of 0 N, 0 E: no position either."""
+    from rbn_data import maidenhead_to_latlon
+    try:
+        return (None, None) if grid[:4].upper() == "JJ00" else maidenhead_to_latlon(grid)
+    except ValueError:
+        return None, None
 
 
 def _saved(kind, call):
@@ -154,7 +166,7 @@ def locate(call):
     if not area and recent and time.time() - recent[1] < RECENT_SECONDS:
         return recent[0]
     if keyed:
-        home = home_of(call)                      # None for a home of 0 N, 0 E: the area is used then
+        home = home_of(call)                      # None for a home of 0 N, 0 E with no grid: the area is used then
         if home:
             _save("hqhome", call, home)
             _RECENT[call] = (home, time.time())

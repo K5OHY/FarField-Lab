@@ -138,6 +138,26 @@ class TheLookup(unittest.TestCase):
             got = cb.locate("JA1ABC")
         self.assertEqual((got["source"], got["lat"], got["lon"]), ("area", 35.7, 139.8))
 
+    def test_a_callbook_home_with_no_position_but_a_grid_is_placed_by_the_grid(self):
+        # DK9NL's profile had the grid JN58GM and 0 N, 0 E
+        for grid, want in (("JJ00AA", "area"), ("none", "area"), ("JN58GM", "home")):
+            cb._RECENT.clear()
+            with mock.patch.dict(os.environ, {"HAMQTH_API_KEY": "hqk_x"}), mock.patch("callbook.requests.get", FakeHamQTH(home={"lat": 0.0, "lon": 0.0, "grid": grid})):
+                got = cb.locate("JA1ABC")
+            self.assertEqual(got["source"], want, grid)
+            if want == "home":
+                self.assertAlmostEqual(got["lat"], 48.52, 1)
+                self.assertAlmostEqual(got["lon"], 10.54, 1)
+
+    def test_no_example_has_a_station_at_0_n_0_e(self):
+        import gzip
+        from pathlib import Path
+        for path in Path(cb.__file__).parent.glob("examples/log/*.lookups.json.gz"):
+            with gzip.open(path, "rt", encoding="utf-8") as f:
+                text = f.read()
+            self.assertNotIn("JJ00", text, path.name)
+            self.assertNotIn('["lat", 0.0], ["lon", 0.0]', text, path.name)
+
     def test_a_no_position_answer_saved_before_is_not_used(self):
         cb._save("hqarea", "JA1ABC", {"lat": 0.0, "lon": 0.0, "source": "area", "where": "Japan"})
         with mock.patch("callbook.requests.get", FakeHamQTH()):
