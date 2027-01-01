@@ -49,6 +49,12 @@ class Page3D(unittest.TestCase):
         l, r, t, b = map(int, flat.groups())
         self.assertIn(f"SAFE = {{ l: {l}, r: {1080 - r}, t: {t}, b: {1920 - b} }}", sv3.page_source())
 
+    def test_my_spots_and_the_log_share_one_look(self):
+        page = sv3.page_source()
+        self.assertNotIn("uniform float calm", page)                         # one kind of line, one ground: no switch between an old look and a new one
+        self.assertNotIn("TINT2", page)
+        self.assertIn("if(heard>.5){ float hr=", page)         # of who heard you: a line is bright while that station hears you, dim after
+
     def test_the_story_is_for_the_video_of_a_log_only(self):
         page = sv3.page_source()
         self.assertIn("STORY = !HEARD;", page)                 # set again each time the shape is changed

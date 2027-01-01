@@ -1,9 +1,9 @@
 """The 3D look of the share videos: the same data as the flat ones (share_video.video_data for the contacts of a log, share_video.spots_video_data for who
 heard you on My spots), drawn over a curved Earth with the real day and night,
 by a page of its own (share_video_3d.html, with three.js). The page plans everything from the log: the opening (the sunrise when the log starts near
-it), one slow camera move back until home and the main DX are in view, the lists of DX, and the length. The video of a log
-also keeps north near the top, comes closer while only nearer contacts are made, says when the band changes and shows highlights (first DX, farthest,
-park activated, park to park, new country); My spots does not (STORY in the page). A wait of more than 5 minutes between two
+it), one slow camera move back until home and the main DX are in view, the lists of DX, and the length. North stays near the top,
+and the camera comes closer while only nearer contacts are made. The video of a log also says when the band changes and shows highlights (first DX,
+farthest, park activated, park to park, new country); My spots does not (STORY in the page). A wait of more than 5 minutes between two
 contacts (or spots) is skipped. Wide 16:9 or tall 9:16 (picked in the page's bar). A log's video is its contacts only (no RBN).
 
 Its one world map, right for a station anywhere, is four pictures in static/world3d, which Streamlit serves (enableStaticServing in
